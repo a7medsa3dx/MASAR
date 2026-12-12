@@ -127,6 +127,12 @@ jobs:
         env:
           TEAMHUB_FIXTURE_DATABASE_URL: postgres://postgres:fixture-only-password@127.0.0.1:5432/authfixture?sslmode=disable
         run: deno test --allow-env --allow-net=127.0.0.1:5432 --allow-read tests/personal-signup-real-postgres.test.ts
+      - name: Native PostgreSQL operational customer and sales isolation
+        env:
+          TEAMHUB_OPERATIONAL_DATABASE_URL: postgres://postgres:fixture-only-password@127.0.0.1:5432/operationalfixture?sslmode=disable
+        run: |
+          docker exec ${{ job.services.postgres.id }} createdb -U postgres operationalfixture
+          deno run --allow-env --allow-net=127.0.0.1:5432 --allow-read scripts/check-company-customer-catalog-postgres.mjs
       - name: Cleanup
         if: always()
         run: docker rm -f fixture-auth || true
