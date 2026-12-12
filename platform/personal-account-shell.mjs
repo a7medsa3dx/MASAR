@@ -119,7 +119,7 @@ export function mountPersonalAccountShell({
       mounted=mountProfile?.({root:profile,supabase,userId:route.userId,locale,enabled:true,
         isCurrent:()=>isCurrent()&&state==="verified"});
       const isVerified=()=>isCurrent()&&state==="verified";
-      interestMounted=mountInterestSend?.({root:interestSend,windowRef,supabase,locale,isCurrent:isVerified,
+      interestMounted=mountInterestSend?.({root:interestSend,windowRef,supabase,userId:route.userId,locale,isCurrent:isVerified,
         sessionToken:async()=>{
           if(!isVerified())return null;
           const result=await supabase.auth.getSession(),session=result.data?.session;

@@ -90,3 +90,10 @@ saved text is copied once; mismatches require a fresh review. The message-only
 signature remains valid; an empty selection shares nothing. Retries cannot
 change what was shared. No applicant photo, document, email, automatic CV
 exposure, or inbox/preview rendering of attachments is included.
+
+The personal applicant preview can expose text selection with
+`TEAMHUB_PERSONAL_COMPANY_INTEREST_CV_ENABLED=true` alongside both the public
+directory and message-send preview flags. It loads the existing own CV only
+when requested, defaults every field to unselected, and shows exact chosen
+text before confirmation. A changed saved CV requires a new selection and
+confirmation. A CV read error does not stop message-only submission.

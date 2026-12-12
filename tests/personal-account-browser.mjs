@@ -10,7 +10,7 @@ const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIG
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
 const settings={appOrigin,backendOrigin,publishableKey:"sb_publishable_synthetic_personal_browser_fixture"};
-const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withEditor=join(artifacts,"editor"),withInbox=join(artifacts,"inbox"),withSend=join(artifacts,"send");
+const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withEditor=join(artifacts,"editor"),withInbox=join(artifacts,"inbox"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
 const sdkUrl="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 const sdk=`
 export function createClient(url,key,{auth}){
@@ -88,6 +88,7 @@ export function createClient(url,key,{auth}){
         return {data:{success:true,identity:{userId,accountStatus:"active",emailVerified:true,anonymous:false}}};
       }
       if(name==="personal-cv"){
+        if(body.action==="get"&&window.fixtureCvUnavailable)return {error:new Error("Synthetic private CV unavailable")};
         let current=loadCv(),image=localStorage.getItem("fixture-image");
         if(body.action==="save"){
           if(Object.hasOwn(body,"image")){
@@ -147,6 +148,14 @@ export function createClient(url,key,{auth}){
       }
       if(name==="company-interest-submit"){
         const receipt={request_id:"00000000-0000-4000-8000-000000000009",slug:body.slug};
+        if(body.slug==="south"){
+          if(body.message!=="CV consent fixture"||Object.keys(body.reviewed_cv??{}).join(",")!=="skills")
+            throw Error("Unexpected share selection");
+          const snapshot=JSON.parse(localStorage.getItem("fixture-cv")).fields;
+          if(body.reviewed_cv.skills!==snapshot.skills)
+            return {error:{context:Response.json({code:"REVIEW_CV_AGAIN"},{status:412})}};
+          return {data:receipt};
+        }
         if(JSON.stringify(body)!==JSON.stringify({slug:"north",message:"Synthetic text only"}))throw Error("Wrong target or fields");
         if(!window.fixtureSendAttempts){window.fixtureSendAttempts=1;return {data:{...receipt,slug:"south"}};}
         return {data:receipt};
@@ -176,6 +185,8 @@ try{
     personalWorkspaceInterestInboxEnabled:true,...settings});
   await buildStagingPreview({outDir:withSend,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     publicCompanyDirectoryEnabled:true,personalCompanyInterestSendEnabled:true,...settings});
+  await buildStagingPreview({outDir:withCvSend,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
+    publicCompanyDirectoryEnabled:true,personalCompanyInterestSendEnabled:true,personalCompanyInterestCvEnabled:true,...settings});
   browser=await chromium.launch({executablePath:process.env.TEAMHUB_CHROMIUM??"/usr/bin/chromium",
     args:["--no-sandbox","--disable-background-networking"]});
   const context=await browser.newContext({serviceWorkers:"block"});
@@ -405,6 +416,43 @@ try{
   await page.getByRole("button",{name:"أعد نفس الطلب",exact:true}).click();
   await page.getByText("الطلب اتسجل. رقم الطلب:",{exact:false}).waitFor();
   assert.equal(await page.evaluate(()=>window.fixtureCalls.filter(([n])=>n==="company-interest-submit").length),2);
+  assert.equal(await page.getByRole("button",{name:"اختار نصوص من سيرتك (اختياري)",exact:true}).count(),0);
+  await page.evaluate(()=>localStorage.setItem("fixture-cv",JSON.stringify({
+    fields:{skills:"Reviewed skill v1",bio:"Do not attach the bio"},public_fields:[],
+    has_image:false,image_public:false,
+  })));
+  artifact=withCvSend;
+  await page.goto(appOrigin+"/personal?interest=south");
+  await page.getByRole("heading",{name:"طلب اهتمام لـ South Public Fixture",exact:true}).waitFor();
+  await page.getByLabel("رسالتك للشركة",{exact:true}).fill("CV consent fixture");
+  await page.getByRole("button",{name:"اختار نصوص من سيرتك (اختياري)",exact:true}).click();
+  const option=page.getByRole("group",{name:"اختار بس اللي تحب تشاركه"}).getByRole("checkbox",{name:"المهارات",exact:true});
+  await option.waitFor();assert.equal(await option.isChecked(),false);
+  await option.check();
+  await page.getByRole("button",{name:"راجع الرسالة",exact:true}).click();
+  const selection=page.getByRole("heading",{name:"نصوص السيرة اللي هتشاركها",exact:true}).locator("..");
+  await selection.getByText("Reviewed skill v1",{exact:true}).waitFor();
+  assert.equal(await selection.getByText("Do not attach the bio",{exact:true}).count(),0);
+  await page.evaluate(()=>{const cv=JSON.parse(localStorage.getItem("fixture-cv"));cv.fields.skills="Reviewed skill v2";
+    localStorage.setItem("fixture-cv",JSON.stringify(cv));});
+  await page.getByRole("button",{name:"تأكيد إرسال الطلب",exact:true}).click();
+  await page.getByText("نص السيرة اتغيّر. اختار وراجع النصوص من جديد.",{exact:true}).waitFor();
+  await option.waitFor();assert.equal(await option.isChecked(),false);
+  assert.equal(await page.getByRole("button",{name:"تأكيد إرسال الطلب",exact:true}).count(),0);
+  await option.check();
+  await page.getByRole("button",{name:"راجع الرسالة",exact:true}).click();
+  await selection.getByText("Reviewed skill v2",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"تأكيد إرسال الطلب",exact:true}).click();
+  await page.getByText("الطلب اتسجل. رقم الطلب:",{exact:false}).waitFor();
+  await page.goto(appOrigin+"/personal?interest=north");
+  await page.getByRole("heading",{name:"طلب اهتمام لـ North Public Fixture",exact:true}).waitFor();
+  await page.evaluate(()=>{window.fixtureCvUnavailable=true;});
+  await page.getByRole("button",{name:"اختار نصوص من سيرتك (اختياري)",exact:true}).click();
+  await page.getByText("مقدرناش نحمّل السيرة. الرسالة لوحدها متاحة.",{exact:true}).waitFor();
+  await page.getByLabel("رسالتك للشركة",{exact:true}).fill("Synthetic text only");
+  await page.getByRole("button",{name:"راجع الرسالة",exact:true}).click();
+  await page.getByRole("button",{name:"تأكيد إرسال الطلب",exact:true}).waitFor();
+  assert.equal(await page.getByRole("heading",{name:"نصوص السيرة اللي هتشاركها",exact:true}).count(),0);
   artifact=withInbox;
   await page.goto(appOrigin+"/personal");
   await page.getByRole("button",{name:"طلبات الاهتمام: Fixture company 2",exact:true}).waitFor();
@@ -424,7 +472,7 @@ try{
   assert.equal(await page.getByRole("heading",{name:"إنشاء شركة",exact:true}).count(),0);
   assert.equal(await page.getByText("Fixture company 3",{exact:true}).count(),0);
   assert.ok(requests>0);
-  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, read-only company modules, explicit public publication, owner-only interest inbox, and confirmed interest send passed in isolated Chromium.");
+  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, read-only company modules, explicit public publication, owner-only interest inbox, confirmed interest send, and explicit CV re-consent passed in isolated Chromium.");
 }finally{
   await browser?.close();
   await rm(artifacts,{force:true,recursive:true});
