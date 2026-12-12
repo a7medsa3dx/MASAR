@@ -10,7 +10,7 @@ const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIG
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
 const settings={appOrigin,backendOrigin,publishableKey:"sb_publishable_synthetic_personal_browser_fixture"};
-const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation");
+const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules");
 const sdkUrl="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 const sdk=`
 export function createClient(url,key,{auth}){
@@ -43,14 +43,27 @@ export function createClient(url,key,{auth}){
     async signOut(){sessionStorage.removeItem("fixture-session");session=null;subscribed("SIGNED_OUT",null);return {};},
   }, from(table){
     if(table!=="company_memberships")throw new Error("Unexpected table: "+table);
-    fixtureCalls.push(["workspace-list"]);
-    const filters=[];
+    const filters=[];let projection,roles;
     return {
-      select(fields){if(fields!=="companies!inner(id,name)")throw new Error("Unexpected projection");return this;},
+      select(fields){projection=fields;return this;},
       eq(key,value){filters.push([key,value]);return this;},
+      in(key,value){if(key!=="role")throw new Error("Unexpected role scope");roles=value;return this;},
       order(key){if(key!=="company_id")throw new Error("Unexpected ordering");return this;},
       async limit(value){
-        if(value!==101||JSON.stringify(filters)!==JSON.stringify([["user_id",userId],["status","active"],["companies.status","active"]]))
+        if(projection==="role,companies!inner(company_enabled_modules(module_key,enabled))"){
+          const company=filters[1]?.[1];
+          if(value!==2||JSON.stringify(roles)!=='["owner","admin"]'||JSON.stringify(filters)!==
+            JSON.stringify([["user_id",userId],["company_id",company],["status","active"],["companies.status","active"]]))
+            throw new Error("Unexpected module scope");
+          fixtureCalls.push(["module-status",company]);
+          if(company.endsWith("002")&&window.fixtureModulesDelay)await window.fixtureModulesDelay;
+          if(window.fixtureModulesDenied||!company.endsWith("002")&&!company.endsWith("004"))return {data:[]};
+          return {data:[{role:"owner",companies:{company_enabled_modules:company.endsWith("002")?
+            [{module_key:"sales",enabled:true}]:[{module_key:"attendance",enabled:true}]}}]};
+        }
+        fixtureCalls.push(["workspace-list"]);
+        if(!["companies!inner(id,name)","role,companies!inner(id,name)"].includes(projection)||value!==101||
+          JSON.stringify(filters)!==JSON.stringify([["user_id",userId],["status","active"],["companies.status","active"]]))
           throw new Error("Unexpected workspace scope");
         if(window.fixtureDelay)await window.fixtureDelay;
         if(window.fixtureDeny)return {error:{code:"42501"}};
@@ -59,6 +72,7 @@ export function createClient(url,key,{auth}){
         })):[];
         const created=JSON.parse(sessionStorage.getItem("fixture-company")??"null");
         if(created)data.push({companies:{id:created.id,name:created.name}});
+        if(projection.startsWith("role,"))for(const row of data)row.role=row.companies.id.endsWith("003")?"member":"owner";
         return {data};
       },
     };
@@ -117,6 +131,8 @@ try{
   await buildStagingPreview({outDir:withCompanies,personalSignupEnabled:true,personalWorkspaceListEnabled:true,...settings});
   await buildStagingPreview({outDir:withCreation,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalCompanyCreateEnabled:true,...settings});
+  await buildStagingPreview({outDir:withModules,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
+    personalCompanyCreateEnabled:true,personalWorkspaceModulesEnabled:true,...settings});
   browser=await chromium.launch({executablePath:process.env.TEAMHUB_CHROMIUM??"/usr/bin/chromium",
     args:["--no-sandbox","--disable-background-networking"]});
   const context=await browser.newContext({serviceWorkers:"block"});
@@ -227,6 +243,31 @@ try{
   assert.equal(await page.getByText("New Fixture Workspace",{exact:true}).count(),1);
   assert.deepEqual(await page.evaluate(()=>window.fixtureCalls.filter(c=>c[0]==="company-create").map(c=>c[2])),
     [sameUser,sameUser,sameUser]);
+  assert.equal(await page.getByRole("button",{name:/حالة أنظمة/}).count(),0);
+  artifact=withModules;
+  await page.reload();
+  const firstModules=page.getByRole("button",{name:"حالة أنظمة: Fixture company 2",exact:true});
+  const secondModules=page.getByRole("button",{name:"حالة أنظمة: New Fixture Workspace",exact:true});
+  await firstModules.waitFor();
+  await page.setViewportSize({width:360,height:800});
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  assert.equal(await page.getByRole("button",{name:"حالة أنظمة: Fixture company 3",exact:true}).count(),0);
+  assert.equal(await page.getByText("المبيعات: مفعّل",{exact:true}).count(),0);
+  await firstModules.click();
+  await page.getByText("المبيعات: مفعّل",{exact:true}).waitFor();
+  await page.getByText("العمولات: غير مفعّل",{exact:true}).waitFor();
+  await page.evaluate(()=>{window.fixtureModulesDelay=new Promise(done=>window.releaseModule=done);});
+  await firstModules.click();
+  await page.waitForFunction(()=>window.fixtureCalls.filter(([kind])=>kind==="module-status").length===2);
+  await secondModules.click();
+  await page.getByText("الحضور: مفعّل",{exact:true}).waitFor();
+  await page.evaluate(()=>window.releaseModule());
+  await page.getByText("المبيعات: غير مفعّل",{exact:true}).waitFor();
+  assert.equal(await page.getByText("المبيعات: مفعّل",{exact:true}).count(),0);
+  await page.evaluate(()=>{window.fixtureModulesDenied=true;});
+  await secondModules.click();
+  await page.getByText("حالة الأنظمة مش متاحة.",{exact:false}).waitFor();
+  assert.equal(await page.getByText("الحضور: مفعّل",{exact:true}).count(),0);
   await page.evaluate(()=>{window.fixtureDeny=true;});
   await page.getByRole("button",{name:"حدّث القائمة",exact:true}).click();
   await page.getByText("مقدرناش نحمّل شركاتك.",{exact:false}).waitFor();
@@ -234,7 +275,7 @@ try{
   await page.evaluate(()=>{window.fixtureDeny=false;window.fixtureDelay=new Promise(done=>window.fixtureRelease=done);});
   await page.getByRole("button",{name:"حدّث القائمة",exact:true}).click();
   await page.getByText("بنحمّل شركاتك…",{exact:true}).waitFor();
-  await page.waitForFunction(()=>window.fixtureCalls.filter(([name])=>name==="workspace-list").length===4);
+  await page.waitForFunction(()=>window.fixtureCalls.filter(([name])=>name==="workspace-list").length===3);
   await page.getByRole("button",{name:"تسجيل الخروج",exact:true}).click();
   await page.evaluate(()=>window.fixtureRelease());
   await page.getByRole("button",{name:"سجّل دخول",exact:true}).waitFor();
@@ -243,7 +284,7 @@ try{
   assert.equal(await page.getByRole("heading",{name:"إنشاء شركة",exact:true}).count(),0);
   assert.equal(await page.getByText("Fixture company 3",{exact:true}).count(),0);
   assert.ok(requests>0);
-  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, and explicit workspace creation passed in isolated Chromium.");
+  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, and read-only company modules passed in isolated Chromium.");
 }finally{
   await browser?.close();
   await rm(artifacts,{force:true,recursive:true});

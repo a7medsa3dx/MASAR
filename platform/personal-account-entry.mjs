@@ -18,7 +18,7 @@ export async function startPersonalAccount({
     config.workspaceListEnabled===true&&config.workspaceCreateEnabled===true?import("./personal-company-create.mjs"):null,
   ]);
   return mountPersonalAccountShell({root,windowRef,supabase,enabled:true,link,mountProfile:mountPersonalCv,
-    mountWorkspaceList:list?.mountPersonalWorkspaceList,mountCompanyCreate:create?.mountPersonalCompanyCreate});
+    showWorkspaceModules:config.workspaceModulesEnabled===true,mountWorkspaceList:list?.mountPersonalWorkspaceList,mountCompanyCreate:create?.mountPersonalCompanyCreate});
 }
 
 const configElement=globalThis.document?.getElementById("personal-account-config");

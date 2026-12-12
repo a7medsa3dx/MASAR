@@ -147,3 +147,14 @@ workspace address. If a response is lost, refresh the list before retrying with
 the same address; the unique address rejects a duplicate without claiming that
 the first request succeeded. A verified receipt adds no automatic workspace switch.
 No existing company's rules are copied or changed.
+
+### Read-only module status
+
+The personal preview can explicitly opt in with
+`TEAMHUB_PERSONAL_WORKSPACE_MODULES_ENABLED=true` plus the signup and membership
+list flags. Select a company explicitly from “My companies” to read its
+module flags. This does not change the operational company or enable anything.
+The preview checks owner/admin membership in the same request that returns
+flags, using the existing RLS on memberships, companies and module settings.
+Unconfigured modules are shown as off; missing or denied responses are not
+shown as settings. This list does not imply each module is ready to run.

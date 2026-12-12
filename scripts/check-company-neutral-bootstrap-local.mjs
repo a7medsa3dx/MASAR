@@ -86,6 +86,28 @@ try {
   await signedIn(independent,async()=>{
     assert.deepEqual((await visibleNames(independent)).rows,[{id:company.id,name:"Independent Fixture"}]);
   });
+  // Exact role and company predicates used by the preview's embedded read.
+  const moduleSummary=(actor,companyId)=>db.query(`select m.role,
+    coalesce(jsonb_agg(jsonb_build_object('module_key',f.module_key,'enabled',f.enabled))
+      filter(where f.module_key is not null),'[]'::jsonb) as modules
+    from public.company_memberships m join public.companies c on c.id=m.company_id
+    left join public.company_enabled_modules f on f.company_id=c.id
+    where m.user_id=$1 and m.company_id=$2 and m.status='active' and c.status='active'
+       and m.role in ('owner','admin') group by m.role`,[actor,companyId]);
+  await signedIn(legacy,async()=>db.query("select public.set_company_module($1,'sales',true)",[legacyId]));
+  await signedIn(independent,async()=>db.query("select public.set_company_module($1,'attendance',true)",[company.id]));
+  await signedIn(independent,async()=>{
+    assert.deepEqual((await moduleSummary(independent,company.id)).rows,
+      [{role:"owner",modules:[{module_key:"attendance",enabled:true}]}]);
+    assert.deepEqual((await moduleSummary(independent,legacyId)).rows,[]);
+  });
+  await db.query("update public.company_memberships set status='active' where company_id=$1 and user_id=$2",[legacyId,independent]);
+  await signedIn(independent,async()=>assert.deepEqual((await moduleSummary(independent,legacyId)).rows,[]));
+  await signedIn(legacy,async()=>assert.deepEqual((await moduleSummary(legacy,legacyId)).rows,
+    [{role:"owner",modules:[{module_key:"sales",enabled:true}]}]));
+  await db.query("update public.company_memberships set role='member' where company_id=$1 and user_id=$2",[company.id,independent]);
+  await signedIn(independent,async()=>assert.deepEqual((await moduleSummary(independent,company.id)).rows,[]));
+  console.log("Module preview: exact owner-only projections for two different companies; ordinary and revoked roles get no panel.");
   console.log("Personal workspace projection: zero, two, other account and suspended memberships checked against actual local RLS.");
   console.log("Independent neutral workspace: atomic owner only in new company, no copied deductions or enabled modules, pre-existing workspace unchanged");
 }finally{await db.close();}
