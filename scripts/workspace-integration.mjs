@@ -1,4 +1,9 @@
+import { createHmac } from "node:crypto";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { fileURLToPath } from "node:url";
 import { execFileSync } from "node:child_process";
 const db = process.argv[2];
 const uuid = () => crypto.randomUUID();
@@ -182,6 +187,47 @@ const token = uuid(),
   send = () => act(member, "submit", 1, null, { memo: "first" }, null, token);
 const [item, retry] = await Promise.all([send(), send()]);
 assert.equal(item, retry);
+await assert.rejects(act(member, "submit", 1, null, { memo: "changed" }, null, token), /400/);
+
+// Independent actors in the same company and in a second company.
+const secondTasks = await create(manager, ["tasks"]);
+const secondScope = { company: secondTasks, system_key: "tasks" };
+await manager.rpc("define_workspace_form", { ...definition, ...secondScope, steps: [] });
+const writes = await Promise.all([
+  ...Array.from({ length: 8 }, (_, n) => act(member, "submit", 1, null, { memo: "member" + n })),
+  ...Array.from({ length: 8 }, (_, n) => act(owner, "submit", 1, null, { memo: "owner" + n, hidden: "own" })),
+  ...Array.from({ length: 8 }, (_, n) => manager.rpc("workspace_action", {
+    ...secondScope, expected: 1, token: uuid(), action: "submit", payload: { memo: "second" + n, hidden: "own" },
+  })),
+]);
+assert.equal(new Set(writes).size, writes.length);
+assert.equal((await form(member)).items.length, 9);
+assert.equal((await manager.rpc("workspace_form", secondScope)).items.length, 8);
+await assert.rejects(member.rpc("workspace_form", secondScope), /403/);
+await setup("rule", { module: "tasks", role: "member", actions: ["read"] });
+await assert.rejects(act(member, "submit", 1, null, { memo: "denied" }), /403/);
+await setup("rule", { module: "tasks", role: "member", actions: ["read", "add", "edit"] });
+sql("update public.company_memberships set status='suspended' where company_id='" + c + "' and user_id='" + member.id + "'");
+await assert.rejects(form(member), /403/);
+assert.equal((await member.rpc("workspace_context", { c: sales })).admin, true);
+sql("update public.company_memberships set status='active' where company_id='" + c + "' and user_id='" + member.id + "'");
+sql("update public.profiles set account_status='suspended' where id='" + member.id + "'");
+await assert.rejects(form(member), /403/);
+await assert.rejects(member.rpc("workspace_context", { c: sales }), /403/);
+sql("update public.profiles set account_status='active' where id='" + member.id + "'");
+if (process.env.WORKSPACE_FIXTURE_JWT_SECRET) {
+  const b64 = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const claims = b64({ alg: "HS256", typ: "JWT" }) + "." + b64({
+    sub: member.id, role: "authenticated", exp: Math.floor(Date.now() / 1000) - 900,
+  });
+  const expired = claims + "." + createHmac("sha256", process.env.WORKSPACE_FIXTURE_JWT_SECRET)
+    .update(claims).digest("base64url");
+  await assert.rejects(post("http://127.0.0.1:13000/rpc/workspace_action", {
+    ...scope, token: uuid(), action: "submit", expected: 1, payload: { memo: "expired" },
+  }, expired), /401/);
+  console.log("Expired session blocked at mutation API");
+}
+console.log("Concurrent staff and company isolation, changed permissions and suspensions passed");
 await assert.rejects(act(manager, "approve", 1, item), /403/);
 await assert.rejects(act(member, "approve", 1, item), /403/);
 await act(leader, "reject", 1, item, {}, "fix");
@@ -189,16 +235,24 @@ await act(member, "resubmit", 2, item, { memo: "second" });
 await act(leader, "approve", 3, item);
 await assert.rejects(act(leader, "approve", 3, item), /400/);
 await act(manager, "approve", 4, item);
-const record = (await form(member)).items[0];
+const record = (await form(member)).items.find((row) => row.id === item);
 assert.equal(record.state, "approved");
 assert.equal(record.history.length, 5);
-await rpc("define_workspace_form", {
+const changeSchema = () => rpc("define_workspace_form", {
   ...definition,
   expected: 1,
   fields: [{ ...field, active: false }],
 });
-assert.equal((await form(member)).items[0].values, null);
-assert.equal((await form(owner)).items[0].values.memo, "second");
+const versions = await Promise.allSettled([changeSchema(), changeSchema()]);
+assert.equal(versions.filter((result) => result.status === "fulfilled").length, 1);
+assert.match(versions.find((result) => result.status === "rejected").reason.message, /400/);
+assert.equal((await form(member)).items.find((row) => row.id === item).values, null);
+const historical = (await form(owner)).items.find((row) => row.id === item);
+assert.equal(historical.values.memo, "second");
+assert.equal(historical.version, 1);
+assert.deepEqual(historical.history, record.history);
+await assert.rejects(act(member, "edit", 1, writes[0], { memo: "changed" }), /400/);
+console.log("Concurrent schema edit and immutable record history passed");
 await rpc("set_company_module", toggle(false));
 await assert.rejects(form(member), /403/);
 const login = await auth("token?grant_type=password", member.creds);
@@ -329,10 +383,32 @@ if (storageUrl) {
   const cleanupOptions = { endpoint: process.env.WORKSPACE_LOCAL_URL, key };
   assert.equal(await cleanupWorkspaceOrphans(cleanupOptions), 1);
   assert.equal(await cleanupWorkspaceOrphans(cleanupOptions), 0);
+  const credentials = mkdtempSync(join(tmpdir(), "teamhub-fixture-credentials-"));
+  try {
+    writeFileSync(join(credentials, "service-key"), key, { mode: 0o600 });
+    const result = execFileSync(process.execPath, [
+      fileURLToPath(new URL("./workspace-clean-orphans.mjs", import.meta.url)),
+    ], {
+      encoding: "utf8",
+      env: {
+        CREDENTIALS_DIRECTORY: credentials,
+        WORKSPACE_LOCAL_URL: process.env.WORKSPACE_LOCAL_URL,
+      },
+    });
+    assert.match(result, /0 orphan reservations removed/);
+  } finally {
+    rmSync(credentials, { recursive: true });
+  }
   await denied(await download(orphan, { token: key }));
   assert.equal((await download(path, { token: key })).ok, true);
   console.log("Real Storage upload, download, denial and orphan deletion passed");
 }
+sql(`insert into private.workspace_uploads(c,m,owner_id,object_id,field_key)
+ select '${sales}','sales','${member.id}',gen_random_uuid(),'receipt' from generate_series(1,99)`);
+const reserve = () => member.rpc("workspace_upload", { ...direct, field_key: "receipt" });
+const reservations = await Promise.allSettled([reserve(), reserve()]);
+assert.equal(reservations.filter((result) => result.status === "fulfilled").length, 1);
+assert.match(reservations.find((result) => result.status === "rejected").reason.message, /429/);
 console.log("Storage policy and direct entry passed");
 const employees = { company: c, system_key: "employees" };
 const sample = {
@@ -409,3 +485,59 @@ await assert.rejects(member.rpc("workspace_form_history", {
   company: attendance, system_key: "attendance", item: request, before_revision: 2,
 }), /403/);
 console.log("All form types and self-approval denial passed");
+
+if (process.env.WORKSPACE_BENCHMARK === "1") {
+  // Rows are generated only in the disposable fixture selected above.
+  const prefix = "bench-" + uuid();
+  sql(`
+    with companies as (
+      insert into public.companies(name,slug)
+      select 'Fixture '||n,'${prefix}-'||n from generate_series(1,30) n
+      returning id
+    ), people as (
+      insert into public.profiles(id)
+      select gen_random_uuid() from generate_series(1,6000)
+      returning id
+    ), indexed_companies as (
+      select id,row_number() over(order by id) as n from companies
+    ), indexed_people as (
+      select id,row_number() over(order by id) as n from people
+    )
+    insert into public.company_memberships(company_id,user_id,role,status)
+    select c.id,p.id,'member','active' from indexed_people p
+    join indexed_companies c on c.n=(p.n-1)%30+1;
+    insert into public.company_memberships(company_id,user_id,role,status)
+    select id,'${manager.id}','owner','active' from public.companies where slug like '${prefix}-%';
+    insert into public.company_memberships(company_id,user_id,role,status)
+    select '${secondTasks}',user_id,'member','active' from public.company_memberships m
+    join public.companies w on w.id=m.company_id where w.slug like '${prefix}-%' and m.role='member';
+    insert into private.form_items(c,m,v,author,payload,state)
+    select '${secondTasks}','tasks',1,'${manager.id}',jsonb_build_object('memo','Fixture '||n),'approved'
+    from generate_series(1,12000) n;
+    analyze public.company_memberships;
+    analyze private.form_items;
+  `);
+  const operations = {
+    memberships: () => manager.rpc("workspace_list"),
+    directory: () => manager.rpc("workspace_directory", { c: secondTasks, kind: "members" }),
+    records: () => manager.rpc("workspace_form", secondScope),
+  };
+  assert.equal((await operations.memberships()).length, 26);
+  const staffPage = await operations.directory();
+  assert.equal(staffPage.items.length, 25);
+  assert.equal((await manager.rpc("workspace_directory", {
+    c: secondTasks, kind: "members", after_id: staffPage.next_cursor,
+  })).items.length, 25);
+  assert.equal((await operations.records()).items.length, 25);
+  for (const [name, run] of Object.entries(operations)) {
+    const times = [];
+    for (let batch = 0; batch < 5; batch++)
+      await Promise.all(Array.from({ length: 8 }, async () => {
+        const start = performance.now();
+        await run();
+        times.push(performance.now() - start);
+      }));
+    times.sort((a, b) => a - b);
+    console.log(`Fixture benchmark ${name}: p50 ${times[19].toFixed(1)} ms, p95 ${times[37].toFixed(1)} ms (40 calls, 8 concurrent)`);
+  }
+}

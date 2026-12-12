@@ -74,7 +74,9 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(5000);
   page.on("pageerror", (e) => console.error(e.message));
-  let holdNext = false;
+  let holdNext = false, dropWrite = false, holdWrite = false;
+  const writeArrived = Promise.withResolvers(), releaseWrite = Promise.withResolvers();
+  const replayedWrites = [];
   const pending = Promise.withResolvers(),
     release = Promise.withResolvers();
   await page.route("**/*", async (route) => {
@@ -131,6 +133,20 @@ try {
     const response = await route.fetch({
       url: dest + p.replace(/^\/(auth|rest|storage)\/v1/, "") + url.search,
     });
+    if (p.endsWith("/workspace_action")) {
+      replayedWrites.push(req.postDataJSON());
+      if (holdWrite) {
+        holdWrite = false;
+        assert(response.ok());
+        writeArrived.resolve();
+        await releaseWrite.promise;
+      }
+      if (dropWrite) {
+        dropWrite = false;
+        assert(response.ok());
+        return route.abort("internetdisconnected");
+      }
+    }
     if (holdNext && p.endsWith("/workspace_form")) {
       holdNext = false;
       pending.resolve();
@@ -142,6 +158,7 @@ try {
     });
   });
   const button = (name) => page.getByRole("button", { name, exact: true });
+  const newRecord = () => page.locator("form").filter({ has: button("تسجيل") });
   const fill = (name, value) =>
     page.getByLabel(name, { exact: true }).fill(value);
   await page.goto(appOrigin + "/personal");
@@ -212,6 +229,14 @@ try {
     assert.deepEqual(await readFile(await (await download).path()), receiptPng);
   }
   await page.setViewportSize({ width: 1440, height: 900 });
+  dropWrite = true;
+  await newRecord().getByLabel("ملاحظة", { exact: true }).fill("Offline retry");
+  await button("تسجيل").click();
+  await page.getByText("الرد غير مؤكد.", { exact: false }).waitFor();
+  await button("تسجيل").click();
+  await page.locator("summary").filter({ hasText: /^approved/ }).nth(1).waitFor();
+  assert.deepEqual(replayedWrites.at(-2), replayedWrites.at(-1));
+  assert.equal(await page.locator("summary").filter({ hasText: /^approved/ }).count(), 2);
   holdNext = true;
   await button("المهام والمذكرات").click();
   await Promise.race([
@@ -238,13 +263,23 @@ try {
     await page.locator("aside").getByText("المهام والمذكرات").count(),
     0,
   );
-  await button("حسابي الشخصي").click();
+  await button("Beta · owner").click();
+  await button("المهام والمذكرات").click();
+  await newRecord().getByLabel("ملاحظة", { exact: true }).fill("After logout");
+  holdWrite = true;
+  await button("تسجيل").click();
+  await Promise.race([
+    writeArrived.promise,
+    new Promise((_, reject) => setTimeout(() => reject(Error("No mutation to hold")), 5000)),
+  ]);
   await Promise.all([
     page.waitForResponse((r) => r.url().includes("/logout") && r.ok()),
     button("تسجيل الخروج").click(),
   ]);
   await button("سجّل دخول").waitFor();
+  releaseWrite.resolve();
   assert.equal(await page.locator("nav button").count(), 0);
+  assert.equal(await page.getByText("After logout", { exact: false }).count(), 0);
   await page.unrouteAll({ behavior: "wait" });
   console.log("Workspace browser passed");
 } finally {

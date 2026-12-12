@@ -8,6 +8,7 @@ alter table private.workspace_uploads
  add column expires_at timestamptz not null default (clock_timestamp()+interval '24 hours'),
  add column attached boolean not null default false,
  add column cleanup_claimed boolean not null default false;
+create index workspace_uploads_pending_owner on private.workspace_uploads(owner_id,expires_at) where not attached;
 create index workspace_uploads_expiry on private.workspace_uploads(expires_at,object_id) where not attached;
 alter table private.workspace_uploads add constraint workspace_file_unique unique(object_id);
 
@@ -20,6 +21,15 @@ begin
  not exists(select from jsonb_array_elements(nullif(public.workspace_form(company,system_key)->'fields','null'::jsonb)) f
  where f->>'key'=field_key and f->>'type'='attachment' and (f->>'editable')::boolean and (f->>'active')::boolean)
  then raise insufficient_privilege; end if;
+ perform pg_advisory_xact_lock(hashtextextended('workspace-upload:'||auth.uid()::text,0));
+ if not private.workspace_can(company,system_key,'read') or
+    not (private.workspace_can(company,system_key,'add') or private.workspace_can(company,system_key,'edit')) then
+  raise insufficient_privilege;
+ end if;
+ if (select count(*) from private.workspace_uploads where owner_id=auth.uid()
+     and not attached and expires_at>clock_timestamp())>=100 then
+  raise exception 'Too many pending workspace attachments' using errcode='PT429';
+ end if;
  insert into private.workspace_uploads(c,m,owner_id,object_id,field_key) values(company,system_key,auth.uid(),file_id,field_key);
  return company::text||'/'||file_id::text;
 end $$;

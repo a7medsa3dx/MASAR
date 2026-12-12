@@ -1,0 +1,12 @@
+[Unit]
+Description=Clean expired TeamHub attachment reservations in the local fixture
+ConditionPathExists=%h/.config/teamhub/local-orphan-cleanup.enabled
+
+[Service]
+Type=oneshot
+EnvironmentFile=%h/.config/teamhub/local-orphan-cleanup.env
+LoadCredential=service-key:%h/.config/teamhub/local-storage-service-key
+ExecStart=/usr/bin/env node ${TEAMHUB_CHECKOUT}/scripts/workspace-clean-orphans.mjs
+TimeoutStartSec=3min
+NoNewPrivileges=yes
+UMask=0077

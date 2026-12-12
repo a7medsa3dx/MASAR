@@ -10,9 +10,11 @@ create table private.form_items(
  payload jsonb not null,state text not null,stage int default 1,revision int default 1,
  primary key(c,m,id),foreign key(c,m,v) references private.form_versions
 );
+create index workspace_form_items_author on private.form_items(c,m,author,id) where state<>'deleted';
 create table private.form_events(
  c uuid,m text,id uuid,revision int,actor uuid,token uuid,action text,reason text,
  happened timestamptz default clock_timestamp(),snapshot jsonb not null,
+ request_hash bytea not null,
  primary key(c,m,id,revision),unique(c,actor,token),
  foreign key(c,m,id) references private.form_items
 );
@@ -28,8 +30,10 @@ returns void language plpgsql security definer set search_path='' as $$
 declare f jsonb; keys text[]:='{}'; prev int;
 begin
  if not private.workspace_admin(company) or not private.workspace_can(company,system_key,'read') then raise insufficient_privilege; end if;
+ perform pg_advisory_xact_lock(hashtextextended('workspace-definition:'||company::text||':'||system_key,0));
+ if not private.workspace_admin(company) or not private.workspace_can(company,system_key,'read') then raise insufficient_privilege; end if;
  select coalesce(max(v),0) into prev from private.form_versions where c=company and m=system_key;
- if fields is null or prev is distinct from expected or not (steps='{}' or steps=array['manager'] or steps=array['team_leader','manager'])
+ if jsonb_typeof(fields) is distinct from 'array' or steps is null or prev is distinct from expected or not (steps='{}' or steps=array['manager'] or steps=array['team_leader','manager'])
  or jsonb_array_length(fields)>100 or length(fields::text)>64000 then raise invalid_parameter_value; end if;
  for f in select jsonb_array_elements(fields) loop
   if not coalesce((f->>'key') ~ '^[a-z][a-z0-9_]{0,39}$' and not (f->>'key'=any(keys))
@@ -91,14 +95,20 @@ create function public.workspace_action(company uuid,system_key text,token uuid,
  item uuid default null,expected int default null,payload jsonb default '{}',reason text default null)
 returns uuid language plpgsql security definer set search_path='' as $$
 declare
- d private.form_versions; r private.form_items; e private.form_events; f jsonb; k text; rest jsonb:=payload;
+ d private.form_versions; r private.form_items; e private.form_events; f jsonb; k text; rest jsonb:=payload; fingerprint bytea;
 begin
  if not private.workspace_can(company,system_key,'read') then raise insufficient_privilege; end if;
- if action is null or token is null then raise invalid_parameter_value; end if;
+ if action is null or token is null or length(payload::text)>100000 or length(reason)>500
+ then raise invalid_parameter_value; end if;
+ fingerprint:=sha256(convert_to(jsonb_build_array(system_key,action,item,expected,payload,reason)::text,'UTF8'));
+ if action in ('submit','edit','resubmit') then
+  perform pg_advisory_xact_lock_shared(hashtextextended('workspace-definition:'||company::text||':'||system_key,0));
+ end if;
  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text||token::text,0));
+ if not private.workspace_can(company,system_key,'read') then raise insufficient_privilege; end if;
  select * into e from private.form_events z where z.c=company and z.actor=auth.uid() and z.token=workspace_action.token;
  if found then
-  if e.m is distinct from system_key or e.action is distinct from action or (action<>'submit' and e.id is distinct from item) then raise invalid_parameter_value; end if;
+  if e.request_hash is distinct from fingerprint then raise invalid_parameter_value; end if;
   return e.id;
  end if;
  if action='submit' then
@@ -147,8 +157,8 @@ begin
  r.revision:=r.revision+1;
  insert into private.form_items values(company,system_key,r.id,d.v,r.author,r.payload,r.state,r.stage,r.revision)
  on conflict(c,m,id) do update set payload=excluded.payload,state=excluded.state,stage=excluded.stage,revision=excluded.revision;
- insert into private.form_events(c,m,id,revision,actor,token,action,reason,snapshot)
- values(company,system_key,r.id,r.revision,auth.uid(),token,action,case when action='reject' then reason end,r.payload);
+ insert into private.form_events(c,m,id,revision,actor,token,action,reason,snapshot,request_hash)
+ values(company,system_key,r.id,r.revision,auth.uid(),token,action,case when action='reject' then reason end,r.payload,fingerprint);
  return r.id;
 end $$;
 

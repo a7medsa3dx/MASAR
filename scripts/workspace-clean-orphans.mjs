@@ -1,13 +1,20 @@
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 export async function cleanupWorkspaceOrphans({ endpoint, key, batchSize = 50 }) {
   const url = new URL(endpoint);
-  if (!["127.0.0.1", "localhost", "[::1]"].includes(url.hostname))
+  if (!["http:", "https:"].includes(url.protocol) ||
+      !["127.0.0.1", "localhost", "[::1]"].includes(url.hostname) ||
+      url.username || url.password)
     throw new Error("Use the isolated local stack");
   if (!key) throw new Error("Missing local service-role key");
+  if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 100)
+    throw new Error("Use a batch size between 1 and 100");
   async function request(path, method, body) {
     const response = await fetch(new URL(path, url), {
       method,
+      signal: AbortSignal.timeout(15_000),
       redirect: "error",
       headers: {
         apikey: key,
@@ -33,8 +40,12 @@ export async function cleanupWorkspaceOrphans({ endpoint, key, batchSize = 50 })
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  const credentials = process.env.CREDENTIALS_DIRECTORY;
+  const key = credentials
+    ? (await readFile(join(credentials, "service-key"), "utf8")).trim()
+    : process.env.WORKSPACE_LOCAL_SERVICE_KEY;
   console.log(await cleanupWorkspaceOrphans({
     endpoint: process.env.WORKSPACE_LOCAL_URL,
-    key: process.env.WORKSPACE_LOCAL_SERVICE_KEY,
+    key,
   }), "orphan reservations removed");
 }

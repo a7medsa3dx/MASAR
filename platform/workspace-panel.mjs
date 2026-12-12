@@ -70,31 +70,42 @@ export function mountWorkspaces({
     onSelect(active);
     return () => !closed && isCurrent() && key === revision;
   }
+  function clearDeniedWorkspace(current) {
+    if (!current() || !active) return;
+    begin(true);
+    status.textContent = "انتهت الجلسة أو تغيّرت الصلاحيات. افتح مساحة العمل مرة أخرى.";
+  }
+  async function validateSession(current) {
+    if (!current()) throw Error();
+    const session = (await supabase.auth.getSession()).data.session;
+    if (!current()) throw Error();
+    if (session?.user.id !== userId) {
+      clearDeniedWorkspace(current);
+      throw Error();
+    }
+  }
   async function rpc(name, args, current) {
-    if (
-      !current() ||
-      (await supabase.auth.getSession()).data.session?.user.id !== userId ||
-      !current()
-    )
-      throw Error();
+    await validateSession(current);
     const result = await supabase.rpc(name, args);
-    if (
-      !current() ||
-      result.error ||
-      (await supabase.auth.getSession()).data.session?.user.id !== userId ||
-      !current()
-    )
-      throw Error();
+    if (result.error) {
+      if (result.status === 401 || result.status === 403)
+        clearDeniedWorkspace(current);
+      const failure = new Error("Workspace request failed");
+      failure.uncertain = result.status === 0 || result.status >= 500;
+      throw failure;
+    }
+    await validateSession(current);
     return result.data;
   }
   async function run(target, fn) {
     target.disabled = true;
     try {
       await fn();
-    } catch {
+    } catch (error) {
       if (target.isConnected)
-        status.textContent =
-          "تعذّر إتمام العملية. راجع البيانات والصلاحيات ثم حدّث المساحة.";
+        status.textContent = error.uncertain
+          ? "الرد غير مؤكد. اضغط الزر مرة أخرى لإعادة نفس الطلب."
+          : "تعذّر إتمام العملية. راجع البيانات والصلاحيات ثم حدّث المساحة.";
     } finally {
       target.disabled = false;
     }
@@ -498,17 +509,23 @@ export function mountWorkspaces({
       return;
     }
     function send(action, item) {
-      const token = crypto.randomUUID();
-      return (payload = {}, reason = null) =>
-        save("workspace_action", {
-          ...scope,
-          action,
-          item: item?.id ?? null,
-          expected: item?.revision ?? expected,
-          token,
-          payload,
-          reason,
-        });
+      let pending;
+      async function sendRequest(payload = {}, reason = null) {
+        pending ??= {
+          ...scope, action, item: item?.id ?? null,
+          expected: item?.revision ?? expected, token: crypto.randomUUID(),
+          payload, reason,
+        };
+        try {
+          await save("workspace_action", pending);
+          pending = undefined;
+        } catch (error) {
+          if (!error.uncertain) pending = undefined;
+          throw error;
+        }
+      }
+      sendRequest.retryPending = () => Boolean(pending);
+      return sendRequest;
     }
     function entry(parent, item) {
       const nodes = [],
@@ -517,6 +534,7 @@ export function mountWorkspaces({
           item,
         );
       const f = form(parent, item ? "إعادة الحفظ" : "تسجيل", async () => {
+        if (submit.retryPending()) return submit();
         const values = {};
         for (const [x, n] of nodes) {
           if (x.type === "attachment") {
