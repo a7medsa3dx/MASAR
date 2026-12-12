@@ -70,7 +70,7 @@ test("only returns own minimal bounded history and rejects unexpected RPC result
 
 test("safe conflict, scope and pending-limit responses do not reveal DB messages",async()=>{
   const expected=[["42501",403,"UNAVAILABLE"],["22023",400,"INVALID_REQUEST"],["PT409",409,"CONFLICT"],
-    ["PT429",429,"TOO_MANY_PENDING"],["XX999",500,"UNCONFIRMED"]];
+    ["PT403",403,"LEAVES_DISABLED"],["PT429",429,"TOO_MANY_PENDING"],["XX999",500,"UNCONFIRMED"]];
   for(const [code,status,mapped] of expected){
     const r=await fixture({error:{code,message:"Do not expose tenant details"}}).invoke(submit);
     assert.equal(r.status,status);

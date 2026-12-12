@@ -1017,3 +1017,14 @@ individual target row exists. Commissions are independent and never returned
 by this read. Existing sales type labels and legacy routes do not change.
 The draft still grants no API role access to this read path; test and approve
 the isolated activation and legacy company flags before any cutover.
+
+### Employee leave submissions
+
+Apply the company enabled modules draft before the employee leave requests draft.
+On the staged service route, new requests require the company's Leaves flag and
+the employee's existing permission. Attendance is independent. The company flag
+row stays locked through the insert. An exact authorized retry returns the
+already recorded receipt after Leaves is turned off; history is still readable,
+and denied members cannot read either. The server distinguishes a disabled
+company module from a generic permission error. Existing service grants and
+legacy routes are unchanged; keep the Edge rollout flag off pending acceptance.

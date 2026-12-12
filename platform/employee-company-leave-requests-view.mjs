@@ -194,6 +194,8 @@ export function installEmployeeCompanyLeaveRequests({windowRef=globalThis.window
       if(!active())return;
       const messages={
         INVALID_REQUEST:tr("راجع تاريخ الإجازة وبيانات الطلب.","Check the leave date and request details."),
+        LEAVES_DISABLED:tr("الشركة قافلة تقديم طلبات إجازة جديدة. سجل طلباتك لسه متاح.",
+          "This company has disabled new leave requests. You can still view your history."),
         UNAVAILABLE:tr("تقديم طلب جديد مش متاح في الشركة دي.","New leave requests are unavailable in this workspace."),
         CONFLICT:tr("في طلب أو إجازة مسجلة لنفس اليوم. راجع السجل.","A request or approved day may already exist. Check the history."),
         TOO_MANY_PENDING:tr("عندك طلبات كتير قيد المراجعة.","Too many requests are pending review."),
