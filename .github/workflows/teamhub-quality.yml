@@ -267,6 +267,10 @@ jobs:
         run: deno check supabase/functions/_shared/tenant-auth.ts
       - name: Type-check personal identity Edge Function
         run: deno check supabase/functions/personal-identity/index.ts
+      - name: Verify signup, CV and invitation SQL integration
+        run: deno test --allow-read tests/personal-signup-provision-sql.test.ts
+      - name: Typecheck personal CV endpoint
+        run: deno check supabase/functions/personal-cv/index.ts
       - name: Verify personal identity with the SDK on loopback
         run: deno test --allow-env --allow-net=127.0.0.1 tests/personal-identity-loopback.test.ts
       - name: Type-check company-context Edge Function
