@@ -1,8 +1,14 @@
 # Employee pending sale request: remaining rollout checks
 
 Current development work covers sale-request history and the draft
-company-specific application catalog. Neither can submit a sale request.
+company-specific application catalog. The default-off
+`TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED` Today panel previews
+only that catalog with the current verified member and selected company.
+It rejects out-of-scope or oversized results and does not fall back to
+global or report apps. Neither surface can submit a sale request.
 No request, sale, execution, approval, or commission changes occur.
+The RPC still has no execute grant in the draft; a reviewed isolated
+grant and synthetic company mappings are required for real staging.
 
 The old form sends `employee_sale_requests.application` as a label with
 `sale_date`, `sale_type`, amount and customer contact. It sets `pending`

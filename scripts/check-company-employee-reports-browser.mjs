@@ -32,7 +32,7 @@ const staticPreview=async(req,res)=>{
       if(html.split(marker).length!==2)throw new Error("Company bootstrap test anchor missing");
       // Enable only in this temporary, loopback-served browser fixture.
       file=html.replace(marker,
-        "window.TEAMHUB_COMPANY_OFFSITE_ATTENDANCE_ENABLED = true; window.TEAMHUB_EMPLOYEE_REPORT_COMPANY_SELECTOR_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_CUSTOMERS_ENABLED = true; window.TEAMHUB_EMPLOYEE_PENDING_ASSIGNMENTS_ENABLED = true; window.TEAMHUB_PRIVATE_EMPLOYEE_RATINGS_ENABLED = true; "+(platformRegistryFixture?"window.TEAMHUB_PLATFORM_REGISTRY_ENABLED = true; ":"")+(leadDashboardFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED = true; ":"")+(notebookFixture?"window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; ":"")+(firstInviteFixture?"window.TEAMHUB_FIRST_COMPANY_INVITE_SIGNIN_ENABLED = true; ":"")+(inviteLinkFixture?"window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED = true; ":"")+(employeeSalesFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_MONTHLY_SALES_ENABLED = true; ":"")+(assignmentReplyFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_ASSIGNMENT_RESPONSE_ENABLED = true; ":"")+(directCustomerFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_DIRECT_CUSTOMER_ENABLED = true; ":"")+(editReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_SAME_DAY_EDIT_ENABLED = true; ":"")+(linkedReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_LINKED_REPORT_ENABLED = true; ":"")+(initialReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_INITIAL_REPORT_ENABLED = true; ":"")+(badgeFixture?"window.TEAMHUB_EMPLOYEE_RATING_BADGE_PUBLICATION_ENABLED = true; ":"")+(leaveRequestFixture?"window.TEAMHUB_EMPLOYEE_LEAVE_REQUESTS_ENABLED = true; ":"")+marker.replace("false","true"));
+        "window.TEAMHUB_COMPANY_OFFSITE_ATTENDANCE_ENABLED = true; window.TEAMHUB_EMPLOYEE_REPORT_COMPANY_SELECTOR_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_CUSTOMERS_ENABLED = true; window.TEAMHUB_EMPLOYEE_PENDING_ASSIGNMENTS_ENABLED = true; window.TEAMHUB_PRIVATE_EMPLOYEE_RATINGS_ENABLED = true; "+(platformRegistryFixture?"window.TEAMHUB_PLATFORM_REGISTRY_ENABLED = true; ":"")+(leadDashboardFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED = true; ":"")+(notebookFixture?"window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; ":"")+(firstInviteFixture?"window.TEAMHUB_FIRST_COMPANY_INVITE_SIGNIN_ENABLED = true; ":"")+(inviteLinkFixture?"window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED = true; ":"")+(saleAppsFixture?"window.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED = true; ":"")+(employeeSalesFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_MONTHLY_SALES_ENABLED = true; ":"")+(assignmentReplyFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_ASSIGNMENT_RESPONSE_ENABLED = true; ":"")+(directCustomerFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_DIRECT_CUSTOMER_ENABLED = true; ":"")+(editReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_SAME_DAY_EDIT_ENABLED = true; ":"")+(linkedReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_LINKED_REPORT_ENABLED = true; ":"")+(initialReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_INITIAL_REPORT_ENABLED = true; ":"")+(badgeFixture?"window.TEAMHUB_EMPLOYEE_RATING_BADGE_PUBLICATION_ENABLED = true; ":"")+(leaveRequestFixture?"window.TEAMHUB_EMPLOYEE_LEAVE_REQUESTS_ENABLED = true; ":"")+marker.replace("false","true"));
     }
     const mime={".mjs":"text/javascript",".html":"text/html; charset=utf-8",".png":"image/png",".ico":"image/x-icon"};
     res.writeHead(200,{"Content-Type":mime[extname(name)]??"application/octet-stream","Cache-Control":"no-store"}).end(file);
@@ -43,6 +43,7 @@ const leadDashboardFixture=process.env.TEAMHUB_TEST_TEAM_LEADER_DASHBOARD==="1";
 const notebookFixture=process.env.TEAMHUB_TEST_EMPLOYEE_NOTEBOOK==="1";
 const firstInviteFixture=process.env.TEAMHUB_TEST_EMPLOYEE_FIRST_INVITE==="1";
 const inviteLinkFixture=firstInviteFixture||process.env.TEAMHUB_TEST_EMPLOYEE_INVITE_LINK==="1";
+const saleAppsFixture=process.env.TEAMHUB_TEST_EMPLOYEE_SALE_APPLICATIONS==="1";
 const employeeSalesFixture=process.env.TEAMHUB_TEST_EMPLOYEE_MONTHLY_SALES==="1";
 const assignmentReplyFixture=process.env.TEAMHUB_TEST_EMPLOYEE_ASSIGNMENT_RESPONSE==="1";
 const directCustomerFixture=process.env.TEAMHUB_TEST_EMPLOYEE_DIRECT_CUSTOMER==="1";
@@ -136,6 +137,8 @@ const leadNames=["Fixture North one","Fixture North two","Fixture South only"];
 let leadScenario=false,leadRevoked=false,holdLead=false,releaseLead=()=>{},onLeadHeld=()=>{};
 let holdNote=false,releaseNote=()=>{},onNoteHeld=()=>{};
 let holdSales=false,releaseSales=()=>{},onSalesHeld=()=>{};
+const saleAppReads=[];
+let holdSaleApps=false, releaseSaleApps=()=>{}, onSaleAppsHeld=()=>{}, saleAppsEmpty=false, saleAppsMismatch=false;
 let inviteScenario=false,inviteAccepted=false;
 const fixtureInvite="bb".repeat(32),expiredInvite="cc".repeat(32),inviteRequests=[];
 const intercepted=[],contextCalls=[],reportCalls=[],customerCalls=[],assignmentCalls=[],ratingCalls=[];
@@ -479,6 +482,17 @@ try{
         holdAssignmentReply=false;await new Promise(resolve=>{releaseAssignmentReply=resolve;onAssignmentReplyHeld();});
       }
       return reply(200,{success:true,company_id:body.company_id,assignment_id:body.assignment_id,result:body.result});
+    }
+    if(url.pathname==="/rest/v1/rpc/get_company_employee_sale_pending_catalog"){
+      const chunks=[];for await(const chunk of req)chunks.push(chunk);
+      const body=JSON.parse(Buffer.concat(chunks).toString()), company=companies.find(x=>x.id===body.p_company_id);
+      if(!saleAppsFixture||method!=="POST"||auth!=="Bearer "+token||!company||Object.keys(body).length!==1)
+        return reply(403,{message:"Fixture sale application scope mismatch"});
+      saleAppReads.push(company.id);
+      if(holdSaleApps){holdSaleApps=false;await new Promise(resolve=>{releaseSaleApps=resolve;onSaleAppsHeld();});}
+      if(saleAppsEmpty)return reply(200,[]);
+      return reply(200,[{company_id:saleAppsMismatch?companies[0].id:company.id,
+        application_type_id:company===companies[0]?"12":"35",label:company.name+" approved sale app"}]);
     }
     if(url.pathname==="/rest/v1/rpc/get_company_employee_monthly_sales"){
       const parts=[];for await(const chunk of req)parts.push(chunk);
@@ -942,6 +956,50 @@ try{
     await customerSelector.getByRole("button",{name:companies[0].name,exact:true}).click();
     await customers.getByText(/Fixture North customer/).waitFor();
     assert.equal((await salesPanel.locator("dl").textContent()).trim(),"");
+  }
+  const saleApps=page.locator("[data-employee-sale-application-catalog]");
+  if(!saleAppsFixture)assert.equal(await saleApps.count(),0);
+  if(saleAppsFixture){
+    const today=page.locator('[data-etab="today"]'),control=saleApps.getByLabel("Application",{exact:true});
+    await today.click();
+    assert.deepEqual(saleAppReads,[]);
+    await saleApps.locator("summary").click();
+    await control.locator('option[value="12"]').waitFor({state:"attached"}).catch(async error=>{
+      console.error({saleAppReads, saleAppsText:await saleApps.textContent()});throw error;
+    });
+    assert.deepEqual(await control.locator("option").allTextContents(),["Choose an application","Fixture North approved sale app"]);
+    await control.selectOption("12");
+    holdSaleApps=true;
+    const heldApps=new Promise(resolve=>{onSaleAppsHeld=resolve;});
+    await saleApps.getByRole("button",{name:"Refresh applications"}).click();
+    await Promise.race([heldApps,new Promise((_,reject)=>setTimeout(()=>reject(new Error("Sale application response was not held")),5000))]);
+    await page.locator('[data-etab="customers"]').click();
+    await customerSelector.getByRole("button",{name:companies[1].name,exact:true}).click();
+    await customers.getByText(/Fixture South customer/).waitFor();
+    await today.click();
+    saleAppsEmpty=true;
+    await saleApps.locator("summary").click();
+    await saleApps.getByText("There are no approved sale applications for this workspace.",{exact:true}).waitFor();
+    assert.equal(await control.isDisabled(),true);
+    assert.deepEqual(await control.locator("option").allTextContents(),["Choose an application"]);
+    saleAppsEmpty=false;saleAppsMismatch=true;
+    await saleApps.getByRole("button",{name:"Refresh applications"}).click();
+    await saleApps.getByText("Company applications could not load. Try again.",{exact:true}).waitFor();
+    assert.equal(await control.isDisabled(),true);
+    saleAppsMismatch=false;
+    await saleApps.getByRole("button",{name:"Refresh applications"}).click();
+    await control.locator('option[value="35"]').waitFor({state:"attached"});
+    const stale=page.waitForResponse(r=>r.url().endsWith("/get_company_employee_sale_pending_catalog")&&
+      r.request().postDataJSON()?.p_company_id===companies[0].id);
+    releaseSaleApps();await (await stale).finished();
+    assert.deepEqual(await control.locator("option").allTextContents(),["Choose an application","Fixture South approved sale app"]);
+    assert.equal(await control.inputValue(),"");
+    assert.equal(await saleApps.locator("form,button[type=submit]").count(),0);
+    assert.deepEqual(saleAppReads,[companies[0].id,companies[0].id,companies[1].id,companies[1].id,companies[1].id]);
+    await page.locator('[data-etab="customers"]').click();
+    await customerSelector.getByRole("button",{name:companies[0].name,exact:true}).click();
+    await customers.getByText(/Fixture North customer/).waitFor();
+    console.log("Employee sale application preview: actual Today screen, two scoped companies, empty and wrong-company responses fail closed, prior selection/delayed response dropped, no submission.");
   }
   const notebook=page.locator("[data-employee-company-notebook]");
   if(!notebookFixture)assert.equal(await notebook.count(),0);
@@ -1921,7 +1979,7 @@ try{
 
   console.log("Chromium employee report smoke: real login form/SDK, HTTP 409 and visible workspace buttons, two-company report/customer/private ratings reads, attendance UI success, mismatched confirmation and stale response isolation, upcoming leave per company, rejected login, pre-dashboard workspace choice and deduplicated focus-time revocation after a 503, and a scoped offsite shift from start to checkout"+(editReportFixture?", plus session-only count recovery, revision-conflict refresh and same-day edit":linkedReportFixture?", plus scoped linked report and refresh after unconfirmed":initialReportFixture?", plus a confirmed first daily report":"")+(directCustomerFixture?", plus direct registration, exact retry, conflict review and stale catalog isolation":"")+(assignmentReplyFixture?", plus assignment response, conflict refresh and stale company response isolation":"")+(employeeSalesFixture?", plus scoped employee sales, separate zero/missing/disabled states and old month isolation":"")+(inviteLinkFixture?", plus invite URL scrubbing, explicit acceptance, refreshed membership and expiry":"")+(firstInviteFixture?", plus isolated first-company Auth, MFA denial and no persisted session":"")+(notebookFixture?", plus read-only notebook scope and late-company response isolation":"")+(leadDashboardFixture?", plus isolated lead shell with two teams, company switch and role revocation":", plus team leader shell off by default")+(platformRegistryFixture?", plus separate platform registry authorization, MFA and revocation":", plus platform registry off by default")+". Account-bound device preferences and local employee sign-out/reload passed. All Auth/API responses are synthetic."+(leaveRequestFixture?" Leave-request refresh and isolation passed.":""));
 }finally{
-  releasePendingInvites();releaseManagerMonth();releaseManagerDetail();releaseStaffSwitch();releaseNorth();releaseAttendance();releaseLeave();releaseLeaveHistory();releaseDirect();releaseAssignmentReply();releaseSales();releaseNote();releaseLead();
+  releaseSaleApps();releasePendingInvites();releaseManagerMonth();releaseManagerDetail();releaseStaffSwitch();releaseNorth();releaseAttendance();releaseLeave();releaseLeaveHistory();releaseDirect();releaseAssignmentReply();releaseSales();releaseNote();releaseLead();
   await browser?.close();
   await Promise.all(servers.map(server=>new Promise(resolve=>server.close(resolve))));
   await rm(root,{force:true,recursive:true});

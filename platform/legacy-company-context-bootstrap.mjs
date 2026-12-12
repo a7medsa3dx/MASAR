@@ -13,6 +13,7 @@ import { installEmployeeAssignedProjects } from "./employee-assigned-projects-vi
 import { installCompanyEmployeeMonthlySales } from "./company-employee-monthly-sales-view.mjs";
 import { installEmployeeCompanyNotebook } from "./employee-company-notebook-view.mjs";
 import { installEmployeeSaleRequestHistory } from "./company-employee-sale-request-history-view.mjs";
+import { installEmployeeSaleApplicationCatalog } from "./company-employee-sale-application-catalog.mjs";
 import { installCompanyEmployeeInitialReport } from "./company-employee-initial-report-view.mjs";
 import { installEmployeeCompanyCustomers } from "./employee-company-customers-view.mjs";
 import { installEmployeePrivateRatings } from "./employee-private-ratings-view.mjs";
@@ -85,6 +86,7 @@ export function bootLegacyCompanyContext({
   installEmployeeCompanyAccount({windowRef,provider,supabase,preferences:employeeDevicePreferences});
   installEmployeeEmploymentSummary({windowRef,provider,supabase});
   installEmployeeSaleRequestHistory({windowRef,provider,supabase});
+  installEmployeeSaleApplicationCatalog({windowRef,provider,supabase});
   installEmployeeCompanyNotebook({windowRef,provider,supabase});
   installCompanyEmployeeInitialReport({windowRef,provider,supabase});
   installEmployeeCompanyCustomers({windowRef,provider,supabase});
