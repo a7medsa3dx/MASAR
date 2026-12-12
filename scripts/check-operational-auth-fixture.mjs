@@ -44,7 +44,7 @@ export async function withFixtureEmployeeSessions({binary,connected,loopbackPort
     }
     if(!ready)throw Error("Supabase Auth fixture did not start: "+(failure?.code??auth.exitCode??"timeout")+" "+output);
     const sessions=[];
-    for(const area of ["north","south"]){
+    for(const area of ["north","south","north-owner","south-owner"]){
       const email=area+"@fixture.example.com",password="Aa0!"+randomBytes(16).toString("hex");
       const signup=await request("/signup",{body:{email,password}});
       assert.ok(signup.ok,"Synthetic signup status "+signup.status);
@@ -61,7 +61,7 @@ export async function withFixtureEmployeeSessions({binary,connected,loopbackPort
       assert.equal((await identity.json()).id,user.id);
       sessions.push({userId:user.id,token:access_token});
     }
-    assert.notEqual(sessions[0].userId,sessions[1].userId);
+    assert.equal(new Set(sessions.map(session=>session.userId)).size,sessions.length);
     return await use({sessions,authOrigin:origin});
   }finally{
     if(auth.exitCode===null&&auth.signalCode===null&&!failure){

@@ -43,7 +43,7 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
     await db.query("update public.attendance set employee_id=$1 where company_id=$2",[employeeSouth,south]);
     if(sessions){
       const {prepareLeaveFixture}=await import("./check-employee-leave-http-fixture.mjs");
-      await prepareLeaveFixture(db,[[north,employeeNorth],[south,employeeSouth]]);
+      await prepareLeaveFixture(db,[[north,employeeNorth,sessions[2].userId],[south,employeeSouth,sessions[3].userId]]);
     }
   });
 

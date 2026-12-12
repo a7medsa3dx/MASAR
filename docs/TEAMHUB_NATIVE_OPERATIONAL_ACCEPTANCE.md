@@ -55,7 +55,7 @@ For the official Linux x86 archive, SHA-256 is
 
 With both binary options set, the same command starts real Supabase Auth
 against another disposable database, applies the bundled Auth migrations,
-and signs up two synthetic emails with local auto-confirmation and no mail
+and signs up synthetic employees and owners with local auto-confirmation and no mail
 service. It verifies password login (including a wrong-password denial) and
 the returned identities, then uses the access tokens minted by Auth to run
 the existing attendance and membership tests in PostgREST. The Auth tokens
@@ -70,5 +70,13 @@ respective companies; the exact retry returns the same saved receipt, the
 list only shows the selected employee/company receipt, and a disabled
 company module permits no new write. The test checks the persisted rows as
 well as the HTTP results. It does not deploy the Edge entry point or its
-Supabase SDK wiring, use a live project, or cover approval/attendance
-writes. All flags and service-role credentials are fixture-only.
+Supabase SDK wiring, use a live project, or cover hosted attendance writes. All flags and service-role credentials are fixture-only.
+
+
+The real review handler additionally verifies that only the synthetic company
+owners (not ordinary employees) see the pending queues, owner approval and
+its repeat produce one recorded leave day, a different company can reject
+its own pending request without creating a day, and both employee histories
+reflect their final statuses. The service-only approval grant is applied
+from the repository's staged SQL after the unified calendar migration, only
+inside the disposable database. This does not change runtime defaults.
