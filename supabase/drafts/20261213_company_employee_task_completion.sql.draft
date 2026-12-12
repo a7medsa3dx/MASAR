@@ -1,0 +1,53 @@
+-- DRAFT ONLY. Uses the existing company-scoped personal notebook.
+-- No task creation, reassignment, reopening, project linking, or note changes.
+begin;
+create function public.complete_company_employee_task(
+ p_actor uuid,p_company uuid,p_task uuid,p_expected_updated_at timestamptz
+)
+returns jsonb
+language plpgsql security definer set search_path='' set row_security=off
+as $fn$
+declare v_task public.employee_daily_notes%rowtype; v_original jsonb;
+begin
+  if p_actor is null or p_company is null or p_task is null or p_expected_updated_at is null
+     or not pg_catalog.isfinite(p_expected_updated_at) then raise invalid_parameter_value; end if;
+  perform 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    join public.company_enabled_modules s on s.company_id=c.id and s.module_key='tasks' and s.enabled
+    where m.user_id=p_actor and m.company_id=p_company and m.role='member' and m.status='active'
+      and c.status='active' and p.active is true and p.account_status='active'
+    for share of m,c,p,s;
+  if not found then raise insufficient_privilege; end if;
+  select * into v_task from public.employee_daily_notes n
+    where n.id=p_task and n.company_id=p_company and n.employee_id=p_actor and n.kind='task'
+      and n.is_shared is false and n.share_all is false and n.share_scope='none'
+    for update;
+  if not found then raise insufficient_privilege; end if;
+  if not pg_catalog.isfinite(coalesce(v_task.updated_at,v_task.created_at))
+     or coalesce(v_task.updated_at,v_task.created_at) is null then raise invalid_parameter_value; end if;
+  if v_task.is_completed is distinct from true then
+    if coalesce(v_task.updated_at,v_task.created_at) is distinct from p_expected_updated_at then
+      raise sqlstate 'PT409' using message='Reload the current task';
+    end if;
+    v_original:=pg_catalog.to_jsonb(v_task)-'is_completed'-'updated_at';
+    update public.employee_daily_notes
+      set is_completed=true,updated_at=greatest(pg_catalog.clock_timestamp(),p_expected_updated_at+interval '1 microsecond')
+      where id=p_task and company_id=p_company and employee_id=p_actor and kind='task'
+      returning * into v_task;
+    if not found or v_task.is_completed is distinct from true or v_task.id is distinct from p_task
+      or v_task.company_id is distinct from p_company or v_task.employee_id is distinct from p_actor or v_task.kind is distinct from 'task'
+      or v_task.is_shared is distinct from false or v_task.share_all is distinct from false or v_task.share_scope is distinct from 'none'
+      or v_task.updated_at is null or not pg_catalog.isfinite(v_task.updated_at) or v_task.updated_at<=p_expected_updated_at
+      or (pg_catalog.to_jsonb(v_task)-'is_completed'-'updated_at') is distinct from v_original then
+      raise sqlstate 'PT409' using message='Could not confirm task completion';
+    end if;
+  end if;
+  return pg_catalog.jsonb_build_object('company_id',p_company,'task_id',v_task.id,
+    'completed',true,'updated_at',coalesce(v_task.updated_at,v_task.created_at));
+end;
+$fn$;
+revoke all on function public.complete_company_employee_task(uuid,uuid,uuid,timestamptz)
+ from public,anon,authenticated,service_role;
+grant execute on function public.complete_company_employee_task(uuid,uuid,uuid,timestamptz) to service_role;
+commit;
