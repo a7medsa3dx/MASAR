@@ -107,6 +107,8 @@ cross join lateral (
   order by c0.created_at, c0.id
   limit 1
 ) c
+-- A standalone personal identity has no legacy company role.
+where p.role is not null
 on conflict (company_id, user_id) do nothing;
 
 -- Fail closed until reviewed, tenant-aware RLS policies are introduced in a later phase.

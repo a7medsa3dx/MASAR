@@ -35,3 +35,42 @@ access and does not create a profile. No browser route uses it by default.
 The opt-in client accepts only a current, matching session and narrow reply.
 Verify the actual Auth user fields, MFA state and profile contract in an
 isolated staging environment before any deployment or activation decision.
+
+### Personal signup and CV preview
+
+The opt-in preview adds a standalone personal route using the same Supabase
+Auth project and user ID, with a separate browser storage key from the employee
+shell. Signup uses email, a global username and a password. The PKCE email
+callback verifies the Auth account through the existing personal identity
+endpoint. The service-only provisioning RPC creates the matching profile
+after confirmation, using the existing unique username index. The legacy role
+and employee code are empty. Personal profiles start private, undiscoverable,
+and outside the workspace backfill. A username conflict after confirmation is
+recoverable in the same session.
+
+The CV stores six text fields and at most one replaceable JPEG. The browser
+scales and compresses the image to at most 720 pixels per side and 256 KiB.
+The Edge function decodes and re-encodes it before saving single-row private
+data. Each published field and the photo need explicit consent. The exact-ID
+visitor projection serves only opted-in content to verified identities,
+respects bilateral blocks, and is independent of the global directory.
+The personal page provides an owner edit screen and a publication preview.
+There is no directory or standalone public navigation link for the visitor
+component in this change.
+
+Paste an existing invitation link from the same preview after sign-in.
+Acceptance uses the existing invitation Edge endpoint and the same confirmed
+Auth account. That endpoint alone adds membership. The CV remains attached to
+the same person. The personal route does not open a company workspace.
+
+For isolated setup, verify the tenant RLS and username migrations, the stable
+Auth email and profile privacy drafts, and the invitation schema first.
+Review the local profiles schema and the nullable legacy role/code columns
+in the provisioning draft. Apply the two `20261212_personal_*` drafts to the
+isolated database only. Configure email confirmation and allowlist the exact
+preview callback `/personal/confirm` on that preview's origin. Open the
+confirmation in the browser where registration began so PKCE can recover its
+verifier. Enable `PERSONAL_IDENTITY_ENABLED` and
+`TENANT_PERSONAL_SIGNUP_CV_ENABLED` only on the isolated Edge services.
+Build the preview with `TEAMHUB_PERSONAL_SIGNUP_CV_ENABLED=true` in addition
+to the existing explicit preview origin and backend settings.
