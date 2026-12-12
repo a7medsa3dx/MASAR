@@ -133,6 +133,12 @@ jobs:
         run: |
           docker exec ${{ job.services.postgres.id }} createdb -U postgres operationalfixture
           deno run --allow-env --allow-net=127.0.0.1:5432 --allow-read scripts/check-company-customer-catalog-postgres.mjs
+      - name: Native PostgreSQL report controls and customer associations
+        run: |
+          for suite in controls customers; do
+            docker exec ${{ job.services.postgres.id }} createdb -U postgres "report_${suite}"
+            TEAMHUB_OPERATIONAL_DATABASE_URL="postgres://postgres:fixture-only-password@127.0.0.1:5432/report_${suite}?sslmode=disable" deno run --allow-env --allow-net=127.0.0.1:5432 --allow-read "scripts/check-company-report-${suite}-postgres.mjs"
+          done
       - name: Cleanup
         if: always()
         run: docker rm -f fixture-auth || true
