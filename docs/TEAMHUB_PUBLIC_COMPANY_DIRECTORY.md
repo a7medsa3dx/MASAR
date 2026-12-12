@@ -71,3 +71,10 @@ with `TEAMHUB_PERSONAL_WORKSPACE_INTEREST_INBOX_ENABLED=true` and the personal
 account/list flags. It opens only after explicitly choosing an owned company.
 The browser renders message/date only, drops previous rows on scope/permission
 changes, and copies the exact pagination cursor without rounding.
+
+The application-form preview also needs the public directory and personal
+signup preview flags, plus `TEAMHUB_PERSONAL_COMPANY_INTEREST_SEND_ENABLED=true`.
+The public page links only its slug. In the verified personal area a published
+page is rechecked before the user reviews and confirms their exact message.
+An uncertain result retains only the same in-memory submission for retry.
+This does not send mail, attach a CV, or grant membership.

@@ -10,17 +10,20 @@ export async function startPersonalAccount({
     !/^\/personal(?:\/confirm)?\/?$/.test(windowRef.location.pathname)||windowRef.navigator.serviceWorker?.controller)return null;
   const root=windowRef.document.getElementById("personal-account");
   if(!root)return null;
+  const interestUrl=new URL(windowRef.location.href);
   const link=consumePersonalAccountLink(windowRef);
   const [{createClient},{mountPersonalCv}]=await Promise.all([loadSdk(),loadProfile()]);
   const supabase=createPersonalAccountClient(createClient,config.backendOrigin,config.publishableKey);
-  const [list,create,editor,inbox]=await Promise.all([
+  const [list,create,editor,inbox,interest]=await Promise.all([
     config.workspaceListEnabled===true?import("./personal-workspace-list.mjs"):null,
     config.workspaceListEnabled===true&&config.workspaceCreateEnabled===true?import("./personal-company-create.mjs"):null,
     config.workspaceListEnabled===true&&config.workspacePublicEditorEnabled===true?import("./personal-company-public-page.mjs"):null,
     config.workspaceListEnabled===true&&config.workspaceInterestInboxEnabled===true?import("./personal-company-interest-inbox.mjs"):null,
+    config.companyInterestSendEnabled===true?import("./personal-company-interest-send.mjs"):null,
   ]);
+  const interestSlug=interest?.personalInterestSlug(interestUrl);
   return mountPersonalAccountShell({root,windowRef,supabase,enabled:true,link,mountProfile:mountPersonalCv,
-    mountInterestInbox:inbox?.mountPersonalCompanyInterestInbox,mountPublicPageEditor:editor?.mountPersonalCompanyPublicPage,showWorkspaceModules:config.workspaceModulesEnabled===true,mountWorkspaceList:list?.mountPersonalWorkspaceList,mountCompanyCreate:create?.mountPersonalCompanyCreate});
+    mountInterestSend:interestSlug?args=>interest.mountPersonalCompanyInterestSend({...args,config,slug:interestSlug}):null,mountInterestInbox:inbox?.mountPersonalCompanyInterestInbox,mountPublicPageEditor:editor?.mountPersonalCompanyPublicPage,showWorkspaceModules:config.workspaceModulesEnabled===true,mountWorkspaceList:list?.mountPersonalWorkspaceList,mountCompanyCreate:create?.mountPersonalCompanyCreate});
 }
 
 const configElement=globalThis.document?.getElementById("personal-account-config");

@@ -60,6 +60,11 @@ export async function startPublicCompanyDirectory({config,windowRef=globalThis.w
     const entry=dataFor(response.page);
     if(entry.slug!==slug)throw Error("Mismatched page");
     status.textContent="";render(entry,true);
+    if(config.interestSendEnabled===true){
+      const interest=el("a","حابب أشتغل معاكم");
+      interest.href="/personal?interest="+encodeURIComponent(slug);
+      cards.append(interest);
+    }
   }catch{status.textContent="تعذّر تحميل صفحة الشركة.";}
 }
 const element=globalThis.document?.getElementById("company-directory-config");

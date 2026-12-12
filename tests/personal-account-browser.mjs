@@ -10,7 +10,7 @@ const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIG
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
 const settings={appOrigin,backendOrigin,publishableKey:"sb_publishable_synthetic_personal_browser_fixture"};
-const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withEditor=join(artifacts,"editor"),withInbox=join(artifacts,"inbox");
+const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withEditor=join(artifacts,"editor"),withInbox=join(artifacts,"inbox"),withSend=join(artifacts,"send");
 const sdkUrl="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 const sdk=`
 export function createClient(url,key,{auth}){
@@ -145,6 +145,12 @@ export function createClient(url,key,{auth}){
         return {data:{company_id:body.company_id,entries:Array.from({length:25},(_,i)=>row(i)),
           next:{request_id:row(24).request_id,created_at:date}}};
       }
+      if(name==="company-interest-submit"){
+        const receipt={request_id:"00000000-0000-4000-8000-000000000009",slug:body.slug};
+        if(JSON.stringify(body)!==JSON.stringify({slug:"north",message:"Synthetic text only"}))throw Error("Wrong target or fields");
+        if(!window.fixtureSendAttempts){window.fixtureSendAttempts=1;return {data:{...receipt,slug:"south"}};}
+        return {data:receipt};
+      }
       throw new Error("Unexpected synthetic request: "+name);
     },
   }};
@@ -168,6 +174,8 @@ try{
     personalWorkspaceModulesEnabled:true,personalWorkspacePublicEditorEnabled:true,...settings});
   await buildStagingPreview({outDir:withInbox,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceInterestInboxEnabled:true,...settings});
+  await buildStagingPreview({outDir:withSend,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
+    publicCompanyDirectoryEnabled:true,personalCompanyInterestSendEnabled:true,...settings});
   browser=await chromium.launch({executablePath:process.env.TEAMHUB_CHROMIUM??"/usr/bin/chromium",
     args:["--no-sandbox","--disable-background-networking"]});
   const context=await browser.newContext({serviceWorkers:"block"});
@@ -176,7 +184,18 @@ try{
     const url=new URL(route.request().url());
     if(url.href===sdkUrl){requests++;return route.fulfill({contentType:"text/javascript",body:sdk,
       headers:{"Access-Control-Allow-Origin":appOrigin}});}
+    if(url.origin===backendOrigin&&url.pathname==="/functions/v1/public-company-directory"){
+      assert.equal(route.request().headers().authorization,undefined);
+      const headers={"Access-Control-Allow-Origin":appOrigin,"Access-Control-Allow-Headers":"apikey,content-type"};
+      if(route.request().method()==="OPTIONS")return route.fulfill({status:204,headers});
+      const {action,slug}=route.request().postDataJSON();
+      if(action!=="page"||!["north","south","hidden-fixture"].includes(slug))return route.abort();
+      return route.fulfill(slug==="hidden-fixture"?{status:404,headers,json:{code:"PUBLIC_PAGE_NOT_FOUND"}}:
+        {headers,json:{page:{slug,name:slug==="north"?"North Public Fixture":"South Public Fixture",summary:"Fixture"}}});
+    }
     if(url.origin!==appOrigin)return route.abort();
+    if(url.pathname==="/companies.html")return route.fulfill({contentType:"text/html",
+      body:await readFile(join(artifact,"companies.html"),"utf8")});
     if(/^\/personal(?:\/confirm)?$/.test(url.pathname)){
       return route.fulfill({contentType:"text/html",body:await readFile(join(artifact,"personal.html"),"utf8")});
     }
@@ -367,6 +386,28 @@ try{
   await page.getByRole("button",{name:"حدّث صندوق الطلبات",exact:true}).click();
   await page.getByText("صندوق الطلبات مش متاح دلوقتي.",{exact:true}).waitFor();
   assert.equal(await page.getByText("Synthetic message 25",{exact:true}).count(),0);
+  artifact=withSend;
+  await page.goto(appOrigin+"/personal?interest=hidden-fixture");
+  await page.getByText("صفحة الشركة مش متاحة لإرسال الطلب.",{exact:true}).waitFor();
+  assert.equal(await page.getByLabel("رسالتك للشركة",{exact:true}).isVisible(),false);
+  await page.goto(appOrigin+"/personal?interest=south");
+  await page.getByRole("heading",{name:"طلب اهتمام لـ South Public Fixture",exact:true}).waitFor();
+  await page.goto(appOrigin+"/companies.html?company=north");
+  await page.getByRole("link",{name:"حابب أشتغل معاكم",exact:true}).click();
+  await page.getByRole("heading",{name:"طلب اهتمام لـ North Public Fixture",exact:true}).waitFor();
+  assert.equal(new URL(page.url()).search,"");
+  await page.getByLabel("رسالتك للشركة",{exact:true}).fill("Synthetic text only");
+  await page.getByRole("button",{name:"راجع الرسالة",exact:true}).click();
+  await page.getByText("الرسالة دي هتروح لـ North Public Fixture",{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.fixtureCalls.filter(([n])=>n==="company-interest-submit").length),0);
+  await page.getByRole("button",{name:"تأكيد إرسال الطلب",exact:true}).click();
+  await page.getByText("مقدرناش نأكد الإرسال.",{exact:false}).waitFor();
+  await page.getByRole("button",{name:"أعد نفس الطلب",exact:true}).click();
+  await page.getByText("الطلب اتسجل. رقم الطلب:",{exact:false}).waitFor();
+  assert.equal(await page.evaluate(()=>window.fixtureCalls.filter(([n])=>n==="company-interest-submit").length),2);
+  artifact=withInbox;
+  await page.goto(appOrigin+"/personal");
+  await page.getByRole("button",{name:"طلبات الاهتمام: Fixture company 2",exact:true}).waitFor();
   await page.evaluate(()=>{window.fixtureDeny=true;});
   await page.getByRole("button",{name:"حدّث القائمة",exact:true}).click();
   await page.getByText("مقدرناش نحمّل شركاتك.",{exact:false}).waitFor();
@@ -383,7 +424,7 @@ try{
   assert.equal(await page.getByRole("heading",{name:"إنشاء شركة",exact:true}).count(),0);
   assert.equal(await page.getByText("Fixture company 3",{exact:true}).count(),0);
   assert.ok(requests>0);
-  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, read-only company modules, explicit public publication, and owner-only interest inbox passed in isolated Chromium.");
+  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, read-only company modules, explicit public publication, owner-only interest inbox, and confirmed interest send passed in isolated Chromium.");
 }finally{
   await browser?.close();
   await rm(artifacts,{force:true,recursive:true});
