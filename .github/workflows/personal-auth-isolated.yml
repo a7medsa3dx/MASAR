@@ -1,7 +1,7 @@
 name: Isolated personal Auth acceptance
 on:
   push:
-    branches: [codex/personal-workspace-integration]
+    branches: [codex/personal-workspace-integration, codex/full-release-audit]
   workflow_dispatch:
 permissions:
   contents: read
