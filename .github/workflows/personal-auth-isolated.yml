@@ -16,8 +16,11 @@ jobs:
           POSTGRES_DB: authfixture
         ports:
           - 5432:5432
-        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 15
+        options: --health-cmd "pg_isready -U postgres -d authfixture" --health-interval 5s --health-timeout 5s --health-retries 15
     steps:
+      - name: Initialize isolated Auth schema
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -v ON_ERROR_STOP=1 -U postgres -d authfixture -c 'CREATE SCHEMA IF NOT EXISTS auth; ALTER ROLE postgres SET search_path TO auth, public;'
       - name: Start disposable GoTrue
         run: |
           docker run -d --name fixture-auth --network host \
