@@ -39,9 +39,12 @@ test("department client rejects invalid responses, does not read for employees, 
 test("legacy department editor, records, and cached entries are not used in company mode",()=>{
   const html=readFileSync(new URL("../index.html",import.meta.url),"utf8");
   const companyUi=html.slice(html.indexOf("async function stCompanyCustom"),html.indexOf("function stCustom("));
-  assert.match(companyUi,/esc\(row.title\)/);
-  assert.match(companyUi,/!result\?\.isCurrent\(\)/);
+  const view=readFileSync(new URL("../platform/company-departments-view.mjs",import.meta.url),"utf8");
+  assert.match(html,/TEAMHUB_COMPANY_DEPARTMENTS_NAV_ENABLED === true && canOpenTenantManagerReportRoute/);
+  assert.match(view,/esc\(row.title\)/);
+  assert.match(view,/!result\?\.isCurrent\(\)/);
   assert.match(companyUi,/A\.customSections = \[\]/);
+  assert.doesNotMatch(view,/stCustom\(|db\.from|custom_records/);
   assert.doesNotMatch(companyUi,/stCustom\(|db\.from|custom_records/);
   assert.match(html,/Owner\.renderCustom = async function \(id, editRec\) \{\s*if \(companyCustomMode\(\)\) return;/);
   assert.match(html,/if \(!tenantShellEnabled\(\) && !companyCustomMode\(\)\) A\.customSections\.filter/);

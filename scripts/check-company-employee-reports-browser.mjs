@@ -99,6 +99,9 @@ const later=days=>new Date(Date.parse(cairoDay+"T12:00:00Z")+days*86400000).toIS
 const northLeave=later(1),southLeave=later(2),lateLeave=later(3);
 let loginBlocked=false,contextDenied=false,contextUnavailable=false,northRole="member",southTitle=null,staffScenario=false;
 const staffCalls=[],managerReportCalls=[],staffInviteCalls=[],managerTeamReads=[],managerTeamCreates=[];
+const deptReads=[];
+let holdDeptFields=false,releaseDeptFields=()=>{},onDeptFieldsHeld=()=>{};
+const deptId=n=>"00000000-0000-4000-8000-"+String(500+n).padStart(12,"0");
 const managerTeamId="00000000-0000-4000-8000-000000000061",newManagerTeams=[];
 let holdManagerDetail=false,releaseManagerDetail=()=>{};
 const monthlyManagerCalls=[],managerPortfolioCalls=[],managerLeaveCalls=[];
@@ -475,6 +478,26 @@ try{
       const rows=(items)=>reply(200,(req.headers.accept??"").includes("vnd.pgrst.object")?items[0]??null:items);
       const scope=q.get("company_id")?.replace(/^eq\./,"");
       const company=companies.find(row=>row.id===scope);
+      if(staffScenario&&["company_custom_departments","company_custom_department_fields"].includes(table)){
+        const offset=Number(q.get("offset")??0),limit=Number(q.get("limit")??31);
+        const section=q.get("section_id")?.replace(/^eq\./,"");
+        deptReads.push({table,scope,section,offset,limit,method});
+        if(!company||method!=="GET"||auth!=="Bearer "+token||limit!==31)return reply(403,{message:"Manager department fixture mismatch"});
+        const north=company===companies[0],name=north?"North":"South";
+        if(table==="company_custom_departments"){
+          const count=north?31:1,base=north?1:40;
+          return rows(Array.from({length:count},(_,i)=>({company_id:scope,id:deptId(base+i),title:name+" department "+(i+1),
+            description:null,active:i===0,field_count:i===0?1:0})).slice(offset,offset+limit));
+        }
+        if(section!==deptId(north?1:40))return reply(403,{message:"Manager department fields are out of scope"});
+        if(holdDeptFields){
+          holdDeptFields=false;
+          await new Promise(resolve=>{releaseDeptFields=resolve;onDeptFieldsHeld();});
+          return reply(400,{message:"Private stale department details"});
+        }
+        return rows([{company_id:scope,section_id:section,id:deptId(north?71:72),label:name+" reference",
+          field_type:"text",required:true,show_in_table:false}]);
+      }
       if(staffScenario&&table==="company_team_overview"){
         managerTeamReads.push(scope);
         if(!company||auth!=="Bearer "+token||method!=="GET")return reply(403,{message:"Manager teams fixture scope mismatch"});
@@ -1374,6 +1397,7 @@ try{
   await clean.addInitScript(()=>{
     window.TEAMHUB_COMPANY_WORK_SCHEDULE_ENABLED=true;
     window.TEAMHUB_COMPANY_TEAMS_NAV_ENABLED=true;
+    window.TEAMHUB_COMPANY_DEPARTMENTS_NAV_ENABLED=true;
   });
   await clean.route("**/*",route=>{
     const url=route.request().url();
@@ -1398,6 +1422,10 @@ try{
   assert.equal(await employeeDeniedTeams.isHidden(),true);
   assert.equal(await employeeDeniedTeams.textContent(),"");
   assert.equal(await employeePage.locator('[data-nav="companyteams"]').count(),0);
+  await employeePage.evaluate(()=>window.showSection("companyDepartmentsSection"));
+  assert.equal(await employeePage.locator("#companyDepartmentsSection").isHidden(),true);
+  assert.equal(await employeePage.locator('[data-nav="companydepartments"]').count(),0);
+  assert.equal(deptReads.length,0);
   await employeePage.locator('[data-etab="account"]').click();
   const deviceLocale=employeePage.locator("#employeeDeviceLocale"),deviceTheme=employeePage.locator("#employeeDeviceTheme");
   const beforeDeviceWrites=fixtureMetadataWrites.length;
@@ -1450,6 +1478,7 @@ try{
     window.TEAMHUB_COMPANY_STAFF_ROSTER_ENABLED=true;
     window.TEAMHUB_COMPANY_WORK_SCHEDULE_ENABLED=true;
     window.TEAMHUB_COMPANY_TEAMS_NAV_ENABLED=true;
+    window.TEAMHUB_COMPANY_DEPARTMENTS_NAV_ENABLED=true;
     window.TEAMHUB_COMPANY_TEAM_CREATE_ENABLED=true;
     window.TEAMHUB_COMPANY_LEAVE_REVIEW_ENABLED=true;
     window.TEAMHUB_COMPANY_LEAVE_APPROVAL_ENABLED=true;
@@ -1512,6 +1541,30 @@ try{
   await teamsSection.getByRole("heading",{name:"North support"}).waitFor();
   assert.equal(managerTeamReads.length,preTeamRefresh+1);
   assert.equal(unscopedStartup.length,legacyBeforeTeamRefresh,"Tenant refresh must not read global legacy settings");
+  const deptNav=managerPage.locator('#mgrSidebar [data-nav="companydepartments"]');
+  const deptSection=managerPage.locator("#companyDepartmentsSection");
+  await deptNav.evaluate(button=>button.click());
+  await deptSection.getByRole("heading",{name:"North department 1",exact:true}).waitFor();
+  assert.equal(await deptSection.getByRole("heading",{name:"North department 31",exact:true}).count(),0);
+  assert.equal(deptReads.some(r=>r.section),false,"Fields must load only when opened");
+  await deptSection.getByRole("button",{name:"Next",exact:true}).click();
+  await deptSection.getByRole("heading",{name:"North department 31",exact:true}).waitFor();
+  assert.equal(await deptSection.getByRole("button",{name:"Next",exact:true}).count(),0);
+  await deptSection.getByRole("button",{name:"Previous",exact:true}).click();
+  const firstFields=deptSection.getByRole("heading",{name:"North department 1",exact:true}).locator("..").locator("summary");
+  const fieldsHeld=new Promise(resolve=>{onDeptFieldsHeld=resolve;});
+  holdDeptFields=true;
+  await firstFields.click();
+  await fieldsHeld;
+  const fieldResponse=managerPage.waitForResponse(r=>r.url().includes("company_custom_department_fields")&&r.status()===400);
+  await firstFields.click();
+  releaseDeptFields();
+  await (await fieldResponse).finished();
+  assert.equal(await deptSection.getByText("Department fields could not load.").count(),0);
+  await firstFields.click();
+  await deptSection.getByText("North reference",{exact:true}).waitFor();
+  assert.equal(await deptSection.locator("form,input,textarea").count(),0);
+  assert.ok(deptReads.some(r=>r.offset===30&&r.limit===31));
   const dayOffNav=managerPage.locator('#mgrSidebar [data-nav="daysoff"]');
   const dayOff=managerPage.locator("#employeeDaysOffSection"),dayOffStatus=dayOff.locator("#dayOffStatus");
   failManagerLeave=true;
@@ -1644,6 +1697,16 @@ try{
   await managerPage.waitForFunction(()=>window.teamHubCompanyContextProvider.getSnapshot().gate?.companyId==="00000000-0000-4000-8000-000000000022");
   await managerBody.waitFor();
   assert.equal(await managerBody.evaluate(node=>node.inert),false);
+  await deptNav.evaluate(button=>button.click());
+  await deptSection.getByRole("heading",{name:"South department 1",exact:true}).waitFor();
+  await managerPage.evaluate(()=>window.EL.applyAppLocale("ar",false));
+  await deptSection.getByRole("heading",{name:"إدارات الشركة المخصصة",exact:true}).waitFor();
+  await deptSection.getByText("تفاصيل الخانات",{exact:true}).click();
+  await deptSection.getByText("South reference",{exact:true}).waitFor();
+  assert.doesNotMatch(await deptSection.textContent(),/North department|North reference/);
+  assert.deepEqual([...new Set(deptReads.map(row=>row.scope))],companies.map(company=>company.id));
+  await managerPage.evaluate(()=>window.EL.applyAppLocale("en",false));
+  console.log("Manager departments: real navigation, page bounds and lazy scoped fields, stale closed field response fenced, bilingual copy, employee denied.");
   await teamNav.evaluate(button=>button.click());
   await teamsSection.getByRole("heading",{name:"Fixture South Operations"}).waitFor();
   assert.doesNotMatch(await teamsSection.textContent(),/Fixture North|North support/);

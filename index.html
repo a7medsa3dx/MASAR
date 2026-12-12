@@ -4733,6 +4733,7 @@ html[data-el-theme="dark"] #employeeNotebookCard .el-nb-daily-status.is-active{b
 <section id="monthlyReportSection" class="hidden"></section>
 <section id="companyWorkScheduleSection" class="hidden"></section>
 <section id="companyTeamsSection" class="hidden"></section>
+<section id="companyDepartmentsSection" class="hidden"></section>
 <section id="alertsSection" class="hidden"></section>
 <section id="settingsSection" class="hidden"></section>
 <section id="customSectionView" class="hidden"></section>
@@ -12378,7 +12379,7 @@ const EN_LABELS = {
   'nav.dailycontrols':'Report Deferrals & Exemptions','nav.sales':'Sales & Targets','nav.reports':'Daily Reports',
   'nav.customers':'Customers','nav.campaigns':'Ad Campaigns','nav.apptypes':'Application Types',
   'nav.monthly':'Monthly Report','nav.smart':'Smart Messages','nav.contracts':'Contracts & Commissions',
-  'nav.alerts':'Notifications','nav.settings':'Settings','nav.workschedule':'Work schedule','nav.companyteams':'Work teams',
+  'nav.alerts':'Notifications','nav.settings':'Settings','nav.workschedule':'Work schedule','nav.companyteams':'Work teams','nav.companydepartments':'Departments',
   'emp.today':'Today','emp.sales':'Sales','emp.report':'Report','emp.customers':'Customers','emp.chat':'Messages','emp.account':'My Account',
   'cat.interested':'Interested','cat.noreply':'No Reply','cat.notinterested':'Not Interested','cat.withthem':'With Them',
   'brand.name':'TEAMHUB','brand.sub':'Company Dashboard'
@@ -15228,6 +15229,7 @@ function applyAppLocale(locale, persist=true){
   });
   if(typeof buildSidebar === 'function' && A.isOwner && $('mgrSidebar')) buildSidebar();
   if (typeof renderCompanyWorkSchedule === 'function' && !$('companyWorkScheduleSection')?.classList.contains('hidden')) void renderCompanyWorkSchedule();
+  if (typeof renderManagerCompanyDepartments === 'function' && !$('companyDepartmentsSection')?.classList.contains('hidden')) void renderManagerCompanyDepartments();
   if(localeObserver){ localeObserver.disconnect(); localeObserver=null; }
   translateLocaleElement(document.body,next);
   if(next==='en') watchLocaleContent();
@@ -15255,7 +15257,7 @@ const LABELS = {
   'nav.home': 'الرئيسية', 'nav.employees': 'الموظفون', 'nav.attendance': 'الحضور والانصراف', 'nav.daysoff': 'الإجازات',
   'nav.dailycontrols': 'تأجيل وإعفاء التقارير',
   'nav.sales': 'المبيعات والأهداف', 'nav.reports': 'التقارير اليومية', 'nav.customers': 'لوحة العملاء', 'nav.campaigns': 'الحملات الإعلانية',
-  'nav.apptypes': 'أنواع الأبلكيشن', 'nav.monthly': 'التقرير الشهري', 'nav.smart': 'الرسائل الذكية', 'nav.contracts': 'العقود والعمولات', 'nav.alerts': 'التنبيهات', 'nav.settings': 'الإعدادات', 'nav.workschedule': 'مواعيد الشغل', 'nav.companyteams': 'فرق العمل',
+  'nav.apptypes': 'أنواع الأبلكيشن', 'nav.monthly': 'التقرير الشهري', 'nav.smart': 'الرسائل الذكية', 'nav.contracts': 'العقود والعمولات', 'nav.alerts': 'التنبيهات', 'nav.settings': 'الإعدادات', 'nav.workschedule': 'مواعيد الشغل', 'nav.companyteams': 'فرق العمل', 'nav.companydepartments': 'الإدارات',
   'emp.today': 'اليوم', 'emp.sales': 'المبيعات', 'emp.report': 'التقرير', 'emp.customers': 'العملاء', 'emp.chat': 'الرسائل', 'emp.account': 'حسابي',
   'cat.interested': 'مهتم', 'cat.noreply': 'لم يرد', 'cat.notinterested': 'غير مهتم', 'cat.withthem': 'معاهم',
   'brand.name': 'TEAMHUB', 'brand.sub': 'لوحة إدارة الشركة'
@@ -15457,15 +15459,16 @@ async function campaignStatsWithoutExcludedEmployee(campaigns) {
 // ---------------- التنقل ----------------
 const MGR = ['dashboardSection', 'employeesSection', 'companyStaffSection', 'salesManagementSection', 'employeeDaysOffSection', 'accountSettingsSection',
   'employmentTermsSection', 'smartMessagesSection', 'passwordChangeSection', 'reportsSection', 'dailyReportControlsSection', 'customersSection', 'campaignsSection',
-  'appTypesSection', 'alertsSection', 'settingsSection', 'monthlyReportSection', 'companyWorkScheduleSection', 'companyTeamsSection', 'customSectionView'];
+  'appTypesSection', 'alertsSection', 'settingsSection', 'monthlyReportSection', 'companyWorkScheduleSection', 'companyTeamsSection', 'companyDepartmentsSection', 'customSectionView'];
 const ALL_SECTIONS = ['loginSection', 'recoverySection', 'employeeDashboardSection'].concat(MGR);
 const SEC2NAV = { dashboardSection: 'home', employeesSection: 'employees', companyStaffSection: 'employees', salesManagementSection: 'sales', employeeDaysOffSection: 'daysoff',
   employmentTermsSection: 'contracts', smartMessagesSection: 'smart', accountSettingsSection: 'account', passwordChangeSection: 'account',
-  reportsSection: 'reports', dailyReportControlsSection: 'dailycontrols', customersSection: 'customers', campaignsSection: 'campaigns', appTypesSection: 'apptypes', alertsSection: 'alerts', settingsSection: 'settings', monthlyReportSection: 'monthly', companyWorkScheduleSection: 'workschedule', companyTeamsSection: 'companyteams' };
+  reportsSection: 'reports', dailyReportControlsSection: 'dailycontrols', customersSection: 'customers', campaignsSection: 'campaigns', appTypesSection: 'apptypes', alertsSection: 'alerts', settingsSection: 'settings', monthlyReportSection: 'monthly', companyWorkScheduleSection: 'workschedule', companyTeamsSection: 'companyteams', companyDepartmentsSection: 'companydepartments' };
 
 const BUILTIN = [
   { key: 'home', icon: 'grid', grp: 'main', go: () => { A.activeNav = 'home'; window.showSection('dashboardSection'); Owner.renderHome(); } },
   { key: 'employees', icon: 'users', grp: 'main', go: () => proxy('manageEmployeesButton', 'employees') },
+  { key: 'companydepartments', icon: 'folder', grp: 'main', go: () => window.showSection('companyDepartmentsSection') },
   { key: 'companyteams', icon: 'users', grp: 'main', go: () => window.showSection('companyTeamsSection') },
   { key: 'workschedule', icon: 'calendar', grp: 'main', go: () => window.showSection('companyWorkScheduleSection') },
   { key: 'daysoff', icon: 'calendar', grp: 'main', go: () => proxy('openEmployeeDaysOffButton', 'daysoff') },
@@ -15578,15 +15581,35 @@ async function renderManagerCompanyTeams() {
   }
 }
 
+function canOpenCompanyDepartments() {
+  return window.TEAMHUB_COMPANY_DEPARTMENTS_NAV_ENABLED === true && canOpenTenantManagerReportRoute() &&
+    document.body.dataset.preview !== "1";
+}
+async function renderManagerCompanyDepartments() {
+  const host = $("companyDepartmentsSection"), provider = window.teamHubCompanyContextProvider;
+  const active = provider?.getSnapshot()?.company?.active, user = A.authUser?.id;
+  const viewOpen = () => canOpenCompanyDepartments() && A.authUser?.id === user &&
+    host && !host.classList.contains("hidden") && provider?.getSnapshot()?.company?.active === active;
+  if (!viewOpen()) return;
+  host.replaceChildren();
+  try {
+    const { renderCompanyDepartments } = await import("./platform/company-departments-view.mjs");
+    if (viewOpen()) await renderCompanyDepartments({host,viewOpen,provider,supabase:db,locale:document.documentElement.lang});
+  } catch {
+    if (viewOpen()) host.textContent = getAppLocale() === "en" ? "Company departments could not load." : "تعذر تحميل إدارات الشركة.";
+  }
+}
+
 function navItems() {
   const staffReady = window.teamHubCompanyStaffRoster && window.TEAMHUB_COMPANY_STAFF_ROSTER_ENABLED === true;
   const enabledItems = tenantShellEnabled() ? BUILTIN.filter(item =>
     ["home","daysoff"].includes(item.key) || (item.key === "employees" && staffReady) ||
     (item.key === "workschedule" && canOpenCompanyWorkSchedule()) ||
     (item.key === "companyteams" && canOpenCompanyTeams()) ||
+    (item.key === "companydepartments" && canOpenCompanyDepartments()) ||
     (item.key === "reports" && canOpenTenantManagerReports()) ||
     (item.key === "monthly" && canOpenTenantManagerMonthlyReport()) ||
-    (["customers","campaigns"].includes(item.key) && canOpenTenantManagerCustomerView(item.key))) : BUILTIN.filter(item => !["workschedule","companyteams"].includes(item.key));
+    (["customers","campaigns"].includes(item.key) && canOpenTenantManagerCustomerView(item.key))) : BUILTIN.filter(item => !["workschedule","companyteams","companydepartments"].includes(item.key));
   const items = enabledItems.map(b => Object.assign({ label: lab('nav.' + b.key) }, b));
   if (!tenantShellEnabled() && !companyCustomMode()) A.customSections.filter(s => s.active).forEach(s => items.push({ key: 'cs:' + s.id, label: s.title, icon: s.icon, grp: 'custom', color: s.color,
     go: () => { A.activeNav = 'cs:' + s.id; window.showSection('customSectionView'); Owner.renderCustom(s.id); } }));
@@ -15635,6 +15658,7 @@ window.showSection = function (id) {
   const tenantRole = window.teamHubCompanyContextProvider?.getSnapshot().gate?.role;
   if (id === "companyWorkScheduleSection" && !canOpenCompanyWorkSchedule()) return;
   if (id === "companyTeamsSection" && !canOpenCompanyTeams()) return;
+  if (id === "companyDepartmentsSection" && !canOpenCompanyDepartments()) return;
   if (tenantShellEnabled() && id === "employeeDashboardSection" && tenantRole === "team_leader") return;
   if (id === "teamLeaderDashboardSection" &&
       (!tenantShellEnabled() || tenantRole !== "team_leader" || !window.teamHubTeamLeaderDashboard)) return;
@@ -15647,7 +15671,7 @@ window.showSection = function (id) {
        (id === "customersSection" && !canOpenTenantManagerCustomerView("customers")) ||
        (id === "campaignsSection" && !canOpenTenantManagerCustomerView("campaigns")))) return;
   if (tenantShellEnabled() && MGR.includes(id) &&
-      (!A.isOwner || !["dashboardSection","employeeDaysOffSection","companyStaffSection","reportsSection","monthlyReportSection","customersSection","campaignsSection","companyWorkScheduleSection","companyTeamsSection"].includes(id) ||
+      (!A.isOwner || !["dashboardSection","employeeDaysOffSection","companyStaffSection","reportsSection","monthlyReportSection","customersSection","campaignsSection","companyWorkScheduleSection","companyTeamsSection","companyDepartmentsSection"].includes(id) ||
        !["owner","admin"].includes(window.teamHubCompanyContextProvider?.getSnapshot().gate?.role))) return;
   if (tenantShellEnabled()) {
     if (id !== "employeeDaysOffSection" && activeDayOffSection()) resetCompanyDayOffView();
@@ -15658,6 +15682,7 @@ window.showSection = function (id) {
   }
   if (id !== "companyWorkScheduleSection") clearCompanyWorkSchedule();
   if (id !== "companyTeamsSection") $("companyTeamsSection")?.replaceChildren();
+  if (id !== "companyDepartmentsSection") $("companyDepartmentsSection")?.replaceChildren();
   [...ALL_SECTIONS,"teamLeaderDashboardSection"].forEach(s => { const el = $(s); if (el) el.classList.add('hidden'); });
   const target = $(id); if (target) target.classList.remove('hidden');
   const mode = MGR.includes(id) ? 'manager' : id === 'employeeDashboardSection' ? 'employee' : 'auth';
@@ -15675,6 +15700,7 @@ window.showSection = function (id) {
   }
   if (id === "companyWorkScheduleSection") void renderCompanyWorkSchedule();
   if (id === "companyTeamsSection") void renderManagerCompanyTeams();
+  if (id === "companyDepartmentsSection") void renderManagerCompanyDepartments();
   if (mode === 'employee') { Emp.onShow(); }
 };
 
@@ -15974,7 +16000,7 @@ const bell = $('mgrBell'); if (bell) bell.addEventListener('click', () => {
 });
 const topLogout = $('mgrLogoutTop'); if (topLogout) topLogout.addEventListener('click', () => $('logoutButton').click());
 
-window.EL = { A, $, q, qa, tenantShellEnabled, renderCompanyWorkSchedule, renderManagerCompanyTeams, esc, num, money, cairoToday, toEn, fmtDate, fmtTime, fmtDT, EGY, IC, ICON_NAMES, COLORS, icon, LABELS, lab, applyLabels,
+window.EL = { A, $, q, qa, tenantShellEnabled, renderCompanyWorkSchedule, renderManagerCompanyTeams, renderManagerCompanyDepartments, esc, num, money, cairoToday, toEn, fmtDate, fmtTime, fmtDT, EGY, IC, ICON_NAMES, COLORS, icon, LABELS, lab, applyLabels,
   errMsg, toast, guard, safe, modal, csv, typeName, typeOptions, appChip, pageHead, sqlWarn, loadSettings, loadTypes, loadEmployees, loadEmployeeTaskSettings, employeeTaskValue, employeeTaskEnabled, sortStaff, empName, filterReportEmployees, excludedReportEmployeeIds, campaignStatsWithoutExcludedEmployee,
   buildSidebar, paintActive, navItems, canOpenTenantManagerReports, canOpenTenantManagerMonthlyReport, canOpenTenantManagerCustomerView, BUILTIN, afterLogin, languagePickerHtml, bindLanguagePicker, applyAppLocale };
 })();
@@ -18580,83 +18606,22 @@ function stAccount() {
 const FT = [['text', 'نص قصير'], ['textarea', 'نص طويل'], ['number', 'رقم'], ['money', 'مبلغ'], ['date', 'تاريخ'], ['select', 'قائمة اختيارات'], ['phone', 'رقم هاتف'], ['checkbox', 'نعم / لا']];
 const WID = [[1, 'ثلث العرض'], [2, 'ثلثا العرض'], [3, 'عرض كامل']];
 async function stCompanyCustom() {
-  const host = $('stBody'); if (!host) return;
-  const en = getAppLocale() === 'en', tr = (ar, english) => en ? english : ar;
-  host.innerHTML = '<section class="card" data-company-custom><h3>' + tr('إدارات الشركة المخصصة', 'Company custom departments') +
-    '</h3><p class="muted">' + tr('عرض الإعدادات فقط، من غير تعديل أو عرض سجلات.', 'Read-only configuration. Records and editing are unavailable.') +
-    '</p><div id="companyCustomResult" aria-live="polite"></div></section>';
-  const resultHost = q('#companyCustomResult', host);
+  const host = $('stBody');
+  const viewOpen = () => $('stBody') === host && Owner.sTab === 'custom' &&
+    A.activeNav === 'settings' && companyCustomMode();
   const provider = window.teamHubCompanyContextProviderReady
     ? await window.teamHubCompanyContextProviderReady : window.teamHubCompanyContextProvider;
-  const current = () => host.isConnected && $('stBody') === host && resultHost.isConnected &&
-    Owner.sTab === 'custom' && A.activeNav === 'settings' && companyCustomMode();
-  const load = async (page=0) => {
-    if (!current()) return;
-    resultHost.textContent = tr('جارٍ تحميل الإدارات…', 'Loading departments…');
-    try {
-      const {loadCompanyCustomDepartments,loadCompanyCustomDepartmentFields} = await import("./platform/company-custom-departments-client.mjs");
-      if (!current()) return;
-      const result = await loadCompanyCustomDepartments({supabase:db,contextProvider:provider,page});
-      if (!current() || !result?.isCurrent()) return;
-      resultHost.innerHTML = (result.rows.length ? '<div class="stack">' + result.rows.map(row =>
-        '<article class="card"><h4>' + esc(row.title) + '</h4>' +
-        (row.description ? '<p>' + esc(row.description) + '</p>' : '') +
-        '<p class="muted">' + (row.active ? tr('ظاهرة', 'Visible') : tr('مخفية', 'Hidden')) +
-        ' · ' + esc(String(row.field_count)) + ' ' + tr('خانة', 'fields') +
-        '</p><details data-company-custom-fields><summary>' + tr('تفاصيل الخانات', 'Field definitions') +
-        '</summary><div aria-live="polite"></div></details></article>').join('') +
-        '</div>' : '<p class="empty">' + tr('مفيش إدارات في الصفحة دي.', 'No departments on this page.') + '</p>') +
-        '<div class="row">' + (page ? '<button class="btn sec" type="button" data-company-custom-prev>' + tr('السابق', 'Previous') + '</button>' : '') +
-        (result.hasNext ? '<button class="btn sec" type="button" data-company-custom-next>' + tr('التالي', 'Next') + '</button>' : '') + '</div>';
-      const prev = q('[data-company-custom-prev]',resultHost), next = q('[data-company-custom-next]',resultHost);
-      if (prev) prev.onclick = () => { if (result.isCurrent()) void load(page-1); };
-      if (next) next.onclick = () => { if (result.isCurrent()) void load(page+1); };
-      const types = new Map([
-        ['text',tr('نص قصير','Short text')],['textarea',tr('نص طويل','Long text')],
-        ['number',tr('رقم','Number')],['money',tr('مبلغ','Amount')],['date',tr('تاريخ','Date')],
-        ['select',tr('قائمة اختيارات','Dropdown')],['phone',tr('رقم هاتف','Phone')],
-        ['checkbox',tr('نعم / لا','Yes / no')]
-      ]);
-      qa('[data-company-custom-fields]',resultHost).forEach((section,i) => {
-        const row = result.rows[i], box = q('div',section);
-        let request = 0;
-        const loadFields = async (fieldPage=0) => {
-          const token = ++request;
-          const canRender = () => current() && result.isCurrent() && section.isConnected && section.open && token === request;
-          if (!canRender()) return;
-          box.textContent = tr('جارٍ تحميل الخانات…','Loading fields…');
-          try {
-            const fields = await loadCompanyCustomDepartmentFields({
-              supabase:db,contextProvider:provider,companyId:result.companyId,sectionId:row.id,page:fieldPage
-            });
-            if (!canRender() || !fields?.isCurrent()) return;
-            box.innerHTML = (fields.rows.length ? '<ul>' + fields.rows.map(f =>
-              '<li><b>' + esc(f.label) + '</b> · ' + esc(types.get(f.field_type) || tr('نوع آخر','Other type')) +
-              (f.required ? ' · ' + tr('إلزامية','Required') : '') +
-              (f.show_in_table ? ' · ' + tr('تظهر في الجدول','Shown in table') : '') + '</li>').join('') +
-              '</ul>' : '<p class="empty">' + tr('لا توجد خانات في الصفحة دي.','No fields on this page.') + '</p>') +
-              (fieldPage ? '<button type="button" class="btn sec" data-field-prev>' + tr('السابق','Previous') + '</button>' : '') +
-              (fields.hasNext ? '<button type="button" class="btn sec" data-field-next>' + tr('التالي','Next') + '</button>' : '');
-            const back=q('[data-field-prev]',box), more=q('[data-field-next]',box);
-            if (back) back.onclick=() => void loadFields(fieldPage-1);
-            if (more) more.onclick=() => void loadFields(fieldPage+1);
-          } catch {
-            if (canRender()) box.textContent=tr('تعذر تحميل خانات الإدارة.','Department fields could not load.');
-          }
-        };
-        section.ontoggle=() => {
-          if (section.open) void loadFields();
-          else { ++request; box.replaceChildren(); }
-        };
-      });
-    } catch {
-      if (current()) resultHost.textContent = tr('تعذر تحميل إدارات الشركة.', 'Company departments could not load.');
-    }
-  };
-  await load();
+  if (!host || !viewOpen()) return;
+  const {renderCompanyDepartments} = await import("./platform/company-departments-view.mjs");
+  if (viewOpen()) await renderCompanyDepartments({host,viewOpen,provider,supabase:db,locale:getAppLocale()});
 }
 window.addEventListener('teamhub:company-context-change', event => {
   if (event.detail?.enabled !== true) return;
+  const departments = $("companyDepartmentsSection");
+  if (departments) {
+    departments.replaceChildren();
+    if (!departments.classList.contains("hidden") && canOpenCompanyDepartments()) void renderManagerCompanyDepartments();
+  }
   const teams = $("companyTeamsSection");
   if (teams) {
     teams.replaceChildren();
@@ -19836,6 +19801,7 @@ Emp.loadAssignments = async function () {
         else if (key === 'monthly') await O.renderMonthlyReport();
         else if (key === 'workschedule') await window.EL.renderCompanyWorkSchedule();
         else if (key === 'companyteams') await window.EL.renderManagerCompanyTeams();
+        else if (key === 'companydepartments') await window.EL.renderManagerCompanyDepartments();
         else if (key === 'customers') await O.renderCustomers();
         else if (key === 'campaigns') await O.renderCampaigns();
         else if (key === 'alerts') await O.renderAlerts();
