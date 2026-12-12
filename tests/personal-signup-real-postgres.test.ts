@@ -13,8 +13,8 @@ Deno.test("verified signup preserves one identity and only a real invite inserts
   const exec=(sql:string)=>db.query(sql);
   try {
     const identities=(await db.query("select id,email from auth.users where email in (\u0027fixture3@example.com\u0027,\u0027fixture-other@example.com\u0027)")).rows;
-    const person=identities.find(x=>x.email==="fixture3@example.com")?.id;
-    const other=identities.find(x=>x.email==="fixture-other@example.com")?.id;
+    const person=identities.find((x:{email:string;id:string})=>x.email==="fixture3@example.com")?.id;
+    const other=identities.find((x:{email:string;id:string})=>x.email==="fixture-other@example.com")?.id;
     assert.ok(person && other);
     await exec(`
       create role anon; create role authenticated; create role service_role;
