@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import {randomBytes} from "node:crypto";
+import {createHmac,randomBytes} from "node:crypto";
 import {createServer} from "node:net";
 import {once} from "node:events";
 import {realpath} from "node:fs/promises";
@@ -92,12 +92,27 @@ export async function checkPersonalConfirmationNative(options,sdkPath,postgrestB
       assert.equal(identity.status,200);
       const user=await identity.json();
       assert.equal(user.id,userId);assert.equal(user.email,recipient);assert.ok(user.email_confirmed_at);
+      // Create synthetic owners in the local Auth instance without sending any SMTP mail.
+      const fixtureOwner=async suffix=>{
+        const base64=value=>Buffer.from(JSON.stringify(value)).toString("base64url");
+        const encoded=base64({alg:"HS256",typ:"JWT"})+"."+base64({role:"service_role",exp:Math.floor(Date.now()/1000)+60});
+        const bearer=encoded+"."+createHmac("sha256",options.secret).update(encoded).digest("base64url");
+        const email="interest-"+suffix+"@fixture.example.com",password="Aa0!"+randomBytes(16).toString("hex");
+        const created=await request("/admin/users",{bearer,body:{email,password,email_confirm:true}});
+        assert.ok(created.ok,"Synthetic owner creation status "+created.status);
+        const login=await request("/token?grant_type=password",{body:{email,password}});
+        assert.equal(login.status,200);
+        const ownerSession=await login.json();
+        assert.equal(ownerSession.user.email,email);
+        assert.ok(ownerSession.user.email_confirmed_at);
+        return ownerSession;
+      };
       await options.connected(database,async db=>{
         assert.deepEqual((await db.query("select id,email from auth.users")).rows,[{id:userId,email:recipient}]);
         assert.equal((await db.query("select to_regclass('public.company_memberships') as membership")).rows[0].membership,null);
         const {checkPersonalCvNative}=await import("./check-personal-cv-native-fixture.mjs");
         await checkPersonalCvNative({db,dbPort:options.dbPort,database,authOrigin,appOrigin,postgrestBinary,
-          loopbackPort:options.loopbackPort,createClient,session,sdkModule:await realpath(sdkPath)});
+          loopbackPort:options.loopbackPort,createClient,session,fixtureOwner,sdkModule:await realpath(sdkPath)});
       });
       console.log("Real GoTrue signup: local SMTP confirmation, no pre-confirmation session, PKCE callback scrubbing and actual SDK exchange.");
     });

@@ -191,3 +191,13 @@ PostgREST and staged SQL. It verifies replacement and removal without
 losing text, absence on the public projection until explicitly shared,
 and rejection of multiple images or CV attachments. It does not use
 hosted Storage or confirm the browser image picker.
+
+Before the invitation, the same independent account submits a message
+with selected CV fields to one synthetic company and a message alone
+to another. The actual submission, inbox and shared-CV handlers run
+against PostgREST and the staged SQL. Each owner reads only their
+company's inbox, and shared text is the saved selection rather than the
+latest CV. A stale selection requires review, a repeated submission
+cannot change consent, and neither request grants membership. The two
+additional synthetic owners use local Auth, without sending invitations
+or contacting a real company.

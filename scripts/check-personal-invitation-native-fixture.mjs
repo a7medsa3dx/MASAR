@@ -26,7 +26,7 @@ export async function checkPersonalInvitation({db,session,sdkModule,authOrigin,o
   const north=randomUUID(),south=randomUUID(),owner=randomUUID(),id=session.user.id,token=randomBytes(32).toString("hex");
   await db.query("insert into auth.users(id,email) values($1,'invite-owner@fixture.example.com')",[owner]);
   await db.query("insert into public.profiles(id,username,role,active,account_status) values($1,'fixture-invite-owner','manager',true,'active')",[owner]);
-  await db.query("insert into public.companies values($1,'active'),($2,'active')",[north,south]);
+  await db.query("insert into public.companies(id,status) values($1,'active'),($2,'active')",[north,south]);
   await db.query("insert into public.company_memberships values($1,$2,'owner','active',now())",[north,owner]);
   // Start with an already issued invitation; invitation creation and delivery are not exercised here.
   await db.query(`insert into public.company_invitations(company_id,invited_by_user_id,email,invited_role,token_hash,expires_at)
