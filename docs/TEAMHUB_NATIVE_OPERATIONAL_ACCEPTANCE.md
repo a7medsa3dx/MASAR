@@ -135,3 +135,21 @@ inventory, existing data correctness, deployment or rollback readiness.
 The fixture demonstrates failure before the defaults are removed, success
 on a synthetic fully prepared schema, and detection of deliberate schema
 drift. The assessment itself removes no defaults.
+
+## Optional cross-cluster logical restore
+
+Use trusted PostgreSQL 17 client binaries (the verified run used Debian
+`postgresql-client-17=17.12-0+deb13u1` from a signed package index). Set
+`TEAMHUB_TEST_PG_DUMP` and `TEAMHUB_TEST_PG_RESTORE` to those binary paths
+and run the native suite. The runner accepts no external database URL: it
+creates a logical archive of the attendance fixture, then restores it in a
+fresh loopback cluster with a different system identifier and credentials.
+Role definitions are provisioned as fixture roles and the application
+database archive restores its grants and policies. It checks separate
+employee and anonymous read behavior, then changes one row in the restored
+copy and verifies the source is unchanged. The runner removes both clusters
+and the local archive.
+
+This verifies a logical restore of synthetic attendance data, not a
+production backup, hosted Auth/Storage export, point-in-time recovery, or the
+complete application schema and role inventory.

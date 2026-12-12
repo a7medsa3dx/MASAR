@@ -72,6 +72,10 @@ try {
     await checkAttendanceRest({binary:await realpath(restBinary),connected,loopbackPort,dbPort:port,
       authBinary:authBinary?await realpath(authBinary):null,dbPassword:authBinary?password:undefined,scratchDir:dir});
   }
+  if(process.env.TEAMHUB_TEST_PG_DUMP||process.env.TEAMHUB_TEST_PG_RESTORE){
+    const {checkNativeLogicalRestore}=await import("./check-native-logical-restore-fixture.mjs");
+    await checkNativeLogicalRestore({EmbeddedPostgres,source:connected,sourcePort:port,sourcePassword:password,loopbackPort,dir});
+  }
   // A physical copy inside the disposable cluster, not a production disaster-recovery drill.
   await connected("postgres",db=>db.query("create database attendance_snapshot template attendance"));
   await connected("attendance",async db=>{
