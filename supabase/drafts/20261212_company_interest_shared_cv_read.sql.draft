@@ -1,0 +1,30 @@
+-- Staged only. Requires the CV consent snapshot draft.
+begin;
+create function public.read_company_interest_shared_cv(p_actor uuid,p_company uuid,p_request uuid)
+returns jsonb language plpgsql security definer set search_path='' set row_security=off
+as $fn$
+declare
+  snapshot jsonb;
+begin
+  perform 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company and m.user_id=p_actor and m.status='active' and m.role='owner'
+      and c.status='active' and p.active is true and p.account_status='active'
+    for share of m,c,p;
+  if not found then raise exception using errcode='42501',message='Interest detail unavailable'; end if;
+  if p_request is null then raise invalid_parameter_value; end if;
+  select r.shared_cv into snapshot from private.company_interest_requests r
+    where r.company_id=p_company and r.id=p_request;
+  if not found then return null; end if;
+  -- The saved request snapshot is the only source: never join the current CV.
+  return pg_catalog.jsonb_build_object('company_id',p_company,'request_id',p_request,'fields',
+    coalesce((select pg_catalog.jsonb_object_agg(f.key,f.value)
+      from pg_catalog.jsonb_each(snapshot) f where f.key in ('title','bio','experience','education','skills','achievements')
+        and pg_catalog.jsonb_typeof(f.value)='string'), '{}'::jsonb));
+end;
+$fn$;
+revoke all on function public.read_company_interest_shared_cv(uuid,uuid,uuid)
+ from public,anon,authenticated,service_role;
+grant execute on function public.read_company_interest_shared_cv(uuid,uuid,uuid) to service_role;
+commit;

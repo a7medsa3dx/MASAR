@@ -97,3 +97,14 @@ directory and message-send preview flags. It loads the existing own CV only
 when requested, defaults every field to unselected, and shows exact chosen
 text before confirmation. A changed saved CV requires a new selection and
 confirmation. A CV read error does not stop message-only submission.
+
+### Owner-only shared text detail (service draft)
+
+After the CV consent draft, apply the separate
+`20261212_company_interest_shared_cv_read.sql.draft` in isolation. The service
+requires `TENANT_COMPANY_INTEREST_SHARED_CV_READ_ENABLED=true` on the exact
+paired staging backend plus verified ownership of the requested company.
+The exact company and request IDs select a single snapshot. It never joins
+the current CV and returns only the six allowed consented text fields, or an
+empty object for a message-only request. No changes to inbox lists or client
+grants, and no recipient UI or hosted rollout in this slice.
