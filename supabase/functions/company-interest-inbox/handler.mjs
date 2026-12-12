@@ -10,7 +10,7 @@ const cursor=x=>x===null||(x&&typeof x==="object"&&!Array.isArray(x)&&Object.key
 export function buildCompanyInterestInbox({enabled=()=>false,origin=null,getAuth,getService}){
   return async req=>{
     const headers={"Cache-Control":"private, no-store","Vary":"Origin, Authorization","X-Content-Type-Options":"nosniff",
-      "Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization,apikey,content-type"};
+      "Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-supabase-api-version"};
     if(origin&&req.headers.get("Origin")===origin)headers["Access-Control-Allow-Origin"]=origin;
     const send=(status,value)=>Response.json(value,{status,headers});
     if(!origin||!enabled()||req.headers.get("Origin")!==origin)return send(403,{code:"INBOX_DISABLED"});

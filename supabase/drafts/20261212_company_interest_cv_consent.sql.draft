@@ -1,0 +1,74 @@
+-- Staged only. Apply the private personal CV and interest submission drafts first.
+begin;
+alter table private.company_interest_requests add column shared_cv jsonb not null default '{}'::jsonb
+  check(pg_catalog.jsonb_typeof(shared_cv)='object');
+
+create function public.submit_company_interest_with_cv(p_actor uuid,p_slug text,p_message text,p_reviewed_cv jsonb)
+returns jsonb language plpgsql security definer set search_path='' set row_security=off
+as $fn$
+declare
+  recipient uuid;
+  note text := pg_catalog.regexp_replace(p_message,'^[[:space:]]+|[[:space:]]+$','','g');
+  receipt private.company_interest_requests%rowtype;
+  own_fields jsonb;
+  saved_snapshot jsonb := '{}'::jsonb;
+  entry record;
+begin
+  if p_actor is null or p_slug is null or p_slug !~ '^[a-z0-9][a-z0-9-]{1,62}$'
+    or note is null or pg_catalog.char_length(note) not between 1 and 1000
+    or pg_catalog.jsonb_typeof(p_reviewed_cv) is distinct from 'object' then raise invalid_parameter_value; end if;
+  for entry in select key,value from pg_catalog.jsonb_each(p_reviewed_cv) loop
+    if pg_catalog.jsonb_typeof(entry.value) is distinct from 'string'
+      or pg_catalog.char_length(entry.value #>> '{}') not between 1 and (
+        case entry.key when 'title' then 120 when 'bio' then 1200 when 'experience' then 3600
+          when 'education' then 2400 when 'skills' then 1600 when 'achievements' then 2400 else 0 end)
+      or (entry.value #>> '{}') !~ '[^[:space:]]' then raise invalid_parameter_value; end if;
+  end loop;
+  perform 1 from public.profiles a
+    where a.id=p_actor and a.active is true and a.account_status='active' for share;
+  if not found then raise exception using errcode='42501',message='Interest request unavailable'; end if;
+  if p_reviewed_cv<>'{}'::jsonb and not private.is_verified_cv_identity(p_actor) then
+    raise exception using errcode='42501',message='Interest request unavailable';
+  end if;
+  -- Lock company, then publication, in the editor's order.
+  select c.id into recipient from public.companies c
+    where c.slug=p_slug and c.status='active' for share;
+  if not found then raise exception using errcode='42501',message='Interest request unavailable'; end if;
+  perform 1 from private.company_public_pages p where p.company_id=recipient and p.published for share;
+  if not found then raise exception using errcode='42501',message='Interest request unavailable'; end if;
+
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'teamhub-interest:'||recipient::text||':'||p_actor::text,0));
+  select * into receipt from private.company_interest_requests r
+    where r.company_id=recipient and r.applicant_id=p_actor;
+  if found then
+    if receipt.message<>note or receipt.shared_cv<>p_reviewed_cv then raise exception using errcode='PT409',message='Interest already submitted'; end if;
+  else
+    if p_reviewed_cv<>'{}'::jsonb then
+      select cv.fields into own_fields from private.personal_cvs cv where cv.user_id=p_actor for share;
+      select coalesce(pg_catalog.jsonb_object_agg(k.key,own_fields->k.key),'{}'::jsonb)
+        into saved_snapshot from pg_catalog.jsonb_object_keys(p_reviewed_cv) k(key)
+        where pg_catalog.jsonb_typeof(own_fields->k.key)='string';
+      if saved_snapshot<>p_reviewed_cv then
+        raise exception using errcode='PT412',message='The selected CV text changed; review it again';
+      end if;
+    end if;
+    insert into private.company_interest_requests(company_id,applicant_id,message,shared_cv)
+      values(recipient,p_actor,note,saved_snapshot) returning * into receipt;
+  end if;
+  return pg_catalog.jsonb_build_object('request_id',receipt.id,'slug',p_slug);
+end;
+$fn$;
+revoke all on function public.submit_company_interest_with_cv(uuid,text,text,jsonb)
+  from public,anon,authenticated,service_role;
+grant execute on function public.submit_company_interest_with_cv(uuid,text,text,jsonb) to service_role;
+
+-- Preserve the existing message-only signature and enforce exact replays across both paths.
+create or replace function public.submit_company_interest_message(p_actor uuid,p_slug text,p_message text)
+returns jsonb language sql security invoker set search_path=''
+as $fn$
+  select public.submit_company_interest_with_cv(p_actor,p_slug,p_message,'{}'::jsonb);
+$fn$;
+revoke all on function public.submit_company_interest_message(uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.submit_company_interest_message(uuid,text,text) to service_role;
+commit;

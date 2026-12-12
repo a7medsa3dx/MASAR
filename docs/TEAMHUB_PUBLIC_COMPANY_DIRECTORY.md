@@ -78,3 +78,15 @@ The public page links only its slug. In the verified personal area a published
 page is rechecked before the user reviews and confirms their exact message.
 An uncertain result retains only the same in-memory submission for retry.
 This does not send mail, attach a CV, or grant membership.
+
+### Optional reviewed CV text (service draft)
+
+Apply `20261212_company_interest_cv_consent.sql.draft` after the personal CV
+and message-only drafts, and keep that order. Only with
+`TENANT_COMPANY_INTEREST_CV_ENABLED=true` on the isolated sender can a
+request provide a `reviewed_cv` object; each key is an explicitly selected
+field and its value is the exact text the applicant reviewed. Matching own
+saved text is copied once; mismatches require a fresh review. The message-only
+signature remains valid; an empty selection shares nothing. Retries cannot
+change what was shared. No applicant photo, document, email, automatic CV
+exposure, or inbox/preview rendering of attachments is included.

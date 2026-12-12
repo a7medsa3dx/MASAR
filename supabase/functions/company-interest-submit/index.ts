@@ -10,6 +10,7 @@ function required(name:string){
 const auth={persistSession:false,autoRefreshToken:false};
 Deno.serve(buildCompanyInterestSubmit({
   origin:allowStagingPreviewOrigin(name=>Deno.env.get(name)),
+  cvEnabled:()=>Deno.env.get("TENANT_COMPANY_INTEREST_CV_ENABLED")==="true",
   enabled:()=>Deno.env.get("TENANT_COMPANY_INTEREST_SUBMIT_ENABLED")==="true",
   getAuth:()=>createClient(required("SUPABASE_URL"),required("SUPABASE_ANON_KEY"),{auth}).auth,
   getService:()=>createClient(required("SUPABASE_URL"),required("SUPABASE_SERVICE_ROLE_KEY"),{auth}),
