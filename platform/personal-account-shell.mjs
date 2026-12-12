@@ -9,7 +9,7 @@ import {resolvePersonalAreaRoute} from "./personal-area-route.mjs";
 import {loadVerifiedPersonalIdentity,provisionVerifiedPersonalIdentity} from "./personal-identity-client.mjs";
 
 export function mountPersonalAccountShell({
-  root,windowRef=globalThis.window,supabase,enabled=false,link={},mountProfile,mountWorkspaceList,mountCompanyCreate,mountPublicPageEditor,mountInterestInbox,mountInterestSend,showWorkspaceModules=false,
+  root,windowRef=globalThis.window,supabase,enabled=false,link={},mountProfile,mountWorkspaceList,mountCompanyCreate,mountPublicPageEditor,mountInterestInbox,mountInterestSend,mountSaleTypes,showWorkspaceModules=false,
 }={}){
   if(enabled!==true||!root||!supabase?.auth)return null;
   const doc=root.ownerDocument;
@@ -126,7 +126,7 @@ export function mountPersonalAccountShell({
           return isVerified()&&!result.error&&session?.user?.id===route.userId&&session.user.is_anonymous!==true&&
             typeof session.access_token==="string"?session.access_token:null;
         }});
-      workspaceMounted=mountWorkspaceList?.({root:workspaceList,windowRef,supabase,userId:route.userId,locale,isCurrent:isVerified,showModules:showWorkspaceModules,mountPublicPageEditor,mountInterestInbox});
+      workspaceMounted=mountWorkspaceList?.({root:workspaceList,windowRef,supabase,userId:route.userId,locale,isCurrent:isVerified,showModules:showWorkspaceModules,mountPublicPageEditor,mountInterestInbox,mountSaleTypes});
       creationMounted=mountCompanyCreate?.({root:companyCreate,supabase,userId:route.userId,locale,isCurrent:isVerified,
         onCreated:()=>void workspaceMounted?.refresh()});
     }catch{

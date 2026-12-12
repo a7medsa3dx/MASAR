@@ -10,7 +10,7 @@ const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIG
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
 const settings={appOrigin,backendOrigin,publishableKey:"sb_publishable_synthetic_personal_browser_fixture"};
-const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withEditor=join(artifacts,"editor"),withInbox=join(artifacts,"inbox"),withSharedCv=join(artifacts,"sharedcv"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
+const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withEditor=join(artifacts,"editor"),withSaleTypes=join(artifacts,"sale-types"),withInbox=join(artifacts,"inbox"),withSharedCv=join(artifacts,"sharedcv"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
 const sdkUrl="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 const sdk=`
 export function createClient(url,key,{auth}){
@@ -22,6 +22,7 @@ export function createClient(url,key,{auth}){
     provisioned=sessionStorage.getItem("fixture-provisioned")==="true";
   const loadCv=()=>JSON.parse(localStorage.getItem("fixture-cv")??'{"fields":{},"public_fields":[],"has_image":false,"image_public":false}');
   window.fixtureCalls=[];
+  window.fixtureSaleTypeCalls=[];
   return {auth:{
     async getSession(){return {data:{session}};},
     onAuthStateChange(fn){subscribed=fn;return {data:{subscription:{unsubscribe(){}}}};},
@@ -130,6 +131,30 @@ export function createClient(url,key,{auth}){
         sessionStorage.setItem(key,JSON.stringify(page));
         return {data:page};
       }
+      if(name==="company-sale-type-editor"){
+        window.fixtureSaleTypeCalls.push(body);
+        const key="fixture-sale-types:"+body.company_id;
+        if(!body.company_id.endsWith("002")&&!body.company_id.endsWith("004"))
+          throw Error("Unexpected company scope");
+        if(window.fixtureSaleTypesDenied)return {error:{context:Response.json({code:"EDITOR_UNAVAILABLE"},{status:403})}};
+        if(body.company_id.endsWith("002")&&window.fixtureSaleTypesDelay)await window.fixtureSaleTypesDelay;
+        const types=JSON.parse(sessionStorage.getItem(key)??"[]");
+        if(body.action==="list")return {data:{company_id:body.company_id,types}};
+        if(window.fixtureSaleTypesConflict)return {error:{context:Response.json({code:"REFRESH_CATEGORIES"},{status:409})}};
+        let row;
+        if(body.action==="create"){
+          row={id:crypto.randomUUID(),revision:crypto.randomUUID(),label:body.label,code:body.code,active:true};types.push(row);
+        }else{
+          row=types.find(x=>x.id===body.type_id&&x.revision===body.revision&&x.active);
+          if(!row)throw Error("Bad revision");
+          if(body.action==="rename")row.label=body.label;
+          else if(body.action==="retire")row.active=false;
+          else throw Error("Unexpected action");
+          row.revision=crypto.randomUUID();
+        }
+        sessionStorage.setItem(key,JSON.stringify(types));
+        return {data:{company_id:body.company_id,type:row}};
+      }
       if(name==="company-interest-inbox"){
         if(Object.keys(body).sort().join(",")!=="before,company_id")throw Error("Unexpected inbox request");
         const north=body.company_id.endsWith("002"),south=body.company_id.endsWith("004");
@@ -189,6 +214,8 @@ try{
     personalCompanyCreateEnabled:true,personalWorkspaceModulesEnabled:true,...settings});
   await buildStagingPreview({outDir:withEditor,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceModulesEnabled:true,personalWorkspacePublicEditorEnabled:true,...settings});
+  await buildStagingPreview({outDir:withSaleTypes,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
+    personalWorkspaceSaleTypesEnabled:true,...settings});
   await buildStagingPreview({outDir:withInbox,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceInterestInboxEnabled:true,...settings});
   await buildStagingPreview({outDir:withSharedCv,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
@@ -383,6 +410,61 @@ try{
   await page.getByText("إدارة الصفحة مش متاحة للحساب ده.",{exact:true}).waitFor();
   assert.equal(await page.getByLabel("نبذة عامة",{exact:true}).isVisible(),false);
   assert.equal(await page.getByRole("button",{name:/طلبات الاهتمام/}).count(),0);
+  assert.equal(await page.getByRole("button",{name:/إدارة أنواع البيع/}).count(),0);
+  artifact=withSaleTypes;
+  await page.reload();
+  const northSales=page.getByRole("button",{name:"إدارة أنواع البيع: Fixture company 2",exact:true});
+  const southSales=page.getByRole("button",{name:"إدارة أنواع البيع: New Fixture Workspace",exact:true});
+  const emptyTypes=page.getByText("مفيش أنواع بيع لسه.",{exact:true});
+  const addType=page.getByRole("button",{name:"أضف نوع بيع",exact:true});
+  const reviewType=page.getByRole("button",{name:"راجع التعديل",exact:true});
+  const confirmType=page.getByRole("button",{name:"أكّد التعديل",exact:true});
+  await northSales.waitFor();
+  assert.equal(await page.getByRole("button",{name:"إدارة أنواع البيع: Fixture company 3",exact:true}).count(),0);
+  await northSales.click();
+  await emptyTypes.waitFor();
+  await addType.click();
+  await page.getByLabel("كود ثابت",{exact:true}).fill("retail");
+  await page.getByLabel("اسم نوع البيع",{exact:true}).fill("<b>Fixture type</b>");
+  await reviewType.click();
+  assert.equal(await page.evaluate(()=>window.fixtureSaleTypeCalls.filter(body=>body.action==="create").length),0);
+  await confirmType.click();
+  const originalType=page.getByText("<b>Fixture type</b> (retail)",{exact:true});
+  await originalType.waitFor();
+  assert.equal(await page.locator("b").filter({hasText:"Fixture type"}).count(),0);
+  await page.getByRole("button",{name:"غيّر الاسم",exact:true}).click();
+  assert.equal(await page.getByLabel("كود ثابت",{exact:true}).count(),0);
+  await page.getByLabel("اسم نوع البيع",{exact:true}).fill("North renamed");
+  await reviewType.click();
+  await page.evaluate(()=>{window.fixtureSaleTypesConflict=true;});
+  await confirmType.click();
+  await page.getByText("الإعداد اتغيّر. حدّث الأنواع وراجع التعديل تاني.",{exact:true}).waitFor();
+  assert.equal(await confirmType.count(),0);
+  await page.evaluate(()=>{window.fixtureSaleTypesConflict=false;});
+  await page.getByRole("button",{name:"حدّث أنواع البيع",exact:true}).click();
+  await originalType.waitFor();
+  await page.getByRole("button",{name:"غيّر الاسم",exact:true}).click();
+  await page.getByLabel("اسم نوع البيع",{exact:true}).fill("North renamed");
+  await reviewType.click();
+  await confirmType.click();
+  await page.getByText("North renamed (retail)",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"وقّف النوع",exact:true}).click();
+  await confirmType.click();
+  const retiredType=page.getByText("North renamed (retail)، متوقّف",{exact:true});
+  await retiredType.waitFor();
+  assert.equal(await page.getByRole("button",{name:"غيّر الاسم",exact:true}).count(),0);
+  await page.evaluate(()=>{window.fixtureSaleTypesDelay=new Promise(resolve=>window.releaseSaleTypes=resolve);});
+  const northReads=await page.evaluate(()=>window.fixtureSaleTypeCalls.filter(body=>body.action==="list"&&body.company_id.endsWith("002")).length);
+  await northSales.click();
+  await page.waitForFunction(n=>window.fixtureSaleTypeCalls.filter(body=>body.action==="list"&&body.company_id.endsWith("002")).length>n,northReads);
+  await southSales.click();
+  await emptyTypes.waitFor();
+  await page.evaluate(()=>{window.releaseSaleTypes();window.fixtureSaleTypesDelay=null;});
+  assert.equal(await retiredType.count(),0);
+  await page.evaluate(()=>{window.fixtureSaleTypesDenied=true;});
+  await page.getByRole("button",{name:"حدّث أنواع البيع",exact:true}).click();
+  await page.getByText("أنواع البيع مش متاحة للحساب ده.",{exact:true}).waitFor();
+  assert.equal(await addType.count(),0);
   artifact=withInbox;
   await page.reload();
   const firstInbox=page.getByRole("button",{name:"طلبات الاهتمام: Fixture company 2",exact:true});
@@ -521,7 +603,7 @@ try{
   assert.equal(await page.getByRole("heading",{name:"إنشاء شركة",exact:true}).count(),0);
   assert.equal(await page.getByText("Fixture company 3",{exact:true}).count(),0);
   assert.ok(requests>0);
-  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, read-only company modules, explicit public publication, owner-only interest inbox, confirmed interest send, and explicit CV re-consent passed in isolated Chromium.");
+  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, read-only company modules, owner sale type settings, explicit public publication, owner-only interest inbox, confirmed interest send, and explicit CV re-consent passed in isolated Chromium.");
 }finally{
   await browser?.close();
   await rm(artifacts,{force:true,recursive:true});

@@ -55,4 +55,11 @@ current revision. The category ID and code do not change. The SQL records
 changes separately, and grants execute only to the service role. In an
 isolated preview, review the SQL and set the verified staging origin plus
 `TENANT_COMPANY_SALE_TYPE_EDITOR_ENABLED=true` only for a specific test.
-No browser settings screen, sale write or commission policy calls it yet.
+No sale write or commission policy calls it.
+
+The isolated personal-workspace settings screen is also default off. Its
+preview build requires personal signup, workspace list, and
+`TEAMHUB_PERSONAL_WORKSPACE_SALE_TYPES_ENABLED=true` in addition to the
+independent service flag. The owner/admin explicitly selects a company and
+confirms each create, rename, or retirement; stale or unconfirmed changes
+require refreshing the catalog. The screen does not enable sale posting.
