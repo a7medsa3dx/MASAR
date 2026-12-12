@@ -966,3 +966,17 @@ grant the closing function to API roles as part of normal staging rollout.
 The native PostgreSQL fixture grants execute only inside its disposable
 database and tests two simultaneous close requests. Reopening/adjustments,
 review UI, retention and production activation require their own reviewed design.
+
+### Company-configured achievement tiers (draft)
+
+A company can keep sales only, use targets without commissions, or choose an
+explicit flat or achievement-tier policy. Tiers use the highest configured
+threshold reached against an enabled, positive employee target; they never
+round achievement up for qualification. The winning rate applies to the total
+scoped sales, independent of legacy sale-type labels. A missing target does
+not pay a tier; a valid target below every threshold earns zero. Policies are
+versioned by month, may not replace an existing version or reach a closed
+period, and do not create a default policy for new companies. The draft
+configuration function has no API execution grant; grant only inside a
+disposable fixture until a separate hosted rollout is reviewed. Rates by
+sale type or department and the configuration UI remain separate work.

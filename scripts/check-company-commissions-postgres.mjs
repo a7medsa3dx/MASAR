@@ -176,5 +176,51 @@ try {
  await assert.rejects(close(db,a,"2026-11-01"),{code:"42501"});
  assert.equal(Number((await query()).rows.find(x=>x.employee_id===actor).commission_amount),700);
  console.log("Concurrent owner closing yields one audited snapshot; configuration, sale changes and module toggles never recalculate it");
+ const tiers=[{minimum_percent:70,rate:1},{minimum_percent:100,rate:2.5}];
+ const tierSql="select public.set_company_commission_tiers($1,$2,$3::jsonb)";
+ const setTier=(company,month,values)=>db.query(tierSql,[company,month,JSON.stringify(values)]);
+ await db.query("select set_config('fixture.actor',$1,false)",[secondAdmin]);
+ await assert.rejects(setTier(b,"2027-01-01",tiers),{code:"42501"});
+ await db.query("reset role");
+ await db.query("grant execute on function public.set_company_commission_tiers(uuid,date,jsonb) to authenticated"); // Fixture only.
+ await db.query("set role authenticated");
+ await assert.rejects(setTier(a,"2027-01-01",tiers),{code:"42501"});
+ await assert.rejects(setTier(b,"2026-10-01",tiers),{code:"PT409"});
+ await assert.rejects(setTier(b,"2027-01-02",tiers),{code:"22023"});
+ for(const malformed of [[],null,[{minimum_percent:70,rate:"1"}],
+    [{minimum_percent:70,rate:1,ignored:true}],[{minimum_percent:70,rate:-1}],
+    [{minimum_percent:70,rate:1},{minimum_percent:70,rate:2}],
+    [{minimum_percent:100,rate:2},{minimum_percent:70,rate:1}],
+    [{minimum_percent:69.999,rate:1}],[{minimum_percent:70,rate:0.00001}]]){
+   await assert.rejects(setTier(b,"2027-01-01",malformed),{code:"22023"});
+ }
+ await setTier(b,"2027-01-01",tiers);
+ await assert.rejects(setTier(b,"2027-01-01",tiers),{code:"23505"});
+ const january=()=>db.query("select * from public.get_company_monthly_commissions($1,'2027-01-01')",[b]);
+ await db.query("reset role");
+ await db.query("insert into sales_transactions values ($1,$2,6999.99,'another_company_type','2027-01-05')",[b,actor]);
+ await db.query("set role authenticated");
+ assert.equal((await january()).rows[0].commission_amount,null);
+ await db.query("select public.set_company_module($1,'targets',true)",[b]);
+ assert.equal((await january()).rows[0].commission_amount,null);
+ await db.query("reset role");
+ await db.query("insert into monthly_employee_targets values ($1,$2,'2027-01-01',10000)",[b,actor]);
+ await db.query("set role authenticated");
+ const beforeTier=(await january()).rows[0];
+ assert.equal(Number(beforeTier.achievement_percent),70,"Display rounds, policy comparison does not");
+ assert.equal(Number(beforeTier.commission_amount),0);
+ assert.equal(beforeTier.plus_sales,null);
+ for(const [amount,commission] of [[7000,70],[9999,99.99],[10000,250],[11000,275]]){
+   await db.query("reset role");
+   await db.query("update sales_transactions set amount=$2 where company_id=$1 and sale_date='2027-01-05'",[b,amount]);
+   await db.query("set role authenticated");
+   assert.equal(Number((await january()).rows[0].commission_amount),commission);
+ }
+ assert.equal(Number((await bQuery()).rows[0].commission_amount),72,"Closed snapshot remains unchanged");
+ assert.equal(Number((await db.query("select * from public.get_company_monthly_commissions($1,'2026-12-01')",[b])).rows[0].commission_amount),240);
+ await db.query("select set_config('fixture.actor',$1,false)",[actor]);
+ await assert.rejects(setTier(b,"2027-02-01",tiers),{code:"42501"});
+ console.log("Optional custom tiers use exact unrounded achievement, do not require legacy sale types, and preserve independent historical versions");
+
 
 } finally {await db.end();}
