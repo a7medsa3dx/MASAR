@@ -38,6 +38,16 @@ try {
  assert.ok(employee);assert.equal(Number(employee.total_sales),70000);assert.equal(Number(employee.monthly_target),100000);assert.equal(Number(employee.commission_amount),350);
  await assert.rejects(db.query("select * from public.get_company_monthly_commissions($1,'2026-11-01')",[b]));
  await db.query("reset role");
+ await db.query("update sales_transactions set amount=60000 where company_id=$1",[a]);
+ await db.query("set role authenticated");
+ assert.equal(Number((await query()).rows.find(x=>x.employee_id===actor).commission_amount),0);
+ await db.query("reset role");
+ await db.query("update sales_transactions set amount=70000 where company_id=$1",[a]);
+ await db.query("insert into sales_transactions values ($1,$2,30000,'triple_zero','2026-11-11')",[a,actor]);
+ await db.query("set role authenticated");
+ assert.equal(Number((await query()).rows.find(x=>x.employee_id===actor).commission_amount),1700);
+ await db.query("reset role");
+ await db.query("delete from sales_transactions where company_id=$1 and sale_type='triple_zero'",[a]);
  await db.query("insert into employee_task_settings(company_id,employee_id,setting_key,setting_value,effective_from) values ($1,$2,'commission_rate','1','2026-01-01')",[a,actor]);
  await db.query("set role authenticated");
  assert.equal(Number((await query()).rows.find(x=>x.employee_id===actor).commission_amount),700);
