@@ -32,7 +32,7 @@ async function account() {
   sql("insert into profiles(id) values('" + id + "')");
   const rpc = (fn, args = {}) =>
     post("http://127.0.0.1:13000/rpc/" + fn, args, a.access_token);
-  return { id, rpc, creds };
+  return { id, rpc, creds, token: a.access_token };
 }
 const owner = await account(),
   member = await account(),
@@ -40,6 +40,10 @@ const owner = await account(),
   manager = await account();
 const rpc = owner.rpc;
 assert.deepEqual(await rpc("workspace_list"), []);
+const schedule = {
+  work_start: "08:30", work_end: "16:30", break_minutes: 30,
+  grace_minutes: 5, allowed_radius_m: 80, latitude: 30, longitude: 31,
+};
 const create = (who, modules, slug = uuid()) =>
   who.rpc("onboard_workspace", {
     data: {
@@ -50,6 +54,7 @@ const create = (who, modules, slug = uuid()) =>
       currency: "EGP",
       timezone: "UTC",
       modules,
+      ...(modules.includes("attendance") ? { attendance: schedule } : {}),
     },
   });
 const bad = uuid();
@@ -61,6 +66,20 @@ assert.equal(
 const c = await create(owner, ["tasks"]),
   sales = await create(member, ["sales"]),
   attendance = await create(owner, ["attendance"]);
+assert.deepEqual((await rpc("workspace_context", { c: attendance })).attendance, schedule);
+await assert.rejects(rpc("set_company_module", {
+  p_company_id: c, p_module: "attendance", p_enabled: true,
+}), /400/);
+await assert.rejects(member.rpc("workspace_setup", {
+  c: attendance, op: "attendance", data: schedule,
+}), /403/);
+await assert.rejects(rpc("workspace_setup", {
+  c: attendance, op: "attendance", data: { ...schedule, latitude: 100 },
+}), /400/);
+const revised = { ...schedule, work_start: "07:30", allowed_radius_m: 105 };
+await rpc("workspace_setup", { c: attendance, op: "attendance", data: revised });
+assert.deepEqual((await rpc("workspace_context", { c: attendance })).attendance, revised);
+await assert.rejects(rpc("workspace_claim_orphan_uploads"), /40[134]/);
 assert.deepEqual((await rpc("workspace_context", { c: attendance })).modules, [
   "attendance",
 ]);
@@ -92,6 +111,13 @@ await setup("team", {
   department: (await context()).departments[0].id,
 });
 const team = (await context()).teams[0].id;
+for (let n = 0; n < 25; n++) await setup("department", { name: "Fixture " + n });
+const directory = await rpc("workspace_directory", { c, kind: "departments" });
+assert.equal(directory.items.length, 25);
+assert.equal((await rpc("workspace_directory", {
+  c, kind: "departments", after_id: directory.next_cursor,
+})).items.length, 1);
+await assert.rejects(member.rpc("workspace_directory", { c, kind: "members" }), /403/);
 for (const user of [member, leader])
   await setup("assign", { user: user.id, title: "Tester", team });
 const scope = { company: c, system_key: "tasks" };
@@ -224,7 +250,32 @@ const asUser = (user, q) =>
       "}';" +
       q,
   );
-asUser(
+const storageUrl = process.env.WORKSPACE_STORAGE_ORIGIN;
+const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ZkAAAAASUVORK5CYII=", "base64");
+async function objectRequest(method, route, token, body, contentType = "application/json") {
+  const origin = new URL(storageUrl);
+  assert.equal(origin.hostname, "127.0.0.1");
+  return fetch(new URL(route, origin), {
+    method, redirect: "error",
+    headers: { ...(token ? { Authorization: "Bearer " + token } : {}), "Content-Type": contentType },
+    body,
+  });
+}
+const upload = (path, account) => objectRequest(
+  "POST", "/object/workspace-forms/" + path, account.token, png, "image/png"
+);
+const download = (path, account) => objectRequest(
+  "GET", "/object/authenticated/workspace-forms/" + path, account.token
+);
+async function denied(response) {
+  assert([400, 401, 403, 404].includes(response.status), await response.text());
+}
+if (storageUrl) {
+  await denied(await upload(path, owner));
+  const response = await upload(path, member);
+  if (!response.ok) assert.fail(await response.text());
+  await denied(await download(path, member));
+} else asUser(
   member,
   "insert into storage.objects(bucket_id,name) values('workspace-forms','" +
     path +
@@ -234,6 +285,16 @@ const row = await submit();
 const count = "select count(*) from storage.objects where name='" + path + "'";
 assert.equal(asUser(owner, count).split("\n").pop(), "0");
 assert.equal(asUser(member, count).split("\n").pop(), "1");
+if (storageUrl) {
+  const response = await download(path, member);
+  if (!response.ok) assert.fail(await response.text());
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), png);
+  await denied(await download(path, owner));
+  await denied(await objectRequest("GET", "/object/public/workspace-forms/" + path));
+  await denied(await objectRequest("GET", "/object/authenticated/workspace-forms/" + path));
+  await objectRequest("DELETE", "/object/workspace-forms", member.token, JSON.stringify({ prefixes: [path] }));
+  assert.equal((await download(path, member)).ok, true);
+}
 await member.rpc("workspace_action", {
   ...direct,
   token: uuid(),
@@ -254,6 +315,24 @@ await member.rpc("workspace_action", {
   expected: 2,
 });
 assert.equal(asUser(member, count).split("\n").pop(), "0");
+if (storageUrl) {
+  const orphan = await member.rpc("workspace_upload", { ...direct, field_key: "receipt" });
+  const uploaded = await upload(orphan, member);
+  assert(uploaded.ok, await uploaded.text());
+  sql("update private.workspace_uploads set expires_at=now()-interval '1 minute' where object_id='" + orphan.split("/")[1] + "'");
+  const key = process.env.WORKSPACE_LOCAL_SERVICE_KEY;
+  assert(key);
+  const serviceRpc = (name, args) => post("http://127.0.0.1:13000/rpc/" + name, args, key);
+  const { cleanupWorkspaceOrphans } = await import("./workspace-clean-orphans.mjs");
+  assert((await serviceRpc("workspace_claim_orphan_uploads", {})).some((row) => row.path === orphan));
+  assert.equal(await serviceRpc("workspace_finish_orphan_upload", { path: orphan }), false);
+  const cleanupOptions = { endpoint: process.env.WORKSPACE_LOCAL_URL, key };
+  assert.equal(await cleanupWorkspaceOrphans(cleanupOptions), 1);
+  assert.equal(await cleanupWorkspaceOrphans(cleanupOptions), 0);
+  await denied(await download(orphan, { token: key }));
+  assert.equal((await download(path, { token: key })).ok, true);
+  console.log("Real Storage upload, download, denial and orphan deletion passed");
+}
 console.log("Storage policy and direct entry passed");
 const employees = { company: c, system_key: "employees" };
 const sample = {
@@ -314,4 +393,19 @@ await assert.rejects(
   }),
   /403/,
 );
+await submitEmployee(sample);
+const firstPage = await rpc("workspace_form", { ...employees, page_size: 1 });
+const allVisible = (await rpc("workspace_form", employees)).items ?? [];
+assert.equal(firstPage.items.length, 1);
+assert(firstPage.next_cursor);
+if (allVisible.length > 1) {
+  const secondPage = await rpc("workspace_form", {
+    ...employees, page_size: 1, after_id: firstPage.next_cursor,
+  });
+  assert.equal(secondPage.items[0].id, allVisible[1].id);
+}
+await assert.rejects(rpc("workspace_form", { ...employees, page_size: 51 }), /400/);
+await assert.rejects(member.rpc("workspace_form_history", {
+  company: attendance, system_key: "attendance", item: request, before_revision: 2,
+}), /403/);
 console.log("All form types and self-approval denial passed");

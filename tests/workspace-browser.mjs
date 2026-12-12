@@ -4,10 +4,29 @@ import { execFileSync } from "node:child_process";
 import { buildStagingPreview } from "../scripts/build-staging-preview.mjs";
 import { readFile, mkdtemp, rm } from "node:fs/promises";
 import assert from "node:assert/strict";
+import { createClient } from "@supabase/supabase-js";
+import { buildPersonalIdentityHandler } from "../supabase/functions/personal-identity/handler.mjs";
 const temp = await mkdtemp("/tmp/teamhub-ws-"),
   outDir = temp + "/app";
 const appOrigin = "http://127.0.0.1:19301",
   backendOrigin = "http://127.0.0.1:19302";
+const localBackend = process.env.WORKSPACE_LOCAL_URL;
+const serviceKey = process.env.WORKSPACE_LOCAL_SERVICE_KEY;
+let identity;
+if (localBackend && serviceKey) {
+  assert.equal(new URL(localBackend).hostname, "127.0.0.1");
+  const options = { auth: { persistSession: false, autoRefreshToken: false } };
+  identity = buildPersonalIdentityHandler({
+    enabled: () => true,
+    allowedOrigins: [appOrigin],
+    getAuthClient: () => createClient(localBackend, serviceKey, options),
+    getAccountClient: () => createClient(localBackend, serviceKey, options),
+  });
+}
+const receiptPng = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a2ZkAAAAASUVORK5CYII=",
+  "base64",
+);
 const sdk = (
   await build({
     stdin: {
@@ -80,6 +99,15 @@ try {
         body: sdk,
       });
     if (url.origin !== backendOrigin) return route.abort();
+    if (p === "/functions/v1/personal-identity" && identity) {
+      const response = await identity(new Request(req.url(), {
+        method: req.method(), headers: req.headers(), body: req.postData() ?? undefined,
+      }));
+      return route.fulfill({
+        status: response.status, headers: Object.fromEntries(response.headers),
+        body: await response.text(),
+      });
+    }
     if (p === "/functions/v1/personal-identity")
       return route.fulfill({
         headers,
@@ -95,11 +123,13 @@ try {
       });
     if (p.startsWith("/functions/"))
       return route.fulfill({ headers, status: 404, json: {} });
-    const dest = p.startsWith("/auth/v1/")
+    const storage = p.startsWith("/storage/v1/") && process.env.WORKSPACE_STORAGE_ORIGIN;
+    if (storage) assert.equal(new URL(storage).hostname, "127.0.0.1");
+    const dest = storage || (p.startsWith("/auth/v1/")
       ? "http://127.0.0.1:19999"
-      : "http://127.0.0.1:13000";
+      : "http://127.0.0.1:13000");
     const response = await route.fetch({
-      url: dest + p.replace(/^\/(auth|rest)\/v1/, "") + url.search,
+      url: dest + p.replace(/^\/(auth|rest|storage)\/v1/, "") + url.search,
     });
     if (holdNext && p.endsWith("/workspace_form")) {
       holdNext = false;
@@ -134,6 +164,17 @@ try {
     }))
       await fill(label, v);
     await page.getByLabel(mod, { exact: true }).check();
+    if (name === "Alpha") {
+      for (const [label, value] of Object.entries({
+        "بداية العمل": "08:30",
+        "نهاية العمل": "16:30",
+        "دقائق الاستراحة": "20",
+        "دقائق السماح بالتأخير": "5",
+        "نطاق الموقع بالمتر": "80",
+        "خط العرض": "30",
+        "خط الطول": "31",
+      })) await fill(label, value);
+    }
     await button("إنشاء الشركة").click();
     await button(mod).waitFor();
     assert(
@@ -147,10 +188,29 @@ try {
   await button("إضافة حقل").click();
   await fill("المفتاح بالإنجليزية", "memo");
   await fill("اسم الحقل", "ملاحظة");
+  if (process.env.WORKSPACE_STORAGE_ORIGIN) {
+    await button("إضافة حقل").click();
+    const field = page.getByText("تخصيص النموذج والاعتماد", { exact: true }).locator("..").locator("fieldset").last();
+    await field.getByLabel("المفتاح بالإنجليزية", { exact: true }).fill("receipt");
+    await field.getByLabel("اسم الحقل", { exact: true }).fill("المرفق");
+    await field.locator("select").first().selectOption("attachment");
+  }
   await button("حفظ إصدار جديد").click();
   await fill("ملاحظة", "Private Beta");
+  if (process.env.WORKSPACE_STORAGE_ORIGIN) {
+    await page.getByLabel("المرفق", { exact: true }).setInputFiles({
+      name: "receipt.png", mimeType: "image/png",
+      buffer: receiptPng,
+    });
+  }
   await button("تسجيل").click();
   await page.getByText(/^approved/).waitFor();
+  if (process.env.WORKSPACE_STORAGE_ORIGIN) {
+    await page.getByText(/^approved/).click();
+    const download = page.waitForEvent("download");
+    await button("تنزيل المرفق").click();
+    assert.deepEqual(await readFile(await (await download).path()), receiptPng);
+  }
   await page.setViewportSize({ width: 1440, height: 900 });
   holdNext = true;
   await button("المهام والمذكرات").click();

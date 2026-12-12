@@ -5,6 +5,7 @@ create table private.workspace_profiles(
  activity text not null check(length(trim(activity)) between 1 and 150),
  country text not null check(length(trim(country)) between 2 and 80),
  currency text not null check(currency ~ '^[A-Z]{3}$'),
+ attendance_configured boolean not null default false,
  bio text check(length(bio)<=2000)
 );
 create table private.workspace_departments(
@@ -34,6 +35,19 @@ create function private.workspace_can(c uuid,m text,a text) returns boolean lang
  and (private.workspace_admin(c) or exists(select from private.workspace_rules r
  where company_id=c and module=m and a=any(actions) and private.has_company_role(c,array[r.actor_role])))
 $$;
+-- Only enrolled workspaces use this gate. Legacy companies keep their existing behavior.
+create function private.require_workspace_attendance() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+ if new.module_key='attendance' and new.enabled and exists(
+  select from private.workspace_profiles where company_id=new.company_id and not attendance_configured
+ ) then raise exception 'Configure attendance first' using errcode='22023'; end if;
+ return new;
+end $$;
+revoke all on function private.require_workspace_attendance() from public,anon,authenticated;
+create trigger workspace_attendance_required before insert or update on public.company_enabled_modules
+for each row execute function private.require_workspace_attendance();
+
 create function public.workspace_setup(c uuid, op text, data jsonb) returns void
 language plpgsql security definer set search_path='' as $$
 declare t uuid; u uuid; r text; logo text:=nullif(data->>'logo','');
@@ -44,6 +58,22 @@ begin
   update public.companies set name=trim(data->>'name') where id=c;
   update private.workspace_profiles set activity=data->>'activity',country=data->>'country',currency=data->>'currency',bio=data->>'bio' where company_id=c;
   update public.company_workspace_settings set timezone=data->>'timezone',manager_logo_url=logo,employee_logo_url=logo where company_id=c;
+ elsif op='attendance' then
+  if coalesce(data->>'work_start','') !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+   or coalesce(data->>'work_end','') !~ '^([01][0-9]|2[0-3]):[0-5][0-9]$'
+   or data->>'work_start'=data->>'work_end'
+   or coalesce(data->>'break_minutes','') !~ '^[0-9]{1,4}$'
+   or coalesce(data->>'grace_minutes','') !~ '^[0-9]{1,4}$'
+   or coalesce(data->>'allowed_radius_m','') !~ '^[0-9]{1,5}$'
+   or not coalesce((data->>'latitude')::numeric between -90 and 90 and (data->>'longitude')::numeric between -180 and 180,false)
+  then raise invalid_parameter_value; end if;
+  update public.company_workspace_settings set
+   work_start=(data->>'work_start')::time,work_end=(data->>'work_end')::time,
+   break_minutes=(data->>'break_minutes')::int,grace_minutes=(data->>'grace_minutes')::int,
+   allowed_radius_m=(data->>'allowed_radius_m')::int,
+   latitude=(data->>'latitude')::numeric,longitude=(data->>'longitude')::numeric,updated_at=now()
+  where company_id=c;
+  update private.workspace_profiles set attendance_configured=true where company_id=c;
  elsif op='department' then
   insert into private.workspace_departments(company_id,name) values(c,trim(data->>'name'));
  elsif op='team' then
@@ -70,40 +100,87 @@ declare c uuid; m text;
 begin
  if auth.uid() is null or coalesce((auth.jwt()->>'is_anonymous')::boolean,true) then raise insufficient_privilege; end if;
  c:=(public.create_company_workspace(auth.uid(),data->>'name',data->>'slug')#>>'{company,id}')::uuid;
- insert into private.workspace_profiles values(c,data->>'activity',data->>'country',data->>'currency',data->>'bio');
+ insert into private.workspace_profiles(company_id,activity,country,currency,bio) values(c,data->>'activity',data->>'country',data->>'currency',data->>'bio');
  update public.company_workspace_settings set late_check_in_enabled=false,early_check_out_enabled=false,
  late_check_in_amount=0,early_check_out_amount=0,daily_report_deduction_amount=0,
  grace_minutes=0,break_minutes=0,address='' where company_id=c;
  perform public.workspace_setup(c,'profile',data);
+ if data ? 'attendance' then perform public.workspace_setup(c,'attendance',data->'attendance'); end if;
  for m in select jsonb_array_elements_text(data->'modules') loop
   perform public.set_company_module(c,m,true);
  end loop;
  return c;
 end $$;
 
-create function public.workspace_list() returns table(id uuid,name text,role text)
+create function public.workspace_list(after_name text default null,after_id uuid default null,selected_id uuid default null)
+returns table(id uuid,name text,role text)
 language sql stable security definer set search_path='' as $$
  select c.id,c.name,m.role from public.companies c join public.company_memberships m on m.company_id=c.id
- where m.user_id=auth.uid() and private.has_active_company_membership(c.id) order by c.name
+ where m.user_id=auth.uid() and private.has_active_company_membership(c.id)
+  and (selected_id is null or c.id=selected_id)
+  and ((after_name is null and after_id is null) or (c.name,c.id)>(after_name,after_id))
+ order by c.name,c.id limit 26
 $$;
+create function public.workspace_directory(c uuid,kind text,after_id uuid default null)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+declare admin boolean:=private.workspace_admin(c); rows jsonb;
+begin
+ if not private.has_active_company_membership(c) or (kind is distinct from 'teams' and not admin) then
+  raise insufficient_privilege;
+ end if;
+ if kind='departments' then
+  select jsonb_agg(to_jsonb(d) order by d.id) into rows from (
+   select id,name from private.workspace_departments where company_id=c and (after_id is null or id>after_id)
+   order by id limit 26
+  ) d;
+ elsif kind='members' then
+  select jsonb_agg(to_jsonb(m) order by m.id) into rows from (
+   select user_id as id,coalesce(display_name,employee_code,user_id::text) as name,role,job_title as title
+   from public.company_memberships where company_id=c and status='active' and (after_id is null or user_id>after_id)
+   order by user_id limit 26
+  ) m;
+ elsif kind='teams' then
+  select jsonb_agg(to_jsonb(t) order by t.id) into rows from (
+   select t.id,t.name,d.name as department,case when admin then (
+    select count(*) from public.company_team_memberships where company_id=c and team_id=t.id and status='active'
+   ) end as member_count
+   from public.company_teams t join private.workspace_team_units x on x.company_id=t.company_id and x.team=t.id
+   join private.workspace_departments d on d.company_id=c and d.id=x.department
+   where t.company_id=c and t.status='active' and (after_id is null or t.id>after_id)
+    and (admin or exists(select from public.company_team_memberships
+     where company_id=c and team_id=t.id and user_id=auth.uid() and status='active'))
+   order by t.id limit 26
+  ) t;
+ else raise invalid_parameter_value;
+ end if;
+ return jsonb_build_object('next_cursor',case when jsonb_array_length(rows)>25 then rows->24->>'id' end,
+  'items',coalesce(rows-25,'[]'::jsonb));
+end $$;
+revoke all on function public.workspace_directory(uuid,text,uuid) from public,anon,authenticated;
+grant execute on function public.workspace_directory(uuid,text,uuid) to authenticated;
+
 create function public.workspace_context(c uuid) returns jsonb language plpgsql stable security definer set search_path='' as $$
-declare admin boolean:=private.workspace_admin(c);
+declare admin boolean:=private.workspace_admin(c); d jsonb; m jsonb; t jsonb;
 begin
  if not private.has_active_company_membership(c) then raise insufficient_privilege; end if;
+ t:=public.workspace_directory(c,'teams');
+ if admin then
+  d:=public.workspace_directory(c,'departments');
+  m:=public.workspace_directory(c,'members');
+ end if;
  return jsonb_build_object('admin',admin,
- 'profile',(select to_jsonb(p)||jsonb_build_object('name',w.name,'logo',s.manager_logo_url,'timezone',s.timezone)
+ 'profile',(select (to_jsonb(p)-'attendance_configured')||jsonb_build_object('name',w.name,'logo',s.manager_logo_url,'timezone',s.timezone)
  from private.workspace_profiles p join public.companies w on w.id=p.company_id join public.company_workspace_settings s using(company_id) where p.company_id=c),
+ 'attendance',case when admin and exists(select from private.workspace_profiles where company_id=c and attendance_configured)
+ then (select jsonb_build_object('work_start',to_char(s.work_start,'HH24:MI'),'work_end',to_char(s.work_end,'HH24:MI'),
+ 'break_minutes',s.break_minutes,'grace_minutes',s.grace_minutes,'allowed_radius_m',s.allowed_radius_m,
+ 'latitude',s.latitude,'longitude',s.longitude) from public.company_workspace_settings s where s.company_id=c) end,
  'modules',(select jsonb_agg(module_key) from public.company_enabled_modules where company_id=c and enabled and (admin or private.workspace_can(c,module_key,'read'))),
  'employees',private.workspace_can(c,'employees','read'),
  'rules',case when admin then (select jsonb_agg(r) from private.workspace_rules r where company_id=c) end,
- 'departments',case when admin then (select jsonb_agg(d) from private.workspace_departments d where company_id=c) end,
- 'members',case when admin then (select jsonb_agg(jsonb_build_object('id',user_id,'name',coalesce(display_name,employee_code,user_id::text),'role',role,'title',job_title)) from public.company_memberships where company_id=c and status='active') end,
- 'teams',(select jsonb_agg(jsonb_build_object('id',t.id,'name',t.name,'department',d.name,'users',
- (select jsonb_agg(user_id) from public.company_team_memberships where company_id=c and team_id=t.id and status='active' and (admin or user_id=auth.uid()))))
- from public.company_teams t join private.workspace_team_units x on x.company_id=t.company_id and x.team=t.id
- join private.workspace_departments d on d.company_id=c and d.id=x.department
- where t.company_id=c and t.status='active' and (admin or exists(select from public.company_team_memberships where company_id=c and team_id=t.id and user_id=auth.uid() and status='active'))));
+ 'departments',d->'items','members',m->'items','teams',t->'items',
+ 'directory_cursors',jsonb_build_object('departments',d->'next_cursor','members',m->'next_cursor','teams',t->'next_cursor'));
 end $$;
-revoke all on function private.workspace_admin(uuid),private.workspace_can(uuid,text,text),public.workspace_setup(uuid,text,jsonb),public.onboard_workspace(jsonb),public.workspace_list(),public.workspace_context(uuid) from public,anon,authenticated;
-grant execute on function public.workspace_setup(uuid,text,jsonb),public.onboard_workspace(jsonb),public.workspace_list(),public.workspace_context(uuid) to authenticated;
+revoke all on function private.workspace_admin(uuid),private.workspace_can(uuid,text,text),public.workspace_setup(uuid,text,jsonb),public.onboard_workspace(jsonb),public.workspace_list(text,uuid,uuid),public.workspace_context(uuid) from public,anon,authenticated;
+grant execute on function public.workspace_setup(uuid,text,jsonb),public.onboard_workspace(jsonb),public.workspace_list(text,uuid,uuid),public.workspace_context(uuid) to authenticated;
 commit;

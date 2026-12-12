@@ -63,11 +63,11 @@ export function mountWorkspaces({
   status.setAttribute("role", "status");
   root.replaceChildren(nav, status, body);
   function begin(selected) {
-    active = selected;
-    onSelect(active);
+    const key = ++revision;
     body.replaceChildren();
     status.textContent = "";
-    const key = ++revision;
+    active = selected;
+    onSelect(active);
     return () => !closed && isCurrent() && key === revision;
   }
   async function rpc(name, args, current) {
@@ -156,6 +156,7 @@ export function mountWorkspaces({
     return d;
   }
   function profile(parent, current, c, p = {}) {
+    let selection, attendance;
     const f = form(parent, c ? "حفظ الملف" : "إنشاء الشركة", async () => {
       const data = Object.fromEntries(
         Object.entries(nodes).map(([k, n]) => [k, n.value]),
@@ -165,6 +166,7 @@ export function mountWorkspaces({
         await refresh(c);
       } else {
         data.modules = selection();
+        if (data.modules.includes("attendance")) data.attendance = attendance();
         const id = await rpc("onboard_workspace", { data }, current);
         await refresh(id);
       }
@@ -189,7 +191,43 @@ export function mountWorkspaces({
       );
     nodes.currency.pattern = "[A-Z]{3}";
     if (nodes.slug) nodes.slug.pattern = "[a-z0-9][a-z0-9\\-]{1,62}";
-    const selection = !c && checks(f, modules);
+    if (!c) {
+      selection = checks(f, modules);
+      attendance = attendanceInputs(f);
+      const sync = () => {
+        const enabled = selection().includes("attendance");
+        for (const node of attendance.nodes) {
+          node.disabled = !enabled;
+          node.parentElement.hidden = !enabled;
+        }
+      };
+      f.addEventListener("change", sync);
+      sync();
+      return;
+    }
+  }
+  function attendanceInputs(f, values = {}) {
+    const fields = {
+      work_start: ["بداية العمل", "time"],
+      work_end: ["نهاية العمل", "time"],
+      break_minutes: ["دقائق الاستراحة", "number", 0, 1440],
+      grace_minutes: ["دقائق السماح بالتأخير", "number", 0, 1440],
+      allowed_radius_m: ["نطاق الموقع بالمتر", "number", 1, 10000],
+      latitude: ["خط العرض", "number", -90, 90],
+      longitude: ["خط الطول", "number", -180, 180],
+    };
+    const nodes = Object.entries(fields).map(([key, [label, type, min, max]]) => {
+      const node = input(f, label, type, values[key]);
+      if (type === "number") {
+        node.min = min;
+        node.max = max;
+        node.step = ["latitude", "longitude"].includes(key) ? "any" : "1";
+      }
+      return [key, node];
+    });
+    const read = () => Object.fromEntries(nodes.map(([key, node]) => [key, node.value]));
+    read.nodes = nodes.map(([, node]) => node);
+    return read;
   }
   async function refresh(id) {
     const current = begin(false);
@@ -197,14 +235,32 @@ export function mountWorkspaces({
     button(nav, "حسابي الشخصي", () => begin(false));
     button(nav, "شركة جديدة", () => profile(body, begin(true)));
     button(nav, "تحديث العضويات", () => refresh());
-    const list = await rpc("workspace_list", {}, current);
+    const choices = el("div");
+    nav.append(choices);
+    let cursor;
+    function append(list) {
+      for (const w of list.slice(0, 25))
+        button(choices, w.name + " · " + (roles[w.role] ?? w.role), () => open(w));
+      cursor = list.length > 25 ? list[24] : null;
+    }
+    const list = await rpc("workspace_list", {}, current) ?? [];
     if (!current()) return;
-    for (const w of list ?? [])
-      button(nav, w.name + " · " + (roles[w.role] ?? w.role), () => open(w));
-    const target = list?.find((w) => w.id === id);
-    if (target) await open(target);
+    append(list);
+    if (cursor) {
+      const more = button(nav, "عرض مساحات إضافية", async () => {
+        // Loading navigation must not clear the selected workspace.
+        const session = () => !closed && isCurrent() && more.isConnected;
+        const next = await rpc("workspace_list", { after_name: cursor.name, after_id: cursor.id }, session);
+        append(next ?? []);
+        if (!cursor) more.remove();
+      });
+    }
+    if (!id) return;
+    const target = list.slice(0, 25).find((w) => w.id === id) ??
+      (await rpc("workspace_list", { selected_id: id }, current))?.[0];
+    if (current() && target) await open(target);
   }
-  async function open(w, m) {
+  async function open(w, m, cursors = [null]) {
     const current = begin(true),
       c = w.id;
     try {
@@ -227,41 +283,64 @@ export function mountWorkspaces({
         button(side, label, () => open(w, key));
       const save = async (name, args) => {
         await rpc(name, args, current);
-        if (current()) await open(w, m);
+        if (current()) await open(w, m, cursors);
       };
       if (m && systems[m]) {
         const scope = { company: c, system_key: m };
-        const schema = await rpc("workspace_form", scope, current);
-        if (current())
+        const schema = await rpc("workspace_form", { ...scope, after_id: cursors.at(-1) }, current);
+        if (current()) {
           renderForm(schema, scope, ctx.admin, save, systems[m], current);
+          if (cursors.length > 1)
+            button(body, "الصفحة السابقة", () => open(w, m, cursors.slice(0, -1)));
+          if (schema.next_cursor)
+            button(body, "الصفحة التالية", () => open(w, m, [...cursors, schema.next_cursor]));
+        }
         return;
       }
-      for (const t of ctx.teams ?? [])
-        body.append(
-          el(
-            "p",
-            t.department +
-              " / " +
-              t.name +
-              " · " +
-              (t.users ?? [])
-                .map(
-                  (id) => ctx.members?.find((x) => x.id === id)?.name ?? "أنت",
-                )
-                .join("، "),
-          ),
-        );
+      const teams = el("div");
+      body.append(teams);
+      const showTeams = (rows) => {
+        for (const team of rows)
+          teams.append(el("p", team.department + " / " + team.name +
+            (team.member_count == null ? "" : " · " + team.member_count)));
+      };
+      const loadMore = (parent, kind, label, append) => {
+        let cursor = ctx.directory_cursors?.[kind];
+        if (!cursor) return;
+        const more = button(parent, label, async () => {
+          const page = await rpc("workspace_directory", { c, kind, after_id: cursor }, current);
+          append(page.items);
+          cursor = page.next_cursor;
+          if (!cursor) more.remove();
+        });
+      };
+      let addTeamOptions = () => {};
+      showTeams(ctx.teams ?? []);
+      loadMore(body, "teams", "عرض فرق إضافية", (rows) => {
+        showTeams(rows);
+        addTeamOptions(rows);
+      });
       if (!ctx.admin) return;
       profile(section(body, "ملف الشركة"), current, c, ctx.profile);
+      const attendance = section(body, "إعدادات الحضور");
+      const attendanceForm = form(attendance, "حفظ إعدادات الحضور", () =>
+        save("workspace_setup", { c, op: "attendance", data: readAttendance() }),
+      );
+      const readAttendance = attendanceInputs(attendanceForm, ctx.attendance ?? {});
       const settings = section(body, "الأنظمة");
-      for (const [key, label] of Object.entries(modules))
-        button(settings, (systems[key] ? "تعطيل " : "تفعيل ") + label, () =>
+      for (const [key, label] of Object.entries(modules)) {
+        const toggle = button(settings, (systems[key] ? "تعطيل " : "تفعيل ") + label, () =>
           save("set_company_module", {
             p_company_id: c,
             p_module: key,
             p_enabled: !systems[key],
           }),
         );
+        if (key === "attendance" && !ctx.attendance && !systems.attendance) {
+          toggle.disabled = true;
+          toggle.title = "احفظ إعدادات الحضور أولًا";
+        }
+      }
       const org = section(body, "الإدارات والفرق");
       const setup = (op, data) => save("workspace_setup", { c, op, data });
       const dep = form(org, "إضافة إدارة", () =>
@@ -299,6 +378,13 @@ export function mountWorkspaces({
           { assign: "إضافة", remove: "إزالة" },
           "assign",
         );
+      const addOptions = (select, rows) => {
+        for (const row of rows) select.append(new Option(row.name, row.id));
+      };
+      const assignable = (rows) => rows.filter((row) => ["member", "team_leader"].includes(row.role));
+      addTeamOptions = (rows) => addOptions(group, rows);
+      loadMore(org, "departments", "عرض إدارات إضافية", (rows) => addOptions(unit, rows));
+      loadMore(org, "members", "عرض موظفين إضافيين", (rows) => addOptions(person, assignable(rows)));
       const perms = section(body, "صلاحيات الأدوار");
       for (const [k, label] of Object.entries(systems)) {
         const unit = section(perms, label);
@@ -508,8 +594,21 @@ export function mountWorkspaces({
           setTimeout(() => URL.revokeObjectURL(a.href), 30000);
         });
       }
-      for (const e of item.history)
-        row.append(el("p", [e.action, e.actor, e.at, e.reason].join(" ")));
+      const history = el("div");
+      row.append(history);
+      const eventRow = (event) => el("p", [event.action, event.actor, event.at, event.reason].join(" "));
+      history.append(...item.history.map(eventRow));
+      let historyCursor = item.history_cursor;
+      if (historyCursor) {
+        const older = button(row, "أحداث أقدم", async () => {
+          const page = await rpc("workspace_form_history", {
+            ...scope, item: item.id, before_revision: historyCursor,
+          }, current);
+          history.prepend(...page.events.map(eventRow));
+          historyCursor = page.next_cursor;
+          if (!historyCursor) older.remove();
+        });
+      }
       if (item.review) {
         const approve = send("approve", item),
           reject = send("reject", item);

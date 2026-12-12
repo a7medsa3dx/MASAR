@@ -53,7 +53,7 @@ returns boolean language sql stable set search_path='' as $$select false$$;
 revoke all on function private.workspace_file_valid(uuid,text,text,uuid) from public,anon,authenticated;
 
 create function private.valid_input(f jsonb,x jsonb,cid uuid,mod text) returns boolean
-language plpgsql stable set search_path='' as $$
+language plpgsql volatile set search_path='' as $$
 declare s text:=x#>>'{}'; typ text:=f->>'type'; n numeric;
 begin
  if typ='boolean' then return jsonb_typeof(x)='boolean';
@@ -152,30 +152,64 @@ begin
  return r.id;
 end $$;
 
-create function public.workspace_form(company uuid,system_key text) returns jsonb
+create function private.workspace_history_page(company uuid,system_key text,item uuid,before_revision int)
+returns jsonb language sql stable set search_path='' as $$
+ select jsonb_build_object('events',coalesce(jsonb_agg(
+  jsonb_build_object('action',action,'actor',actor,'at',happened,'reason',reason) order by revision
+ ) filter(where row_number<=25),'[]'::jsonb),'next_cursor',case when count(*)>25 then min(revision) filter(where row_number<=25) end)
+ from (select action,actor,happened,reason,revision,row_number() over(order by revision desc)
+ from private.form_events where c=company and m=system_key and id=item
+ and (before_revision is null or revision<before_revision)
+ order by revision desc limit 26) e
+$$;
+
+create function public.workspace_form_history(company uuid,system_key text,item uuid,before_revision int)
+returns jsonb language plpgsql stable security definer set search_path='' as $$
+begin
+ if not private.workspace_can(company,system_key,'read') or not exists(
+  select from private.form_items i join private.form_versions h using(c,m,v)
+  where i.c=company and i.m=system_key and i.id=item and i.state<>'deleted'
+  and (i.author=auth.uid() or private.workspace_admin(company)
+   or (i.state='pending' and private.workspace_can(company,system_key,'approve')
+    and private.reviewer(company,i.author,h.steps[i.stage])))
+ ) then raise insufficient_privilege; end if;
+ if before_revision is null or before_revision<1 then raise invalid_parameter_value; end if;
+ return private.workspace_history_page(company,system_key,item,before_revision);
+end $$;
+revoke all on function private.workspace_history_page(uuid,text,uuid,int),
+ public.workspace_form_history(uuid,text,uuid,int) from public,anon,authenticated;
+grant execute on function public.workspace_form_history(uuid,text,uuid,int) to authenticated;
+
+create function public.workspace_form(company uuid,system_key text,after_id uuid default null,page_size int default 25) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
-declare d private.form_versions; admin boolean:=private.workspace_admin(company);
+declare d private.form_versions; admin boolean:=private.workspace_admin(company); item_ids uuid[];
 begin
  if not private.workspace_can(company,system_key,'read') then raise insufficient_privilege; end if;
  select * into d from private.form_versions where c=company and m=system_key order by v desc limit 1;
+ if page_size is null or page_size not between 1 and 50 then raise invalid_parameter_value; end if;
+ select array(select i.id from private.form_items i join private.form_versions h using(c,m,v)
+ where i.c=company and i.m=system_key and i.state<>'deleted' and (after_id is null or i.id>after_id)
+ and (i.author=auth.uid() or admin or (i.state='pending' and private.workspace_can(company,system_key,'approve') and private.reviewer(company,i.author,h.steps[i.stage])))
+ order by i.id limit page_size+1) into item_ids;
  return jsonb_build_object('version',coalesce(d.v,0),'steps',d.steps,'resubmit',d.resubmit,
  'actions',array(select a from unnest(array['read','add','edit','delete','approve']) a where private.workspace_can(company,system_key,a)),
  'fields',(select jsonb_agg(f||jsonb_build_object('editable',private.field_allowed(company,f,'edit')) order by (f->>'order')::int,ord)
  from jsonb_array_elements(d.fields) with ordinality as fields(f,ord)
  where admin or ((f->>'active')::boolean and private.field_allowed(company,f,'view'))),
+ 'next_cursor',case when cardinality(item_ids)>page_size then item_ids[page_size] end,
  'items',(select jsonb_agg(jsonb_build_object('id',i.id,'author',i.author,'state',i.state,'revision',i.revision,'version',i.v,
  'review',i.state='pending' and private.workspace_can(company,system_key,'approve') and private.reviewer(company,i.author,h.steps[i.stage])
  and not exists(select from private.form_events e where e.c=company and e.m=system_key and e.id=i.id and e.actor=auth.uid() and e.action='approve' and e.revision>i.revision-i.stage+1),
- 'history',(select jsonb_agg(jsonb_build_object('action',e.action,'actor',e.actor,'at',e.happened,'reason',e.reason) order by e.revision)
- from private.form_events e where e.c=company and e.m=system_key and e.id=i.id),
+ 'history',history.page->'events',
+ 'history_cursor',history.page->'next_cursor',
  'values',(select jsonb_object_agg(old->>'key',i.payload->(old->>'key')) from jsonb_array_elements(h.fields) old
  where private.field_allowed(company,old,'view') and (admin or exists(select from jsonb_array_elements(d.fields) cur
- where cur->>'key'=old->>'key' and (cur->>'active')::boolean and private.field_allowed(company,cur,'view'))))))
+ where cur->>'key'=old->>'key' and (cur->>'active')::boolean and private.field_allowed(company,cur,'view'))))) order by i.id)
  from private.form_items i join private.form_versions h using(c,m,v)
- where i.c=company and i.m=system_key and i.state<>'deleted' and
- (i.author=auth.uid() or admin or (i.state='pending' and private.workspace_can(company,system_key,'approve') and private.reviewer(company,i.author,h.steps[i.stage])))));
+ cross join lateral (select private.workspace_history_page(i.c,i.m,i.id,null) as page) history
+ where i.c=company and i.m=system_key and i.id=any(item_ids[1:page_size])));
 end $$;
 revoke all on function private.valid_input(jsonb,jsonb,uuid,text),private.field_allowed(uuid,jsonb,text),private.reviewer(uuid,uuid,text),
- public.workspace_form(uuid,text),public.workspace_action(uuid,text,uuid,text,uuid,int,jsonb,text),public.define_workspace_form(uuid,text,int,jsonb,text[],boolean) from public,anon,authenticated;
-grant execute on function public.workspace_form(uuid,text),public.workspace_action(uuid,text,uuid,text,uuid,int,jsonb,text),public.define_workspace_form(uuid,text,int,jsonb,text[],boolean) to authenticated;
+ public.workspace_form(uuid,text,uuid,int),public.workspace_action(uuid,text,uuid,text,uuid,int,jsonb,text),public.define_workspace_form(uuid,text,int,jsonb,text[],boolean) from public,anon,authenticated;
+grant execute on function public.workspace_form(uuid,text,uuid,int),public.workspace_action(uuid,text,uuid,text,uuid,int,jsonb,text),public.define_workspace_form(uuid,text,int,jsonb,text[],boolean) to authenticated;
 commit;
