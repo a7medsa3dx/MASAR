@@ -29,14 +29,17 @@ test("registration uses the confirmed-email callback and does not retain automat
     signUp:async request=>{calls.push(request);active=auto?signed():null;return authSession(active);},
     signOut:async options=>{calls.push(options);active=null;return {};},
   }};
-  const payload={supabase,email:" Fixture@EXAMPLE.INVALID ",username:"Fixture.CV",password:"fixture-secret",
+  const payload={supabase,email:" Fixture@EXAMPLE.INVALID ",username:"Fixture.CV",password:"Fixture-secret1",
     emailRedirectTo:origin+"/personal/confirm"};
   assert.equal(await registerPersonalAccount(payload),"check_email");
-  assert.deepEqual(calls[0],{email:"fixture@example.invalid",password:"fixture-secret",options:{
+  assert.deepEqual(calls[0],{email:"fixture@example.invalid",password:"Fixture-secret1",options:{
     data:{teamhub_personal_signup:true,username:"fixture.cv"},
     emailRedirectTo:origin+"/personal/confirm",
   }});
   assert.equal(await registerPersonalAccount({...payload,username:"!"}),"invalid");
+  for (const password of ["Ab1short".slice(0,7),"lowercase1","UppercaseOnly","12345678"]) {
+    assert.equal(await registerPersonalAccount({...payload,password}),"invalid");
+  }
   assert.equal(calls.length,1);
   auto=true;
   assert.equal(await registerPersonalAccount(payload),"failed");
