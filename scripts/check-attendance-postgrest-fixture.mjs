@@ -24,6 +24,7 @@ export async function checkAttendanceRest({binary,connected,loopbackPort,dbPort,
 }
 
 async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,password,secret,sessions,authOrigin}){
+  const sdkModule=sessions?process.env.TEAMHUB_TEST_SUPABASE_SDK_MODULE:null;
   const [employeeNorth,employeeSouth]=sessions?sessions.map(x=>x.userId):[fixtureNorth,fixtureSouth];
   await connected("postgres",db=>db.query("create database attendance_http template attendance"));
   await connected(database,async db=>{
@@ -44,6 +45,10 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
     if(sessions){
       const {prepareLeaveFixture}=await import("./check-employee-leave-http-fixture.mjs");
       await prepareLeaveFixture(db,[[north,employeeNorth,sessions[2].userId],[south,employeeSouth,sessions[3].userId]]);
+      if(sdkModule){
+        const {prepareAttendanceWriteFixture}=await import("./check-attendance-write-http-fixture.mjs");
+        await prepareAttendanceWriteFixture(db,[[north,employeeNorth],[south,employeeSouth]]);
+      }
     }
   });
 
@@ -98,8 +103,16 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
     assert.equal((await request(list)).status,401);
     if(sessions){
       const {checkLeaveThroughHandler}=await import("./check-employee-leave-http-fixture.mjs");
-      await connected(database,db=>checkLeaveThroughHandler({db,restOrigin:origin,authOrigin,
-        north,south,sessions,fixtureServiceToken:token("fixture-leave-service","service_role")}));
+      const fixtureServiceToken=token("fixture-operational-service","service_role");
+      const args={restOrigin:origin,authOrigin,north,south,sessions,fixtureServiceToken};
+      await connected(database,db=>checkLeaveThroughHandler({db,...args}));
+      if(sdkModule){
+        const {checkAttendanceThroughEntry}=await import("./check-attendance-write-http-fixture.mjs");
+        await connected(database,db=>checkAttendanceThroughEntry({db,sdkModule,...args}));
+        const saved=await records(list,employeeSouth);
+        assert.equal(saved.length,2);
+        assert.ok(saved.every(row=>row.company_id===south));
+      }
     }
     await connected(database,db=>db.query("update public.company_memberships set status='inactive' where company_id=$1 and user_id=$2",[south,employeeSouth]));
     assert.deepEqual(await records(list,employeeSouth),[]);

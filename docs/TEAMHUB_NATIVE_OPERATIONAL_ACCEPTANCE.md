@@ -80,3 +80,15 @@ its own pending request without creating a day, and both employee histories
 reflect their final statuses. The service-only approval grant is applied
 from the repository's staged SQL after the unified calendar migration, only
 inside the disposable database. This does not change runtime defaults.
+
+## Optional office attendance writes with the real SDK
+
+Install `@supabase/supabase-js@2.120.0` beside the other npm fixtures and set
+`TEAMHUB_TEST_SUPABASE_SDK_MODULE` to its `dist/index.mjs` entry. Run with both
+Auth and PostgREST enabled, using Node 24. The runner captures the real
+`employee-attendance/index.ts` entry in Node and restricts all SDK traffic
+to the two local fixture servers. It uses the normal office location check
+with synthetic coordinates. Approved leave prevents a check-in; at the
+other company, check-in, repeat check-in, break start/end and checkout save
+one row that the correct employee can read. No Deno/Edge deployment,
+real GPS collection, hosted routing, or deduction amounts are tested.

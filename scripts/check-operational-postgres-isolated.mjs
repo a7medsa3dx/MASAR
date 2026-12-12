@@ -64,6 +64,7 @@ try {
   }
   const restBinary=process.env.TEAMHUB_TEST_POSTGREST_BINARY;
   const authBinary=process.env.TEAMHUB_TEST_GOTRUE_BINARY;
+  if(process.env.TEAMHUB_TEST_SUPABASE_SDK_MODULE&&!authBinary)throw Error("The attendance SDK fixture requires real Auth.");
   if(authBinary&&!restBinary)throw Error("The Auth bridge requires the PostgREST fixture binary as well.");
   if(restBinary){
     const {checkAttendanceRest}=await import("./check-attendance-postgrest-fixture.mjs");
