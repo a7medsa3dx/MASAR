@@ -5,24 +5,29 @@ import {once} from "node:events";
 import {dirname,join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 
-export async function withFixtureEmployeeSessions({binary,connected,loopbackPort,dbPort,dbPassword,secret,scratchDir},use){
+export async function withDisposableGoTrue({binary,connected,loopbackPort,dbPort,dbPassword,secret,scratchDir,mail},use){
+  const database=mail?"teamhub_auth_confirmation":"teamhub_auth_http";
   const version=spawnSync(binary,["version"],{encoding:"utf8",timeout:5000,env:{}});
   if(version.status!==0||version.stdout.trim()!=="v2.185.0")throw Error("Use the verified Supabase Auth v2.185.0 fixture binary.");
   await connected("postgres",async db=>{
-    await db.query("create database teamhub_auth_http");
-    await db.query("create role postgres nologin");
-    await db.query("alter database teamhub_auth_http set search_path to auth, public");
+    await db.query("create database "+database);
+    await db.query("do $$ begin if not exists(select 1 from pg_roles where rolname='postgres') then create role postgres nologin; end if; end $$");
+    await db.query("alter database "+database+" set search_path to auth, public");
   });
-  await connected("teamhub_auth_http",db=>db.query("create schema auth"));
+  await connected(database,db=>db.query("create schema auth"));
   const port=await loopbackPort();
   const origin="http://127.0.0.1:"+port;
   const env={
     GOTRUE_API_HOST:"127.0.0.1",GOTRUE_API_PORT:String(port),API_EXTERNAL_URL:origin,
-    GOTRUE_SITE_URL:origin,GOTRUE_DB_DRIVER:"postgres",
-    GOTRUE_DB_DATABASE_URL:"postgresql://fixture_operator:"+dbPassword+"@127.0.0.1:"+dbPort+"/teamhub_auth_http?sslmode=disable",
+    GOTRUE_SITE_URL:mail?.appOrigin??origin,GOTRUE_DB_DRIVER:"postgres",
+    GOTRUE_DB_DATABASE_URL:"postgresql://fixture_operator:"+dbPassword+"@127.0.0.1:"+dbPort+"/"+database+"?sslmode=disable",
     GOTRUE_DB_MIGRATIONS_PATH:join(dirname(binary),"migrations"),
     GOTRUE_JWT_SECRET:secret,GOTRUE_JWT_EXP:"120",GOTRUE_JWT_DEFAULT_GROUP_NAME:"authenticated",
-    GOTRUE_EXTERNAL_EMAIL_ENABLED:"true",GOTRUE_MAILER_AUTOCONFIRM:"true",
+    GOTRUE_EXTERNAL_EMAIL_ENABLED:"true",GOTRUE_MAILER_AUTOCONFIRM:mail?"false":"true",
+    ...(mail?{GOTRUE_SMTP_HOST:"127.0.0.1",GOTRUE_SMTP_PORT:String(mail.port),
+      GOTRUE_SMTP_ADMIN_EMAIL:"confirmation@fixture.example.com",GOTRUE_SMTP_SENDER_NAME:"Local fixture",
+      GOTRUE_URI_ALLOW_LIST:mail.appOrigin+"/personal/confirm",
+      GOTRUE_PASSWORD_MIN_LENGTH:"8",GOTRUE_PASSWORD_REQUIRED_CHARACTERS:"ABCDEFGHIJKLMNOPQRSTUVWXYZ:0123456789"}:{}),
   };
   const migration=spawnSync(binary,["migrate"],{cwd:scratchDir,env,encoding:"utf8",timeout:20000});
   if(migration.status!==0)throw Error("Disposable Auth migration failed: "+migration.stderr.slice(-1600));
@@ -43,6 +48,16 @@ export async function withFixtureEmployeeSessions({binary,connected,loopbackPort
       await delay(200);
     }
     if(!ready)throw Error("Supabase Auth fixture did not start: "+(failure?.code??auth.exitCode??"timeout")+" "+output);
+    return await use({authOrigin:origin,request,database});
+  }finally{
+    if(auth.exitCode===null&&auth.signalCode===null&&!failure){
+      const done=once(auth,"exit");auth.kill();await done;
+    }
+  }
+}
+
+export function withFixtureEmployeeSessions(options,use){
+  return withDisposableGoTrue(options,async({authOrigin,request})=>{
     const sessions=[];
     for(const area of ["north","south","north-owner","south-owner"]){
       const email=area+"@fixture.example.com",password="Aa0!"+randomBytes(16).toString("hex");
@@ -62,10 +77,6 @@ export async function withFixtureEmployeeSessions({binary,connected,loopbackPort
       sessions.push({userId:user.id,token:access_token});
     }
     assert.equal(new Set(sessions.map(session=>session.userId)).size,sessions.length);
-    return await use({sessions,authOrigin:origin});
-  }finally{
-    if(auth.exitCode===null&&auth.signalCode===null&&!failure){
-      const done=once(auth,"exit");auth.kill();await done;
-    }
-  }
+    return await use({sessions,authOrigin});
+  });
 }

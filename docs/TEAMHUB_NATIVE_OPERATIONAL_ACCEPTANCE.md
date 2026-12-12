@@ -153,3 +153,16 @@ and the local archive.
 This verifies a logical restore of synthetic attendance data, not a
 production backup, hosted Auth/Storage export, point-in-time recovery, or the
 complete application schema and role inventory.
+
+## Optional isolated email confirmation
+
+With local Auth, PostgREST and the SDK options configured as above, also set
+`TEAMHUB_TEST_PERSONAL_CONFIRMATION=1` for the real confirmation rehearsal.
+It creates a separate disposable GoTrue database and a loopback-only SMTP
+sink that accepts exactly one synthetic test address and never forwards
+mail. It uses the app's real personal signup/confirmation helpers and
+Supabase SDK, proves weak passwords and login without confirmation fail,
+and verifies that the callback exchanges a PKCE code after URL scrubbing.
+The fixture checks the resulting identity directly. It does not activate
+signup, cover deployed email delivery, create a company membership or test
+the whole CV/profile workflow against a hosted backend.
