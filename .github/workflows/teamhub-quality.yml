@@ -362,6 +362,23 @@ jobs:
           TEAMHUB_PGLITE_MODULE="$deps/node_modules/@electric-sql/pglite/dist/index.js" \
             node --test tests/personal-cv-sql.test.mjs
 
+  personal-browser-integration:
+    if: github.ref == 'refs/heads/codex/personal-workspace-integration'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install isolated browser dependencies
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+      - name: Run personal account browser fixture
+        run: |
+          export TEAMHUB_CHROMIUM="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')"
+          node tests/personal-account-browser.mjs
+
   production-smoke:
     if: github.ref == 'refs/heads/main'
     needs: static-validation
