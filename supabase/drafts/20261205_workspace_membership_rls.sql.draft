@@ -26,6 +26,7 @@ as $function$
       and m.user_id = (select auth.uid())
       and m.status = 'active'
       and p.account_status = 'active'
+      and p.active is true
   );
 $function$;
 
@@ -49,6 +50,7 @@ as $function$
       and m.user_id = (select auth.uid())
       and m.status = 'active'
       and p.account_status = 'active'
+      and p.active is true
       and m.role = any(coalesce(p_allowed_roles, array[]::text[]))
   );
 $function$;
