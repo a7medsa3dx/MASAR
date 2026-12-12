@@ -61,8 +61,8 @@ Deno.test("verified signup preserves one identity and only a real invite inserts
     const profile=[{id:person,username:"personal_cv",role:null,employee_code:null,discoverable:false,profile_visibility:"private"}];
     assert.deepEqual(await own(),profile);
     assert.deepEqual(await query("select * from company_memberships"),[]);
-    async function visibleCompanies(){
-      await query("select set_config('fixture.actor',$1,false)",[person]);
+    async function visibleCompanies(actor=person){
+      await query("select set_config('fixture.actor',$1,false)",[actor]);
       await exec("set role authenticated");
       try { return await query("select id from companies order by id"); }
       finally { await exec("reset role"); }
@@ -81,5 +81,18 @@ Deno.test("verified signup preserves one identity and only a real invite inserts
     assert.deepEqual(await query("select user_id,company_id from company_memberships"),[{user_id:person,company_id:north}]);
     assert.deepEqual(await visibleCompanies(),[{id:north}]);
     assert.deepEqual(await cv(),saved);
+    assert.deepEqual(await visibleCompanies(other),[]);
+    await query("update profiles set active=false where id=$1",[person]);
+    assert.deepEqual(await visibleCompanies(),[]);
+    await query("update profiles set active=true where id=$1",[person]);
+    assert.deepEqual(await visibleCompanies(),[{id:north}]);
+    await query("update company_memberships set status='inactive' where user_id=$1",[person]);
+    assert.deepEqual(await visibleCompanies(),[]);
+    await query("update company_memberships set status='active' where user_id=$1",[person]);
+    assert.deepEqual(await visibleCompanies(),[{id:north}]);
+    await query("update companies set status='inactive' where id=$1",[north]);
+    assert.deepEqual(await visibleCompanies(),[]);
+    await query("update companies set status='active' where id=$1",[north]);
+    assert.deepEqual(await visibleCompanies(),[{id:north}]);
   } finally { await db.end(); }
 });
