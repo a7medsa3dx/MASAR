@@ -117,11 +117,13 @@ Deno.serve(async (req) => {
     }
     const actor = resolution.actor;
 
+    const canRevokePendingStaff = Deno.env.get("TENANT_REVOKE_PENDING_STAFF_INVITATIONS_ENABLED") === "true";
     if (action === "list_pending_staff") {
       if (Deno.env.get("TENANT_PENDING_STAFF_INVITATIONS_ENABLED") !== "true") {
         return respond({ code: "INVITATION_LIST_NOT_ENABLED", error: "Pending invitations are not enabled." }, 403);
       }
-      if (!["owner", "admin"].includes(actor.role) || actor.companyId !== companyId || body.actor_user_id !== actor.userId) {
+      if (authData.user.is_anonymous === true || !["owner", "admin"].includes(actor.role) ||
+          actor.companyId !== companyId || body.actor_user_id !== actor.userId) {
         return respond({ code: "INVITATION_ROLE_FORBIDDEN", error: "A workspace owner or admin is required." }, 403);
       }
       const page = body.page, pageSize = 25;
@@ -130,7 +132,7 @@ Deno.serve(async (req) => {
       }
       const start = page * pageSize, asOf = new Date().toISOString();
       const { data, error } = await admin.from("company_invitations")
-        .select("company_id,email,expires_at")
+        .select("company_id,id,email,expires_at")
         .eq("company_id", actor.companyId)
         .eq("invited_role", "member")
         .is("team_id", null)
@@ -140,15 +142,43 @@ Deno.serve(async (req) => {
         .range(start, start + pageSize);
       if (error || !data || data.length > pageSize + 1 ||
           data.some(row => row.company_id !== actor.companyId ||
+            (canRevokePendingStaff && (typeof row.id !== "string" || !UUID.test(row.id))) ||
             typeof row.email !== "string" || row.email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email) ||
             typeof row.expires_at !== "string" || !(Date.parse(row.expires_at) > Date.parse(asOf)))) {
         return respond({ error: "Unable to load pending invitations." }, 500);
       }
       return respond({
         success: true, company_id: actor.companyId, actor_user_id: actor.userId,
-        invitations: data.slice(0, pageSize).map(({ email, expires_at }) => ({ email, expires_at })),
+        invitations: data.slice(0, pageSize).map(({ id, email, expires_at }) =>
+          ({ email, expires_at, ...(canRevokePendingStaff ? { id } : {}) })),
         has_next: data.length > pageSize && page < 99,
       });
+    }
+
+    if (action === "revoke_pending_staff") {
+      if (!canRevokePendingStaff || Deno.env.get("TENANT_PENDING_STAFF_INVITATIONS_ENABLED") !== "true") {
+        return respond({ code: "STAFF_INVITATION_REVOKE_NOT_ENABLED", error: "Staff invitation cancellation is not enabled." }, 403);
+      }
+      if (authData.user.is_anonymous === true || !["owner", "admin"].includes(actor.role) ||
+          actor.companyId !== companyId || body.actor_user_id !== actor.userId) {
+        return respond({ code: "INVITATION_ROLE_FORBIDDEN", error: "A workspace owner or admin is required." }, 403);
+      }
+      const invitationId = body.invitation_id;
+      if (Object.keys(body).length !== 4 || typeof invitationId !== "string" || !UUID.test(invitationId)) {
+        return respond({ error: "Invalid staff invitation." }, 400);
+      }
+      const {data,error} = await admin.rpc("revoke_pending_staff_invitation", {
+        p_actor_id:actor.userId, p_company_id:companyId, p_invitation_id:invitationId,
+      });
+      if (error?.code === "P0002") {
+        return respond({ code:"INVITATION_STATE_CHANGED", error:"The invitation is no longer pending." },409);
+      }
+      if (error?.code === "42501") return respond({error:"Staff invitation cancellation is unavailable."},403);
+      if (error || data?.status !== "revoked" || data.company_id !== companyId ||
+          data.actor_user_id !== actor.userId || data.invitation_id !== invitationId) {
+        return respond({error:"Staff invitation cancellation could not be confirmed."},502);
+      }
+      return respond({success:true,company_id:companyId,actor_user_id:actor.userId,invitation_id:invitationId,status:"revoked"});
     }
 
     if (action === "create" || action === "create_staff_link") {

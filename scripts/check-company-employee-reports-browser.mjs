@@ -115,6 +115,9 @@ const outsideStaffCompany={id:"00000000-0000-4000-8000-000000000033",role:"membe
 let holdStaffSwitch=false,denyStaffSwitch=false,releaseStaffSwitch=()=>{};
 const unscopedStartup=[], managerSalesReads=[], pendingInviteReads=[];
 let holdPendingInvites=false, releasePendingInvites=()=>{}, onPendingInvitesHeld=()=>{};
+const staffInviteId=(company,page,i)=>"00000000-0000-4000-8000-"+String((company===companies[0].id?1000:2000)+page*25+i).padStart(12,"0");
+const pendingRevocations=[], revokedPending=new Set();
+let loseRevokeReceipt=false;
 let browser,holdNorth=false,releaseNorth=()=>{},onNorthHeld=()=>{};
 const directCalls=[],directRows=new Map();
 let directMode="unconfirmed",holdDirect=false,releaseDirect=()=>{},onDirectHeld=()=>{};
@@ -333,6 +336,16 @@ try{
     if(url.pathname==="/functions/v1/company-invitations"){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       const input=JSON.parse(Buffer.concat(chunks).toString());
+      if(staffScenario&&input.action==="revoke_pending_staff"){
+        if(method!=="POST"||auth!=="Bearer "+token||input.actor_user_id!==employee||
+          !companies.some(company=>company.id===input.company_id)||input.invitation_id!==staffInviteId(input.company_id,input.company_id===companies[0].id?1:0,0))
+          return reply(403,{code:"FIXTURE_REVOCATION_UNAVAILABLE"});
+        pendingRevocations.push({scope:input.company_id,id:input.invitation_id});
+        revokedPending.add(input.invitation_id);
+        if(loseRevokeReceipt){loseRevokeReceipt=false;return reply(503,{message:"Synthetic lost receipt"});}
+        return reply(200,{success:true,company_id:input.company_id,actor_user_id:employee,
+          invitation_id:input.invitation_id,status:"revoked"});
+      }
       if(staffScenario&&input.action==="list_pending_staff"){
         if(method!=="POST"||auth!=="Bearer "+token||input.actor_user_id!==employee||
           !companies.some(company=>company.id===input.company_id)||!Number.isInteger(input.page))
@@ -346,9 +359,10 @@ try{
         }
         const has_next=north&&input.page===0;
         const invitations=Array.from({length:has_next?25:1},(_,i)=>({
+          id:staffInviteId(input.company_id,input.page,i),
           email:(north?"north":"south")+"-"+(input.page*25+i+1)+"@example.invalid",
           expires_at:new Date(Date.now()+60000).toISOString(),
-        }));
+        })).filter(row=>!revokedPending.has(row.id));
         return reply(200,{success:true,company_id:input.company_id,actor_user_id:employee,invitations,has_next});
       }
       if(staffScenario&&input.action==="create_staff_link"){
@@ -1522,6 +1536,7 @@ try{
     window.TEAMHUB_COMPANY_LEAVE_APPROVAL_ENABLED=true;
     window.TEAMHUB_COMPANY_STAFF_INVITATION_ENABLED=true;
     window.TEAMHUB_COMPANY_PENDING_STAFF_INVITATIONS_ENABLED=true;
+    window.TEAMHUB_COMPANY_REVOKE_PENDING_STAFF_INVITATIONS_ENABLED=true;
     window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED=true;
     window.TEAMHUB_COMPANY_MANAGER_WORKSPACE_PICKER_ENABLED=true;
     window.TEAMHUB_COMPANY_MANAGER_REPORTS_ENABLED=true;
@@ -1573,6 +1588,18 @@ try{
   await pendingInviteBox.getByText(/north-26@example.invalid/).waitFor();
   assert.equal(await pendingInviteBox.locator("li").count(),1);
   assert.equal(await pendingInviteBox.getByRole("button",{name:"Next",exact:true}).isHidden(),true);
+  const cancelPending=pendingInviteBox.getByRole("button",{name:"Cancel invitation",exact:true});
+  managerPage.once("dialog",async dialog=>{
+    assert.match(dialog.message(),/north-26@example.invalid in Fixture North/);
+    await dialog.dismiss();
+  });
+  await cancelPending.click();
+  assert.equal(pendingRevocations.length,0);
+  managerPage.once("dialog",dialog=>dialog.accept());
+  await cancelPending.click();
+  await pendingInviteBox.getByText("Invitation cancelled.",{exact:true}).waitFor();
+  assert.equal(await pendingInviteBox.locator("li").count(),0);
+  assert.deepEqual(pendingRevocations,[{scope:companies[0].id,id:staffInviteId(companies[0].id,1,0)}]);
   holdPendingInvites=true;
   const heldInvites=new Promise(resolve=>{onPendingInvitesHeld=resolve;});
   await pendingInviteBox.getByRole("button",{name:"Refresh invitations"}).click();
@@ -1848,13 +1875,19 @@ try{
   await pendingInviteBox.locator("summary").click();
   await pendingInviteBox.getByText(/south-1@example.invalid/).waitFor();
   assert.doesNotMatch(await pendingInviteBox.textContent(),/north-|token|revoke/i);
+  loseRevokeReceipt=true;
+  managerPage.once("dialog",dialog=>dialog.accept());
+  await cancelPending.click();
+  await pendingInviteBox.getByText("Cancellation was not confirmed. Check the refreshed list.",{exact:true}).waitFor();
+  assert.equal(await pendingInviteBox.locator("li").count(),0);
+  assert.deepEqual(pendingRevocations.map(x=>x.scope),companies.map(x=>x.id));
   assert.deepEqual(pendingInviteReads,[
-    {scope:companies[0].id,page:0},{scope:companies[0].id,page:1},{scope:companies[0].id,page:1},
-    {scope:companies[1].id,page:0},
+    {scope:companies[0].id,page:0},{scope:companies[0].id,page:1},{scope:companies[0].id,page:1},{scope:companies[0].id,page:1},
+    {scope:companies[1].id,page:0},{scope:companies[1].id,page:0},
   ]);
   await staff.locator("#backFromCompanyStaffButton").click();
   await pendingInviteBox.locator("li").first().waitFor({state:"detached"});
-  console.log("Pending staff invitations: explicit company, exact roster entry, bounded pages, closing clears data and fences late result, no links or actions.");
+  console.log("Pending staff invitations: explicit company, exact roster entry, bounded pages, explicit cancellation, lost confirmation reconciled read-only, closing fences late results, no links.");
   await managerPage.locator("#dashboardSection").waitFor();
   await staff.waitFor({state:"hidden"});
   await managerPage.waitForFunction(()=>!document.querySelector("[data-company-staff-roster]").open);

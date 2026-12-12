@@ -43,6 +43,7 @@ async function loadDrafts(db: PGlite) {
     "20261207_company_teams_foundation",
     "20261207_company_invitations_foundation",
     "20261207_accept_company_invitation",
+    "20261212_revoke_pending_staff_invitation",
   ]) {
     await db.exec(await Deno.readTextFile(new URL(`../supabase/drafts/${draft}.sql.draft`, import.meta.url)));
   }
@@ -99,7 +100,7 @@ function fixtureBackend(db: PGlite) {
         return Response.json([{ timezone: "Africa/Cairo" }]);
       case "/rest/v1/company_invitations":
         if (request.method === "GET") {
-          assert.equal(url.searchParams.get("select"), "company_id,email,expires_at");
+          assert.equal(url.searchParams.get("select"), "company_id,id,email,expires_at");
           assert.equal(equality("invited_role"), "member");
           assert.equal(equality("status"), "pending");
           assert.equal(url.searchParams.get("team_id"), "is.null");
@@ -107,7 +108,7 @@ function fixtureBackend(db: PGlite) {
           const expiry = url.searchParams.get("expires_at") ?? "";
           assert.ok(expiry.startsWith("gt."));
           assert.equal(url.searchParams.get("limit"), "26");
-          return query(`select company_id,email,expires_at from public.company_invitations
+          return query(`select company_id,id,email,expires_at from public.company_invitations
             where company_id=$1 and invited_role='member' and team_id is null and status='pending'
             and expires_at>$2 order by expires_at,id limit 26 offset $3`,
             [equality("company_id"), expiry.slice(3), Number(url.searchParams.get("offset"))]);
@@ -142,6 +143,20 @@ function fixtureBackend(db: PGlite) {
             return Response.json({ code: error.code }, { status: 409 });
           }
         }
+      case "/rest/v1/rpc/revoke_pending_staff_invitation": {
+        const {p_actor_id,p_company_id,p_invitation_id}=await request.json();
+        try {
+          const result=await db.transaction(async tx=>{
+            await tx.exec("set local role service_role");
+            return await tx.query("select public.revoke_pending_staff_invitation($1,$2,$3) as response",
+              [p_actor_id,p_company_id,p_invitation_id]);
+          });
+          return Response.json((result.rows[0] as {response: unknown}).response);
+        } catch(error) {
+          assert.ok(error instanceof Error && "code" in error);
+          return Response.json({code:error.code},{status:error.code==="42501"?403:409});
+        }
+      }
       case "/rest/v1/rpc/accept_company_invitation": {
         const { p_token_hash, p_user_id, p_email } = await request.json();
         try {
@@ -206,6 +221,7 @@ Deno.test("local invitation acceptance, replay and actual workspace selection mo
     SUPABASE_SERVICE_ROLE_KEY: "synthetic-service-key",
     TENANT_INVITATIONS_ENABLED: "false",
     TENANT_PENDING_STAFF_INVITATIONS_ENABLED: "false",
+    TENANT_REVOKE_PENDING_STAFF_INVITATIONS_ENABLED: "false",
     TEAMHUB_APP_URL: app,
   };
   const saved = Object.keys(env).map(key => [key, Deno.env.get(key)] as const);
@@ -324,6 +340,47 @@ Deno.test("local invitation acceptance, replay and actual workspace selection mo
     } finally {
       after.stop();
     }
+
+    const revoke=(invitationId:string, acting=owner, company=south)=>post(invitations,"/company-invitations",acting,{
+      action:"revoke_pending_staff",company_id:company,actor_user_id:acting.id,invitation_id:invitationId,
+    });
+    const newInvite=await post(invitations,"/company-invitations",owner,{
+      action:"create",company_id:south,email:other.email,role:"member",
+    });
+    assert.equal(newInvite.status,201);
+    const target=await newInvite.json();
+    await expectCode(await revoke(target.invitation.id),403,"STAFF_INVITATION_REVOKE_NOT_ENABLED");
+    Deno.env.set("TENANT_REVOKE_PENDING_STAFF_INVITATIONS_ENABLED","true");
+    const signature="public.revoke_pending_staff_invitation(uuid,uuid,uuid)";
+    for(const role of ["anon","authenticated","service_role"]){
+      assert.deepEqual((await db.query("select has_function_privilege($1,$2,'execute') as allowed",[role,signature])).rows,[{allowed:false}]);
+    }
+    assert.equal((await revoke(target.invitation.id)).status,403,"No draft production grant");
+    await db.exec("grant execute on function "+signature+" to service_role"); // Synthetic stage only.
+    assert.equal((await revoke(target.invitation.id,invitee,south)).status,403);
+    assert.equal((await revoke(target.invitation.id,owner,north)).status,403);
+    assert.equal((await revoke(valid.invitation.id)).status,409);
+    assert.equal((await revoke(expired.invitation.id)).status,409);
+    const team=id(810), teamInvite=id(811), privilegedInvite=id(812);
+    await db.query("insert into public.company_teams(id,company_id,name) values ($1,$2,'Fixture team')",[team,south]);
+    await db.query(`insert into public.company_invitations(id,company_id,invited_by_user_id,email,invited_role,team_id,token_hash,expires_at)
+      values ($1,$4,$5,'team@example.invalid','member',$3,repeat('d',64),now()+interval '1 day'),
+             ($2,$4,$5,'admin@example.invalid','admin',null,repeat('e',64),now()+interval '1 day')`,
+      [teamInvite,privilegedInvite,team,south,owner.id]);
+    assert.equal((await revoke(teamInvite)).status,409);
+    assert.equal((await revoke(privilegedInvite)).status,409);
+    assert.deepEqual((await db.query("select status from public.company_invitations where id in ($1,$2)",[teamInvite,privilegedInvite])).rows,
+      [{status:"pending"},{status:"pending"}]);
+    await assert.rejects(db.query("select public.revoke_pending_staff_invitation($1,$2,$3)",[invitee.id,south,target.invitation.id]),
+      (error:unknown)=>error instanceof Error && "code" in error && error.code==="42501");
+    assert.deepEqual((await (await pending()).json()).invitations.map((row:{id:string})=>row.id),[target.invitation.id]);
+    assert.deepEqual(await (await revoke(target.invitation.id)).json(),{
+      success:true,company_id:south,actor_user_id:owner.id,invitation_id:target.invitation.id,status:"revoked",
+    });
+    assert.equal((await revoke(target.invitation.id)).status,409);
+    await expectCode(await openLink(target.invite_url,other),410,"INVITATION_UNAVAILABLE");
+    assert.deepEqual(await memberships(other),northOnly);
+    assert.deepEqual((await (await pending()).json()).invitations,[]);
   } finally {
     for (const [key, value] of saved) value === undefined ? Deno.env.delete(key) : Deno.env.set(key, value);
     await backend.shutdown();

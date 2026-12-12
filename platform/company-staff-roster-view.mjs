@@ -27,6 +27,7 @@ export function installCompanyStaffRoster({windowRef=globalThis.window,provider,
   enabled=windowRef?.TEAMHUB_COMPANY_STAFF_ROSTER_ENABLED===true,
   editEnabled=windowRef?.TEAMHUB_COMPANY_STAFF_EDITOR_ENABLED===true,
   createEnabled=windowRef?.TEAMHUB_COMPANY_STAFF_CREATE_ENABLED===true,
+  revokeInvitesEnabled=windowRef?.TEAMHUB_COMPANY_REVOKE_PENDING_STAFF_INVITATIONS_ENABLED===true,
   pendingInvitesEnabled=windowRef?.TEAMHUB_COMPANY_PENDING_STAFF_INVITATIONS_ENABLED===true,
   inviteEnabled=windowRef?.TEAMHUB_COMPANY_STAFF_INVITATION_ENABLED===true&&windowRef?.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED===true}={}){
   if(enabled!==true||provider?.enabled!==true||!supabase?.auth?.getSession||!supabase?.functions?.invoke)return null;
@@ -72,7 +73,8 @@ export function installCompanyStaffRoster({windowRef=globalThis.window,provider,
     isCurrent:captured=>live(version)&&scope===captured,
     getBearer:verifiedSession};
   const invitation=inviteEnabled===true?mountStaffInvitation({...scopedOptions,windowRef,field}):null;
-  const pendingInvites=pendingInvitesEnabled===true?mountPendingStaffInvitations(scopedOptions):null;
+  const pendingInvites=pendingInvitesEnabled===true?mountPendingStaffInvitations({...scopedOptions,canRevoke:revokeInvitesEnabled,
+    confirmAction:message=>windowRef.confirm?.(message)}):null;
   function closeEditor(){
     selected=null;editor.reset();editor.hidden=true;save.disabled=cancel.disabled=false;
   }

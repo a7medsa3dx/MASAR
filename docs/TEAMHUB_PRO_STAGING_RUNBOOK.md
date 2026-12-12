@@ -933,3 +933,17 @@ company, returns recipient email and expiration only, and pages by expiry
 and invitation ID. It never returns a token, hash or reusable link.
 Verify a second synthetic workspace, denied membership, expiry and bounds
 before enabling. Viewing this list does not resend or revoke invitations.
+
+### Cancel a pending staff invitation
+
+This is a separate opt-in from the list. Before enabling it in disposable
+staging, review the `20261212_revoke_pending_staff_invitation.sql.draft`
+and explicitly grant only the isolated Edge service access to that RPC;
+the draft denies execution to all API roles by default. Enable
+`TENANT_REVOKE_PENDING_STAFF_INVITATIONS_ENABLED` and
+`TEAMHUB_COMPANY_REVOKE_PENDING_STAFF_INVITATIONS_ENABLED` only in the
+isolated fixtures along with the list flags. Verify that an accepted,
+expired, other-company or role/team invitation is unchanged; test an
+accept/cancel race; verify that a missing receipt triggers one list refresh
+and no repeated mutation. An opaque invitation row ID may appear only
+when cancellation is enabled. A reusable invitation token never appears.
