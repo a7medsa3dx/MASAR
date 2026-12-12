@@ -15,13 +15,14 @@ if(process.getuid?.()===0)throw Error("Run as an unprivileged user.");
 const embeddedEntry=pathToFileURL(await realpath(modulePath));
 const pgEntry=await realpath(pgPath);
 const {default:EmbeddedPostgres}=await import(embeddedEntry);
-const probe=createServer();
-const port=await new Promise((resolve,reject)=>{
+const loopbackPort=()=>new Promise((resolve,reject)=>{
+  const probe=createServer();
   probe.once("error",reject).listen(0,"127.0.0.1",()=>{
     const port=probe.address().port;
     probe.close(error=>error?reject(error):resolve(port));
   });
 });
+const port=await loopbackPort();
 const dir=await mkdtemp(join(tmpdir(),"teamhub-native-fixture-"));
 const password=randomBytes(24).toString("hex");
 const cluster=new EmbeddedPostgres({databaseDir:join(dir,"pgdata"),user:"fixture_operator",
@@ -60,6 +61,11 @@ try {
         TEAMHUB_OPERATIONAL_DATABASE_URL:"postgresql://fixture_operator:"+password+"@127.0.0.1:"+port+"/"+database},
     });
     if(result.status!==0)throw Error(script+" failed: "+(result.error?.code??result.signal??result.status));
+  }
+  const restBinary=process.env.TEAMHUB_TEST_POSTGREST_BINARY;
+  if(restBinary){
+    const {checkAttendanceRest}=await import("./check-attendance-postgrest-fixture.mjs");
+    await checkAttendanceRest({binary:await realpath(restBinary),connected,loopbackPort,dbPort:port});
   }
   // A physical copy inside the disposable cluster, not a production disaster-recovery drill.
   await connected("postgres",db=>db.query("create database attendance_snapshot template attendance"));

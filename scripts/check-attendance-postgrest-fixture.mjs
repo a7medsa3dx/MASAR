@@ -1,0 +1,84 @@
+import assert from "node:assert/strict";
+import {spawn,spawnSync} from "node:child_process";
+import {createHmac,randomBytes} from "node:crypto";
+import {once} from "node:events";
+import {setTimeout as delay} from "node:timers/promises";
+
+const north="00000000-0000-4000-8000-000000000001";
+const south="00000000-0000-4000-8000-000000000002";
+const employeeNorth="00000000-0000-4000-8000-000000000003";
+const employeeSouth="00000000-0000-4000-8000-000000000004";
+const database="attendance_http";
+
+export async function checkAttendanceRest({binary,connected,loopbackPort,dbPort}){
+  const version=spawnSync(binary,["--version"],{encoding:"utf8",timeout:5000,env:{}});
+  if(version.status!==0||!/^PostgREST 14\.10\s*$/.test(version.stdout))throw Error("Use the verified PostgREST 14.10 fixture binary.");
+  const password=randomBytes(24).toString("hex");
+  const secret=randomBytes(32).toString("hex");
+  await connected("postgres",db=>db.query("create database attendance_http template attendance"));
+  await connected(database,async db=>{
+    // The database role can only switch to the two app roles, never its fixture operator.
+    await db.query("create role fixture_authenticator noinherit login password '"+password+"'");
+    await db.query("grant anon, authenticated to fixture_authenticator");
+    await db.query("revoke connect on database attendance_http from public; grant connect on database attendance_http to fixture_authenticator");
+    await db.query(`create or replace function auth.uid() returns uuid language sql stable as $$
+      select (nullif(current_setting('request.jwt.claims',true),'')::jsonb ->> 'sub')::uuid $$;`);
+    await db.query("insert into public.profiles values ($1,true,'active')",[employeeSouth]);
+    await db.query("insert into public.company_memberships values ($1,$2,'active','member')",[south,employeeSouth]);
+    await db.query("update public.attendance set employee_id=$1 where company_id=$2",[employeeSouth,south]);
+  });
+
+  const clientPort=await loopbackPort();
+  const origin="http://127.0.0.1:"+clientPort;
+  const rest=spawn(binary,[],{env:{
+    PGRST_DB_URI:"postgresql://fixture_authenticator:"+password+"@127.0.0.1:"+dbPort+"/"+database,
+    PGRST_DB_SCHEMAS:"public",
+    PGRST_DB_ANON_ROLE:"anon",
+    PGRST_DB_CONFIG:"false",
+    PGRST_JWT_SECRET:secret,
+    PGRST_SERVER_HOST:"127.0.0.1",
+    PGRST_SERVER_PORT:String(clientPort),
+    PGRST_OPENAPI_MODE:"disabled",
+  },stdio:["ignore","ignore","pipe"]});
+  let failure=null;
+  rest.on("error",error=>{failure=error;});
+  let logs="";
+  rest.stderr.setEncoding("utf8").on("data",data=>{logs=(logs+data).slice(-1600);});
+  const token=sub=>{
+    const encode=value=>Buffer.from(JSON.stringify(value)).toString("base64url");
+    const payload=encode({alg:"HS256",typ:"JWT"})+"."+encode({sub,role:"authenticated",exp:Math.floor(Date.now()/1000)+120});
+    return payload+"."+createHmac("sha256",secret).update(payload).digest("base64url");
+  };
+  const request=(path,sub)=>fetch(origin+path,{
+    redirect:"error",signal:AbortSignal.timeout(1500),headers:sub?{Authorization:"Bearer "+token(sub)}:{},
+  });
+  const records=async(path,sub)=>{
+    const res=await request(path,sub);
+    assert.equal(res.status,200);
+    return res.json();
+  };
+  const list="/attendance?select=id,company_id&order=id";
+  try{
+    let ready=false;
+    for(let i=0;i<40;i++){
+      if(failure||rest.exitCode!==null)break;
+      try{
+        if((await request(list,employeeNorth)).status===200){ready=true;break;}
+      }catch{ /* child still starting */ }
+      await delay(150);
+    }
+    if(!ready)throw Error("PostgREST fixture did not start: "+(failure?.code??rest.exitCode??"timeout")+" "+logs);
+    assert.deepEqual(await records(list,employeeNorth),[{id:1,company_id:north},{id:4,company_id:north}]);
+    assert.deepEqual(await records(list,employeeSouth),[{id:2,company_id:south}]);
+    assert.deepEqual(await records(list+"&company_id=eq."+south,employeeNorth),[]);
+    assert.equal((await request(list)).status,401);
+    await connected(database,db=>db.query("update public.company_memberships set status='inactive' where company_id=$1 and user_id=$2",[south,employeeSouth]));
+    assert.deepEqual(await records(list,employeeSouth),[]);
+    assert.deepEqual(await records(list,employeeNorth),[{id:1,company_id:north},{id:4,company_id:north}]);
+    console.log("Real loopback PostgREST attendance: separate employee sessions, selected company, and no anonymous read.");
+  }finally{
+    if(rest.exitCode===null&&rest.signalCode===null&&!failure){
+      const done=once(rest,"exit");rest.kill();await done;
+    }
+  }
+}
