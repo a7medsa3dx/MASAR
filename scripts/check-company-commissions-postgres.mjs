@@ -69,6 +69,16 @@ try {
  await db.query("select public.set_company_module($1,'targets',false)",[a]);
  assert.equal((await query()).rows.find(x=>x.employee_id===actor).commission_amount,null);
  await db.query("select public.set_company_module($1,'targets',true)",[a]);
+ assert.equal((await query()).rows.find(x=>x.employee_id===actor).commission_amount,null);
+ await assert.rejects(db.query("select public.set_company_commission_policy($1,'2026-11-01','legacy',null)",[a]),{code:"22023"});
+ await db.query("select public.set_company_commission_policy($1,'2026-11-01','flat',2)",[a]);
+ assert.equal(Number((await query()).rows.find(x=>x.employee_id===actor).commission_amount),1400);
+ await assert.rejects(db.query("select public.set_company_commission_policy($1,'2026-11-01','flat',3)",[a]),{code:"23505"});
+ await assert.rejects(db.query("select public.set_company_commission_policy($1,'2026-11-01','flat',3)",[b]),{code:"42501"});
+ await db.query("reset role");
+ // Synthetic legacy migration only; never infer legacy status from company name.
+ await db.query("update public.company_commission_policies set mode='legacy',rate=null where company_id=$1",[a]);
+ await db.query("set role authenticated");
  const rows=(await query()).rows; const employee=rows.find(x=>x.employee_id===actor);
  assert.ok(employee);assert.equal(Number(employee.total_sales),70000);assert.equal(Number(employee.monthly_target),100000);assert.equal(Number(employee.commission_amount),350);
  await assert.rejects(db.query("select * from public.get_company_monthly_commissions($1,'2026-11-01')",[b]));
