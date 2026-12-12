@@ -31,7 +31,7 @@ begin
  ),
  employee_data as (
   select p.id,p.full_name,
-   case when coalesce((private.get_company_commission_setting(p_company_id,p.id,'sales_target_enabled',d.settings_date,'true'::jsonb)#>>'{}')::boolean,true)
+   case when private.company_module_enabled(p_company_id,'targets') and coalesce((private.get_company_commission_setting(p_company_id,p.id,'sales_target_enabled',d.settings_date,'true'::jsonb)#>>'{}')::boolean,true)
         then mt.target_amount else null end monthly_target,
    coalesce(s.total_sales,0)::numeric total_sales,
    coalesce(s.plus_sales,0)::numeric plus_sales,
@@ -39,7 +39,7 @@ begin
    t.tier1_min_target_percent,t.tier1_total_sales_rate,t.tier2_min_target_percent,
    t.tier2_triple_zero_rate,t.tier2_plus_rate,
    private.get_company_commission_setting(p_company_id,p.id,'commission_rate',d.settings_date,'null'::jsonb) commission_rate_override,
-   case when coalesce((private.get_company_commission_setting(p_company_id,p.id,'sales_target_enabled',d.settings_date,'true'::jsonb)#>>'{}')::boolean,true)
+   case when private.company_module_enabled(p_company_id,'targets') and coalesce((private.get_company_commission_setting(p_company_id,p.id,'sales_target_enabled',d.settings_date,'true'::jsonb)#>>'{}')::boolean,true)
              and mt.target_amount>0
         then (coalesce(s.total_sales,0)/mt.target_amount*100)::numeric else null end achievement
   from public.profiles p join public.company_memberships m on m.user_id=p.id and m.company_id=p_company_id and m.status='active' cross join month_dates d
@@ -51,6 +51,7 @@ begin
  select e.id,e.full_name,e.monthly_target,e.total_sales,e.plus_sales,e.triple_zero_sales,
   round(e.achievement,2),
   round(case
+   when not private.company_module_enabled(p_company_id,'commissions') then null
    when e.commission_rate_override<>'null'::jsonb
      then e.total_sales*((e.commission_rate_override#>>'{}')::numeric/100)
    when e.monthly_target is null or e.monthly_target<=0 then 0
@@ -62,6 +63,7 @@ begin
      then (e.total_sales*e.tier1_total_sales_rate)/100
    else 0 end,2),
   case
+   when not private.company_module_enabled(p_company_id,'commissions') then null
    when e.commission_rate_override<>'null'::jsonb then 'عمولة خاصة'
    when e.monthly_target is null or e.monthly_target<=0 then 'لم يتم تحديد التارجت'
    when e.tier1_min_target_percent is null or e.tier1_total_sales_rate is null
