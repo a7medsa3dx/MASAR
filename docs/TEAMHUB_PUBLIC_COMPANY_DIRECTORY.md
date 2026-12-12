@@ -53,3 +53,15 @@ new submissions and retry reads. No CV, attached files, mail, notifications,
 recruiter inbox, listing of other requests, or hosted activation is included.
 Reconcile any future recruiting candidate against this private table rather
 than applying a duplicate table draft.
+
+### Private owner inbox (service draft)
+
+Apply `20261212_company_interest_inbox.sql.draft` after the message submission
+draft. The separately disabled Edge route requires
+`TENANT_COMPANY_INTEREST_INBOX_ENABLED=true` on the paired isolated backend,
+a verified account (and existing MFA where enrolled), and active **owner**
+membership of the exact requested company. Public hiding does not erase
+previously received messages. Pages return at most 25 entries and a cursor
+using the exact server timestamp and request ID; never round the cursor
+through browser date formatting. No applicant metadata, CV, delegated role,
+browser inbox, reply controls, or notification delivery is included.

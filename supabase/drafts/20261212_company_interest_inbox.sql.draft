@@ -1,0 +1,37 @@
+-- Staged only. Apply the interest submission draft before this owner read.
+begin;
+create index company_interest_inbox_page
+  on private.company_interest_requests(company_id,created_at desc,id desc);
+
+create function public.read_company_interest_inbox(
+  p_actor uuid,p_company uuid,p_before timestamptz,p_before_id uuid)
+returns jsonb language plpgsql security definer set search_path='' set row_security=off
+as $fn$
+declare
+  rows jsonb;
+begin
+  -- Keep authorization and rows in one transaction, independent of public visibility.
+  perform 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company and m.user_id=p_actor and m.status='active' and m.role='owner'
+      and c.status='active' and p.active is true and p.account_status='active'
+    for share of m,c,p;
+  if not found then raise exception using errcode='42501',message='Interest inbox unavailable'; end if;
+  if (p_before is null)<>(p_before_id is null) or (p_before is not null and not pg_catalog.isfinite(p_before)) then
+    raise invalid_parameter_value;
+  end if;
+  select coalesce(pg_catalog.jsonb_agg(pg_catalog.to_jsonb(entry)
+    order by entry.created_at desc,entry.request_id desc),'[]'::jsonb) into rows
+  from (
+    select r.id as request_id,r.message,r.created_at from private.company_interest_requests r
+    where r.company_id=p_company and (p_before is null or (r.created_at,r.id)<(p_before,p_before_id))
+    order by r.created_at desc,r.id desc limit 26
+  ) entry;
+  return rows;
+end;
+$fn$;
+revoke all on function public.read_company_interest_inbox(uuid,uuid,timestamptz,uuid)
+ from public,anon,authenticated,service_role;
+grant execute on function public.read_company_interest_inbox(uuid,uuid,timestamptz,uuid) to service_role;
+commit;
