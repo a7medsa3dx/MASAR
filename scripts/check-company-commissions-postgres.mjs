@@ -52,6 +52,9 @@ try {
  await db.query("select set_config('fixture.actor','00000000-0000-4000-8000-000000000004',false)");
  await db.query("set role authenticated");
  const query=()=>db.query("select * from public.get_company_monthly_commissions($1,'2026-11-01')",[a]);
+ await db.query("select public.set_company_module($1,'sales',false)",[a]);
+ await assert.rejects(query(),{code:"42501"});
+ await db.query("select public.set_company_module($1,'sales',true)",[a]);
  const salesOnly=(await query()).rows.find(x=>x.employee_id===actor);
  assert.equal(Number(salesOnly.total_sales),70000);
  assert.equal(salesOnly.monthly_target,null);
@@ -63,6 +66,9 @@ try {
  assert.equal(Number(targetOnly.monthly_target),100000);
  assert.equal(targetOnly.commission_amount,null);
  await db.query("select public.set_company_module($1,'commissions',true)",[a]);
+ await db.query("select public.set_company_module($1,'targets',false)",[a]);
+ assert.equal((await query()).rows.find(x=>x.employee_id===actor).commission_amount,null);
+ await db.query("select public.set_company_module($1,'targets',true)",[a]);
  const rows=(await query()).rows; const employee=rows.find(x=>x.employee_id===actor);
  assert.ok(employee);assert.equal(Number(employee.total_sales),70000);assert.equal(Number(employee.monthly_target),100000);assert.equal(Number(employee.commission_amount),350);
  await assert.rejects(db.query("select * from public.get_company_monthly_commissions($1,'2026-11-01')",[b]));
@@ -80,6 +86,10 @@ try {
  await db.query("insert into employee_task_settings(company_id,employee_id,setting_key,setting_value,effective_from) values ($1,$2,'commission_rate','1','2026-01-01')",[a,actor]);
  await db.query("set role authenticated");
  assert.equal(Number((await query()).rows.find(x=>x.employee_id===actor).commission_amount),700);
+ await db.query("select public.set_company_module($1,'targets',false)",[a]);
+ const flat=(await query()).rows.find(x=>x.employee_id===actor);
+ assert.equal(flat.monthly_target,null);
+ assert.equal(Number(flat.commission_amount),700);
  await db.query("reset role");
  await db.query("select set_config('fixture.actor',$1,false)",[actor]);
  await db.query("set role authenticated");await assert.rejects(query());
