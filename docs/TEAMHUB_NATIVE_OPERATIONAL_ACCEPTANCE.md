@@ -182,3 +182,12 @@ CV. The fixture also verifies that a disabled endpoint and an unsigned
 request cannot accept the invite, and that it cannot be used twice.
 Creation or delivery of an invitation, team assignment, and hosted
 activation are not part of this rehearsal.
+
+For the single-photo lifecycle, install `jpeg-js@0.4.4` into the
+same temporary dependency directory and set
+`TEAMHUB_TEST_JPEG_JS_MODULE="$deps/node_modules/jpeg-js/index.js"`.
+This runs the real CV JPEG normalizer with the confirmed fixture account,
+PostgREST and staged SQL. It verifies replacement and removal without
+losing text, absence on the public projection until explicitly shared,
+and rejection of multiple images or CV attachments. It does not use
+hosted Storage or confirm the browser image picker.

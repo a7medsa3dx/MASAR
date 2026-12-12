@@ -93,6 +93,10 @@ export async function checkPersonalCvNative({db,dbPort,database,authOrigin,appOr
     assert.deepEqual(await call(identity,{}),verify);
     assert.deepEqual((await db.query("select username,role,employee_code,discoverable from public.profiles where id=$1",
       [session.user.id])).rows,[{username:"fixture-personal",role:null,employee_code:null,discoverable:false}]);
+    if(process.env.TEAMHUB_TEST_JPEG_JS_MODULE){
+      const {checkPersonalCvPhoto}=await import("./check-personal-cv-photo-native-fixture.mjs");
+      await checkPersonalCvPhoto({db,session,options,call,fields,jpegPath:process.env.TEAMHUB_TEST_JPEG_JS_MODULE});
+    }
     console.log("First company membership keeps the original personal identity and private text CV; the second company remains invisible.");
     console.log("Real verified signup provisions one independent identity and saves a private text CV through PostgREST before joining a company.");
   }finally{
