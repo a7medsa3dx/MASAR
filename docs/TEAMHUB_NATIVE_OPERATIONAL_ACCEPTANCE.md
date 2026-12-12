@@ -92,3 +92,11 @@ with synthetic coordinates. Approved leave prevents a check-in; at the
 other company, check-in, repeat check-in, break start/end and checkout save
 one row that the correct employee can read. No Deno/Edge deployment,
 real GPS collection, hosted routing, or deduction amounts are tested.
+
+The same isolated Auth/REST suite runs the existing first-report and
+same-day edit handlers with the repository SQL drafts. Two synthetic
+employees submit against different open company campaigns. It checks
+duplicate first submission, revision conflicts, a same-value no-op, and
+read-back of each company's report. The fixture does not add production
+grants or verify existing hosted hooks; this particular HTTP scenario
+does not submit customer contacts or verify live report deductions.

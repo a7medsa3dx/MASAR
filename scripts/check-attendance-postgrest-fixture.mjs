@@ -48,6 +48,8 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
       const {prepareTaskCompletionFixture}=await import("./check-employee-task-completion-http-fixture.mjs");
       await prepareTaskCompletionFixture(db,{north,south,northEmployee:employeeNorth,southEmployee:employeeSouth,
         northOwner:sessions[2].userId,southOwner:sessions[3].userId});
+      const {prepareDailyReportHttpFixture}=await import("./check-employee-daily-report-http-fixture.mjs");
+      await prepareDailyReportHttpFixture(db,north,south);
       if(sdkModule){
         const {prepareAttendanceWriteFixture}=await import("./check-attendance-write-http-fixture.mjs");
         await prepareAttendanceWriteFixture(db,[[north,employeeNorth],[south,employeeSouth]]);
@@ -111,6 +113,8 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
       await connected(database,db=>checkLeaveThroughHandler({db,...args}));
       const {checkEmployeeTaskWithRest}=await import("./check-employee-task-completion-http-fixture.mjs");
       await connected(database,db=>checkEmployeeTaskWithRest({db,...args}));
+      const {checkDailyReportHttp}=await import("./check-employee-daily-report-http-fixture.mjs");
+      await connected(database,db=>checkDailyReportHttp({db,...args}));
       if(sdkModule){
         const {checkAttendanceThroughEntry}=await import("./check-attendance-write-http-fixture.mjs");
         await connected(database,db=>checkAttendanceThroughEntry({db,sdkModule,...args}));
