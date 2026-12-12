@@ -18,6 +18,10 @@ jobs:
           - 5432:5432
         options: --health-cmd "pg_isready -U postgres -d authfixture" --health-interval 5s --health-timeout 5s --health-retries 15
     steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
       - name: Initialize isolated Auth schema
         run: |
           docker exec ${{ job.services.postgres.id }} psql -v ON_ERROR_STOP=1 -U postgres -d authfixture -c 'CREATE SCHEMA IF NOT EXISTS auth; ALTER ROLE postgres SET search_path TO auth, public;'
@@ -119,6 +123,10 @@ jobs:
             END IF;
           END $fixture$;
           SQL
+      - name: Real PostgreSQL workspace and CV acceptance
+        env:
+          TEAMHUB_FIXTURE_DATABASE_URL: postgres://postgres:fixture-only-password@127.0.0.1:5432/authfixture?sslmode=disable
+        run: deno test --allow-env --allow-net=127.0.0.1:5432 --allow-read tests/personal-signup-real-postgres.test.ts
       - name: Cleanup
         if: always()
         run: docker rm -f fixture-auth || true
