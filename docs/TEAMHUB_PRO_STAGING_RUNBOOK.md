@@ -952,3 +952,17 @@ when cancellation is enabled. A reusable invitation token never appears.
 ### Legacy identity compatibility baseline (2026-12-12)
 
 Read-only production catalog and aggregate checks confirmed six existing profiles, six distinct normalized Auth emails, and zero missing Auth email mappings. All six existing profiles have employee codes. The legacy `profiles.employee_code` and `profiles.role` columns are NOT NULL. The `companies`, `company_memberships`, and `company_workspace_settings` tables were absent from the public catalog. These checks establish prerequisites only, not migration acceptance. Before enabling independent registration, test the actual legacy constraints and profile creation path on an isolated schema, preserve existing Auth UUIDs and usernames, and verify independent accounts have no company membership or operational access. Do not relax production constraints or enable registration until the full staging acceptance and restore gates pass. No production writes were performed.
+
+### Closed company commission periods (draft)
+
+The commission draft can freeze a completed month in the company's configured
+time zone. Closing requires the company owner, an enabled sales and commission
+module, and an explicit commission policy. A tenant/month has one saved report,
+an actor and a timestamp. The internal snapshot isn't a ledger write and doesn't
+change existing sales, payments or contracts. Later edits do not recalculate
+the closed report, and backdated policy versions that affect it are refused.
+Disabling commissions hides the amounts without deleting them. Do not
+grant the closing function to API roles as part of normal staging rollout.
+The native PostgreSQL fixture grants execute only inside its disposable
+database and tests two simultaneous close requests. Reopening/adjustments,
+review UI, retention and production activation require their own reviewed design.

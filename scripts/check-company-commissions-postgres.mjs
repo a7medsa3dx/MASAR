@@ -128,4 +128,53 @@ try {
  assert.equal(custom.triple_zero_sales,null);
  await assert.rejects(query());
  console.log("Company commission isolation, custom sales types with independent flat policy, legacy thresholds and override, and authorization passed");
+ const closeSql="select public.close_company_commission_period($1,$2) as receipt";
+ await assert.rejects(db.query(closeSql,[b,"2026-11-01"]),{code:"42501"});
+ await assert.rejects(db.query("select report_rows from private.company_commission_periods"),{code:"42501"});
+ await db.query("reset role");
+ await db.query(`create table public.company_workspace_settings(company_id uuid primary key,timezone text);
+    insert into public.company_workspace_settings values ('${a}','Africa/Cairo'),('${b}','Europe/Paris');
+    grant execute on function public.close_company_commission_period(uuid,date) to authenticated;`); // Isolated fixture only.
+ const close=(client,company,month)=>client.query(closeSql,[company,month]);
+ await db.query("set role authenticated");
+ await assert.rejects(close(db,a,"2026-11-01"),{code:"42501"});
+ await assert.rejects(close(db,b,"2026-11-02"),{code:"22023"});
+ const future=(await db.query("select date_trunc('month',now() at time zone 'Europe/Paris')::date::text as date")).rows[0].date;
+ await assert.rejects(close(db,b,future),{code:"22023"});
+ await assert.rejects(close(db,b,"2026-10-01"),{code:"PT409"});
+ const concurrent=new pg.Client({connectionString:Deno.env.get("TEAMHUB_OPERATIONAL_DATABASE_URL")});
+ await concurrent.connect();
+ try {
+   await concurrent.query("select set_config('fixture.actor',$1,false)",[secondAdmin]);
+   await concurrent.query("set role authenticated");
+   const [first,second]=await Promise.all([close(db,b,"2026-11-01"),close(concurrent,b,"2026-11-01")]);
+   assert.deepEqual(first.rows,second.rows);
+   assert.equal(first.rows[0].receipt.closed_by,secondAdmin);
+   assert.equal(first.rows[0].receipt.company_id,b);
+   assert.equal(first.rows[0].receipt.row_count,1);
+ } finally {await concurrent.end();}
+ const bQuery=()=>db.query("select * from public.get_company_monthly_commissions($1,'2026-11-01')",[b]);
+ await assert.rejects(db.query("select public.set_company_commission_policy($1,'2026-10-01','flat',4)",[b]),{code:"PT409"});
+ await db.query("select public.set_company_commission_policy($1,'2026-12-01','flat',5)",[b]);
+ await db.query("select public.set_company_module($1,'commissions',false)",[b]);
+ assert.equal((await bQuery()).rows[0].commission_amount,null);
+ await db.query("reset role");
+ assert.equal((await db.query("select count(*)::int n from private.company_commission_periods where company_id=$1",[b])).rows[0].n,1);
+ await db.query("update sales_transactions set amount=4800 where company_id=$1",[b]);
+ await db.query("set role authenticated");
+ await db.query("select public.set_company_module($1,'commissions',true)",[b]);
+ assert.equal(Number((await bQuery()).rows[0].commission_amount),72);
+ assert.equal(Number((await bQuery()).rows[0].total_sales),2400);
+ await db.query("reset role");
+ await db.query("insert into sales_transactions values ($1,$2,4800,'custom_installment','2026-12-11')",[b,actor]);
+ await db.query("set role authenticated");
+ const next=(await db.query("select * from public.get_company_monthly_commissions($1,'2026-12-01')",[b])).rows[0];
+ assert.equal(Number(next.commission_amount),240);
+ await db.query("reset role");
+ await db.query("select set_config('fixture.actor',$1,false)",[admin]);
+ await db.query("set role authenticated");
+ await assert.rejects(close(db,a,"2026-11-01"),{code:"42501"});
+ assert.equal(Number((await query()).rows.find(x=>x.employee_id===actor).commission_amount),700);
+ console.log("Concurrent owner closing yields one audited snapshot; configuration, sale changes and module toggles never recalculate it");
+
 } finally {await db.end();}
