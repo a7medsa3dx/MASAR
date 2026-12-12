@@ -109,7 +109,7 @@ jobs:
       - name: Verify persisted Auth identities in real PostgreSQL
         run: |
           docker exec -i ${{ job.services.postgres.id }} psql -v ON_ERROR_STOP=1 -U postgres -d authfixture <<'SQL'
-          DO $
+          DO $fixture$
           BEGIN
             IF (SELECT count(*) FROM auth.users WHERE email IN ('fixture3@example.com','fixture-other@example.com')) <> 2 THEN
               RAISE EXCEPTION 'Expected two persisted independent identities';
@@ -117,7 +117,7 @@ jobs:
             IF EXISTS (SELECT 1 FROM auth.users WHERE email IN ('fixture0@example.com','fixture1@example.com','fixture2@example.com')) THEN
               RAISE EXCEPTION 'Weak signup persisted an identity';
             END IF;
-          END $;
+          END $fixture$;
           SQL
       - name: Cleanup
         if: always()
