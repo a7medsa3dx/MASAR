@@ -23,3 +23,12 @@ independent of the backend flag, requires an explicit company workspace,
 and uses an exact current session and a deliberate confirmation. The task
 list refreshes after a receipt or conflict. Verify real notebook columns,
 policies and update hooks in isolated staging before enabling a route.
+
+The [native operational fixture](TEAMHUB_NATIVE_OPERATIONAL_ACCEPTANCE.md)
+runs the actual completion handler against real loopback Auth and PostgREST
+when both are configured. Reads use the actual tenant guard with an own-row
+fixture policy. It verifies microsecond revision conflicts, retry without a
+second update, correct employee read-back, the other company's unchanged
+task, and the original note unchanged. The table projection is synthetic;
+this test is not a claim about deployed notebook hooks. New row creation
+remains closed until those INSERT hooks are reviewed.

@@ -45,6 +45,9 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
     if(sessions){
       const {prepareLeaveFixture}=await import("./check-employee-leave-http-fixture.mjs");
       await prepareLeaveFixture(db,[[north,employeeNorth,sessions[2].userId],[south,employeeSouth,sessions[3].userId]]);
+      const {prepareTaskCompletionFixture}=await import("./check-employee-task-completion-http-fixture.mjs");
+      await prepareTaskCompletionFixture(db,{north,south,northEmployee:employeeNorth,southEmployee:employeeSouth,
+        northOwner:sessions[2].userId,southOwner:sessions[3].userId});
       if(sdkModule){
         const {prepareAttendanceWriteFixture}=await import("./check-attendance-write-http-fixture.mjs");
         await prepareAttendanceWriteFixture(db,[[north,employeeNorth],[south,employeeSouth]]);
@@ -106,6 +109,8 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
       const fixtureServiceToken=token("fixture-operational-service","service_role");
       const args={restOrigin:origin,authOrigin,north,south,sessions,fixtureServiceToken};
       await connected(database,db=>checkLeaveThroughHandler({db,...args}));
+      const {checkEmployeeTaskWithRest}=await import("./check-employee-task-completion-http-fixture.mjs");
+      await connected(database,db=>checkEmployeeTaskWithRest({db,...args}));
       if(sdkModule){
         const {checkAttendanceThroughEntry}=await import("./check-attendance-write-http-fixture.mjs");
         await connected(database,db=>checkAttendanceThroughEntry({db,sdkModule,...args}));
