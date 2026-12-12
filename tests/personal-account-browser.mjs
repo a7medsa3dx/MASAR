@@ -10,7 +10,7 @@ const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIG
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
 const settings={appOrigin,backendOrigin,publishableKey:"sb_publishable_synthetic_personal_browser_fixture"};
-const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules");
+const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withEditor=join(artifacts,"editor");
 const sdkUrl="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 const sdk=`
 export function createClient(url,key,{auth}){
@@ -114,6 +114,21 @@ export function createClient(url,key,{auth}){
         sessionStorage.setItem("fixture-company",JSON.stringify(company));
         return {data:{success:true,company,membership:{company_id:company.id,user_id:userId,role:"owner",status:"active"}}};
       }
+      if(name==="company-public-page-editor"){
+        const north=body.company_id.endsWith("002"),south=body.company_id.endsWith("004");
+        if(!north&&!south||window.fixtureEditorDeny)return {error:{context:Response.json({code:"EDITOR_UNAVAILABLE"},{status:403})}};
+        if(north&&window.fixtureEditorDelay)await window.fixtureEditorDelay;
+        const key="fixture-editor:"+body.company_id;
+        const page=JSON.parse(sessionStorage.getItem(key)??"null")??
+          {company_id:body.company_id,slug:north?"north":"south",revision:null,name:null,summary:null,published:false};
+        if(body.action==="get")return {data:page};
+        if(body.revision!==page.revision||window.fixtureEditorConflict)
+          return {error:{context:Response.json({code:"RELOAD_PUBLIC_PAGE"},{status:409})}};
+        if(body.action==="save"){page.name=body.name;page.summary=body.summary;}
+        page.revision=crypto.randomUUID();page.published=body.action==="publish";
+        sessionStorage.setItem(key,JSON.stringify(page));
+        return {data:page};
+      }
       throw new Error("Unexpected synthetic request: "+name);
     },
   }};
@@ -133,6 +148,8 @@ try{
     personalCompanyCreateEnabled:true,...settings});
   await buildStagingPreview({outDir:withModules,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalCompanyCreateEnabled:true,personalWorkspaceModulesEnabled:true,...settings});
+  await buildStagingPreview({outDir:withEditor,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
+    personalWorkspaceModulesEnabled:true,personalWorkspacePublicEditorEnabled:true,...settings});
   browser=await chromium.launch({executablePath:process.env.TEAMHUB_CHROMIUM??"/usr/bin/chromium",
     args:["--no-sandbox","--disable-background-networking"]});
   const context=await browser.newContext({serviceWorkers:"block"});
@@ -268,6 +285,45 @@ try{
   await secondModules.click();
   await page.getByText("حالة الأنظمة مش متاحة.",{exact:false}).waitFor();
   assert.equal(await page.getByText("الحضور: مفعّل",{exact:true}).count(),0);
+  assert.equal(await page.getByRole("button",{name:/إدارة الصفحة/}).count(),0);
+  artifact=withEditor;
+  await page.reload();
+  const northEdit=page.getByRole("button",{name:"إدارة الصفحة: Fixture company 2",exact:true});
+  const southEdit=page.getByRole("button",{name:"إدارة الصفحة: New Fixture Workspace",exact:true});
+  await northEdit.waitFor();
+  assert.equal(await page.getByRole("button",{name:"إدارة الصفحة: Fixture company 3",exact:true}).count(),0);
+  await page.evaluate(()=>{window.fixtureEditorDelay=new Promise(done=>window.releaseEditor=done);});
+  await northEdit.click();
+  await page.waitForFunction(()=>window.fixtureCalls.some(([name])=>name==="company-public-page-editor"));
+  await southEdit.click();
+  await page.getByText("لسه مفيش مسودة.",{exact:true}).waitFor();
+  await page.evaluate(()=>window.releaseEditor());
+  assert.equal(await page.getByRole("heading",{name:"الصفحة العامة: Fixture company 2",exact:true}).count(),0);
+  await page.getByLabel("الاسم اللي هيظهر للناس",{exact:true}).fill("Public Synthetic South");
+  await page.getByLabel("نبذة عامة",{exact:true}).fill("Only this saved description goes public");
+  await page.getByRole("button",{name:"احفظ كمسودة مخفية",exact:true}).click();
+  await page.getByText("المسودة محفوظة ومخفية.",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"راجع قبل النشر",exact:true}).click();
+  await page.getByText("Only this saved description goes public",{exact:true}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>window.fixtureCalls.filter(([name])=>name==="company-public-page-editor").map(([,action])=>action)),
+    ["get","get","save"]);
+  await page.getByRole("button",{name:"تأكيد نشر الصفحة",exact:true}).click();
+  await page.getByText("الصفحة منشورة في المعاينة.",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"إخفاء الصفحة",exact:true}).click();
+  await page.evaluate(()=>{window.fixtureEditorConflict=true;});
+  await page.getByRole("button",{name:"تأكيد إخفاء الصفحة",exact:true}).click();
+  await page.getByText("النتيجة مش مؤكدة أو الصفحة اتغيّرت.",{exact:false}).waitFor();
+  assert.equal(await page.getByRole("button",{name:"تأكيد إخفاء الصفحة",exact:true}).count(),0);
+  await page.evaluate(()=>{window.fixtureEditorConflict=false;});
+  await page.getByRole("button",{name:"حدّث حالة الصفحة",exact:true}).click();
+  await page.getByText("الصفحة منشورة في المعاينة.",{exact:true}).waitFor();
+  await page.getByRole("button",{name:"إخفاء الصفحة",exact:true}).click();
+  await page.getByRole("button",{name:"تأكيد إخفاء الصفحة",exact:true}).click();
+  await page.getByText("المسودة محفوظة ومخفية.",{exact:true}).waitFor();
+  await page.evaluate(()=>{window.fixtureEditorDeny=true;});
+  await northEdit.click();
+  await page.getByText("إدارة الصفحة مش متاحة للحساب ده.",{exact:true}).waitFor();
+  assert.equal(await page.getByLabel("نبذة عامة",{exact:true}).isVisible(),false);
   await page.evaluate(()=>{window.fixtureDeny=true;});
   await page.getByRole("button",{name:"حدّث القائمة",exact:true}).click();
   await page.getByText("مقدرناش نحمّل شركاتك.",{exact:false}).waitFor();
@@ -284,7 +340,7 @@ try{
   assert.equal(await page.getByRole("heading",{name:"إنشاء شركة",exact:true}).count(),0);
   assert.equal(await page.getByText("Fixture company 3",{exact:true}).count(),0);
   assert.ok(requests>0);
-  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, and read-only company modules passed in isolated Chromium.");
+  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, read-only company modules, and explicit public publication passed in isolated Chromium.");
 }finally{
   await browser?.close();
   await rm(artifacts,{force:true,recursive:true});

@@ -86,7 +86,7 @@ export function rewriteStagingEntry(source,rawConfig){
   return {html,config};
 }
 
-export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupEnabled=false,personalWorkspaceListEnabled=false,personalCompanyCreateEnabled=false,personalWorkspaceModulesEnabled=false,publicCompanyDirectoryEnabled=false,...config}={}){
+export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupEnabled=false,personalWorkspaceListEnabled=false,personalCompanyCreateEnabled=false,personalWorkspaceModulesEnabled=false,publicCompanyDirectoryEnabled=false,personalWorkspacePublicEditorEnabled=false,...config}={}){
   if(typeof outDir!=="string"||!outDir)throw new Error("An explicit new output directory is required");
   const source=await realpath(sourceDir);
   const target=resolve(outDir);
@@ -104,7 +104,8 @@ export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupE
     unique(personalSource,policyAnchor,"personal preview connection policy");
     const personalConfig={enabled:true,appOrigin,backendOrigin,publishableKey,workspaceListEnabled:personalWorkspaceListEnabled===true,
       workspaceCreateEnabled:personalWorkspaceListEnabled===true&&personalCompanyCreateEnabled===true,
-      workspaceModulesEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceModulesEnabled===true};
+      workspaceModulesEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceModulesEnabled===true,
+      workspacePublicEditorEnabled:personalWorkspaceListEnabled===true&&personalWorkspacePublicEditorEnabled===true};
     personal=personalSource.replace(configAnchor,(_match,open,close)=>open+JSON.stringify(personalConfig)+close)
       .replace(policyAnchor,"connect-src "+backendOrigin);
     verifyRuntime(personal,checks,"personal.html");
@@ -168,7 +169,8 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
       personalWorkspaceListEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_LIST_ENABLED==="true",
       personalCompanyCreateEnabled:process.env.TEAMHUB_PERSONAL_COMPANY_CREATE_ENABLED==="true",
       personalWorkspaceModulesEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_MODULES_ENABLED==="true",
-      publicCompanyDirectoryEnabled:process.env.TEAMHUB_PUBLIC_COMPANY_DIRECTORY_ENABLED==="true"});
+      publicCompanyDirectoryEnabled:process.env.TEAMHUB_PUBLIC_COMPANY_DIRECTORY_ENABLED==="true",
+      personalWorkspacePublicEditorEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_PUBLIC_EDITOR_ENABLED==="true"});
     console.log("Isolated preview artifact: "+result);
   }catch(error){
     console.error("Preview build failed: "+error.message);

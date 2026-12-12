@@ -30,3 +30,11 @@ get, save hidden text, publish an exact reviewed revision, and hide an exact
 revision. Hide before editing a published page; revision conflicts require a
 reload. Each mutation records the actor and timestamp privately. Logo editing,
 browser controls, recruitment and hosted gateway acceptance are not included.
+
+The isolated personal account UI may enable the editor separately with
+`TEAMHUB_PERSONAL_WORKSPACE_PUBLIC_EDITOR_ENABLED=true` alongside the personal
+account/list preview flags. Only an explicit company selection opens its
+editor. Save keeps text hidden; publish previews and confirms the exact
+saved text, not any unsaved input. Hide requires confirmation as well.
+Switching companies or signing out discards in-flight display results.
+After an uncertain outcome, reload the state instead of resending a mutation.
