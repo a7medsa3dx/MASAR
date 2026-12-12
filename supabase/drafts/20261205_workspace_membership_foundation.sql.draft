@@ -107,6 +107,8 @@ cross join lateral (
   order by c0.created_at, c0.id
   limit 1
 ) c
+where nullif(btrim(p.employee_code), '') is not null
+  and lower(btrim(coalesce(p.role, ''))) in ('owner','admin','manager','team_leader','employee','member')
 on conflict (company_id, user_id) do nothing;
 
 -- Fail closed until reviewed, tenant-aware RLS policies are introduced in a later phase.
