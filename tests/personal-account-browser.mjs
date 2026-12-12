@@ -105,7 +105,7 @@ try{
   await page.getByRole("button",{name:"أنشئ حساب شخصي",exact:true}).click();
   await page.getByLabel("اسم المستخدم",{exact:true}).fill("Fixture");
   await page.getByLabel("البريد الإلكتروني",{exact:true}).fill("fixture@example.invalid");
-  await page.getByLabel("كلمة المرور",{exact:true}).fill("fixture-password");
+  await page.getByLabel("كلمة المرور",{exact:true}).fill("Fixture-password1");
   await page.getByRole("button",{name:"أنشئ حساب",exact:true}).click();
   await page.getByText("افتح رسالة تأكيد البريد",{exact:false}).waitFor();
   assert.equal(await page.getByRole("heading",{name:"السيرة المهنية"}).count(),0);
