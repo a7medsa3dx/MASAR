@@ -61,3 +61,14 @@ the returned identities, then uses the access tokens minted by Auth to run
 the existing attendance and membership tests in PostgREST. The Auth tokens
 are not hand-built in this mode. There is still no hosted Supabase, real mail
 confirmation, Storage, frontend write, or production rollout in this test.
+
+With both Auth and PostgREST enabled, the suite also invokes the repository's
+employee leave request handler in-process. Narrow test adapters call the real
+local Auth `/user` endpoint and real PostgREST RPCs backed by the unchanged
+repository leave SQL. Two employees submit pending requests for their
+respective companies; the exact retry returns the same saved receipt, the
+list only shows the selected employee/company receipt, and a disabled
+company module permits no new write. The test checks the persisted rows as
+well as the HTTP results. It does not deploy the Edge entry point or its
+Supabase SDK wiring, use a live project, or cover approval/attendance
+writes. All flags and service-role credentials are fixture-only.

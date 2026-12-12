@@ -15,13 +15,19 @@ export async function checkAttendanceRest({binary,connected,loopbackPort,dbPort,
   if(version.status!==0||!/^PostgREST 14\.10\s*$/.test(version.stdout))throw Error("Use the verified PostgREST 14.10 fixture binary.");
   const password=randomBytes(24).toString("hex");
   const secret=randomBytes(32).toString("hex");
-  const sessions=authBinary?
-    await (await import("./check-operational-auth-fixture.mjs")).issueFixtureEmployeeSessions(
-      {binary:authBinary,connected,loopbackPort,dbPort,dbPassword,secret,scratchDir}):null;
+  const options={binary,connected,loopbackPort,dbPort,password,secret};
+  if(!authBinary)return await checkAttendanceWithRest(options);
+  const {withFixtureEmployeeSessions}=await import("./check-operational-auth-fixture.mjs");
+  return await withFixtureEmployeeSessions(
+    {binary:authBinary,connected,loopbackPort,dbPort,dbPassword,secret,scratchDir},
+    auth=>checkAttendanceWithRest({...options,...auth}));
+}
+
+async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,password,secret,sessions,authOrigin}){
   const [employeeNorth,employeeSouth]=sessions?sessions.map(x=>x.userId):[fixtureNorth,fixtureSouth];
   await connected("postgres",db=>db.query("create database attendance_http template attendance"));
   await connected(database,async db=>{
-    // The database role can only switch to the two app roles, never its fixture operator.
+    // Only scoped app roles, never the fixture operator.
     await db.query("create role fixture_authenticator noinherit login password '"+password+"'");
     await db.query("grant anon, authenticated to fixture_authenticator");
     await db.query("revoke connect on database attendance_http from public; grant connect on database attendance_http to fixture_authenticator");
@@ -35,6 +41,10 @@ export async function checkAttendanceRest({binary,connected,loopbackPort,dbPort,
     await db.query("insert into public.profiles values ($1,true,'active')",[employeeSouth]);
     await db.query("insert into public.company_memberships values ($1,$2,'active','member')",[south,employeeSouth]);
     await db.query("update public.attendance set employee_id=$1 where company_id=$2",[employeeSouth,south]);
+    if(sessions){
+      const {prepareLeaveFixture}=await import("./check-employee-leave-http-fixture.mjs");
+      await prepareLeaveFixture(db,[[north,employeeNorth],[south,employeeSouth]]);
+    }
   });
 
   const clientPort=await loopbackPort();
@@ -53,14 +63,14 @@ export async function checkAttendanceRest({binary,connected,loopbackPort,dbPort,
   rest.on("error",error=>{failure=error;});
   let logs="";
   rest.stderr.setEncoding("utf8").on("data",data=>{logs=(logs+data).slice(-1600);});
-  const token=sub=>{
-    if(sessions){
+  const token=(sub,role="authenticated")=>{
+    if(sessions&&role==="authenticated"){
       const session=sessions.find(x=>x.userId===sub);
       if(!session)throw Error("Unknown fixture identity");
       return session.token;
     }
     const encode=value=>Buffer.from(JSON.stringify(value)).toString("base64url");
-    const payload=encode({alg:"HS256",typ:"JWT"})+"."+encode({sub,role:"authenticated",exp:Math.floor(Date.now()/1000)+120});
+    const payload=encode({alg:"HS256",typ:"JWT"})+"."+encode({sub,role,exp:Math.floor(Date.now()/1000)+120});
     return payload+"."+createHmac("sha256",secret).update(payload).digest("base64url");
   };
   const request=(path,sub)=>fetch(origin+path,{
@@ -86,6 +96,11 @@ export async function checkAttendanceRest({binary,connected,loopbackPort,dbPort,
     assert.deepEqual(await records(list,employeeSouth),[{id:2,company_id:south}]);
     assert.deepEqual(await records(list+"&company_id=eq."+south,employeeNorth),[]);
     assert.equal((await request(list)).status,401);
+    if(sessions){
+      const {checkLeaveThroughHandler}=await import("./check-employee-leave-http-fixture.mjs");
+      await connected(database,db=>checkLeaveThroughHandler({db,restOrigin:origin,authOrigin,
+        north,south,sessions,fixtureServiceToken:token("fixture-leave-service","service_role")}));
+    }
     await connected(database,db=>db.query("update public.company_memberships set status='inactive' where company_id=$1 and user_id=$2",[south,employeeSouth]));
     assert.deepEqual(await records(list,employeeSouth),[]);
     assert.deepEqual(await records(list,employeeNorth),[{id:1,company_id:north},{id:4,company_id:north}]);

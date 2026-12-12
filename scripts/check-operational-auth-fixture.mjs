@@ -5,7 +5,7 @@ import {once} from "node:events";
 import {dirname,join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 
-export async function issueFixtureEmployeeSessions({binary,connected,loopbackPort,dbPort,dbPassword,secret,scratchDir}){
+export async function withFixtureEmployeeSessions({binary,connected,loopbackPort,dbPort,dbPassword,secret,scratchDir},use){
   const version=spawnSync(binary,["version"],{encoding:"utf8",timeout:5000,env:{}});
   if(version.status!==0||version.stdout.trim()!=="v2.185.0")throw Error("Use the verified Supabase Auth v2.185.0 fixture binary.");
   await connected("postgres",async db=>{
@@ -62,7 +62,7 @@ export async function issueFixtureEmployeeSessions({binary,connected,loopbackPor
       sessions.push({userId:user.id,token:access_token});
     }
     assert.notEqual(sessions[0].userId,sessions[1].userId);
-    return sessions;
+    return await use({sessions,authOrigin:origin});
   }finally{
     if(auth.exitCode===null&&auth.signalCode===null&&!failure){
       const done=once(auth,"exit");auth.kill();await done;
