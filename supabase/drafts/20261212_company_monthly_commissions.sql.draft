@@ -44,7 +44,7 @@ begin
         then (coalesce(s.total_sales,0)/mt.target_amount*100)::numeric else null end achievement
   from public.profiles p join public.company_memberships m on m.user_id=p.id and m.company_id=p_company_id and m.status='active' cross join month_dates d
   left join public.monthly_employee_targets mt on mt.company_id=p_company_id and mt.employee_id=p.id and mt.month_start=d.start_date
-  left join public.employee_employment_terms t on t.employee_id=p.id and t.status='published'
+  left join public.employee_employment_terms t on t.company_id=p_company_id and t.employee_id=p.id and t.status='published'
   left join sales_summary s on s.employee_id=p.id
   where p.active=true and p.account_status='active' and m.role<>'owner'
  )
