@@ -108,3 +108,10 @@ The exact company and request IDs select a single snapshot. It never joins
 the current CV and returns only the six allowed consented text fields, or an
 empty object for a message-only request. No changes to inbox lists or client
 grants, and no recipient UI or hosted rollout in this slice.
+
+For isolated owner inbox previews, set
+`TEAMHUB_PERSONAL_WORKSPACE_INTEREST_SHARED_CV_ENABLED=true` alongside the
+existing personal workspace list/inbox options and the independent Edge flag.
+The inbox never preloads CV text. Selecting a request loads its saved,
+consented text only; selecting another request or leaving the page removes it
+from the UI. A message-only request has no shared CV. The toggle defaults off.

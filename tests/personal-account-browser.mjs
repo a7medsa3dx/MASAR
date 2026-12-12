@@ -10,7 +10,7 @@ const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIG
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
 const settings={appOrigin,backendOrigin,publishableKey:"sb_publishable_synthetic_personal_browser_fixture"};
-const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withEditor=join(artifacts,"editor"),withInbox=join(artifacts,"inbox"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
+const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withEditor=join(artifacts,"editor"),withInbox=join(artifacts,"inbox"),withSharedCv=join(artifacts,"sharedcv"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
 const sdkUrl="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 const sdk=`
 export function createClient(url,key,{auth}){
@@ -146,6 +146,14 @@ export function createClient(url,key,{auth}){
         return {data:{company_id:body.company_id,entries:Array.from({length:25},(_,i)=>row(i)),
           next:{request_id:row(24).request_id,created_at:date}}};
       }
+      if(name==="company-interest-shared-cv"){
+        if(Object.keys(body).sort().join(",")!=="company_id,request_id"||!body.company_id.endsWith("002"))
+          throw Error("Unexpected shared CV request");
+        if(window.fixtureSharedDelay)await window.fixtureSharedDelay;
+        if(window.fixtureSharedDeny)return {error:{context:Response.json({code:"SHARED_CV_UNAVAILABLE"},{status:403})}};
+        return {data:{company_id:window.fixtureSharedWrong?"00000000-0000-4000-8000-000000000004":body.company_id,
+          request_id:body.request_id,fields:body.request_id.endsWith("100")?{skills:"<b>Shared fixture</b>"}:{}}};
+      }
       if(name==="company-interest-submit"){
         const receipt={request_id:"00000000-0000-4000-8000-000000000009",slug:body.slug};
         if(body.slug==="south"){
@@ -183,6 +191,8 @@ try{
     personalWorkspaceModulesEnabled:true,personalWorkspacePublicEditorEnabled:true,...settings});
   await buildStagingPreview({outDir:withInbox,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceInterestInboxEnabled:true,...settings});
+  await buildStagingPreview({outDir:withSharedCv,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
+    personalWorkspaceInterestInboxEnabled:true,personalWorkspaceInterestSharedCvEnabled:true,...settings});
   await buildStagingPreview({outDir:withSend,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     publicCompanyDirectoryEnabled:true,personalCompanyInterestSendEnabled:true,...settings});
   await buildStagingPreview({outDir:withCvSend,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
@@ -397,6 +407,45 @@ try{
   await page.getByRole("button",{name:"حدّث صندوق الطلبات",exact:true}).click();
   await page.getByText("صندوق الطلبات مش متاح دلوقتي.",{exact:true}).waitFor();
   assert.equal(await page.getByText("Synthetic message 25",{exact:true}).count(),0);
+  const sharedButtons=page.getByRole("button",{name:"اعرض نص السيرة المشترك",exact:true});
+  assert.equal(await sharedButtons.count(),0);
+  artifact=withSharedCv;
+  await page.reload();
+  await firstInbox.click();
+  await sharedButtons.first().waitFor();
+  assert.equal(await page.evaluate(()=>window.fixtureCalls.filter(([name])=>name==="company-interest-shared-cv").length),0);
+  await sharedButtons.first().click();
+  const sharedText=page.getByText("<b>Shared fixture</b>",{exact:true});
+  await sharedText.waitFor();
+  assert.equal(await page.locator("b").filter({hasText:"Shared fixture"}).count(),0);
+  await sharedButtons.nth(1).click();
+  await page.getByText("الطلب ده من غير نص سيرة مشترك.",{exact:true}).waitFor();
+  assert.equal(await sharedText.count(),0);
+  await page.evaluate(()=>{window.fixtureSharedWrong=true;});
+  await sharedButtons.first().click();
+  const sharedError=page.getByText("النص المشترك مش متاح دلوقتي.",{exact:true});
+  await sharedError.waitFor();
+  assert.equal(await sharedText.count(),0);
+  await page.evaluate(()=>{window.fixtureSharedWrong=false;window.fixtureSharedDeny=true;});
+  await sharedButtons.first().click();
+  await sharedButtons.first().click();
+  await sharedError.waitFor();
+  await page.evaluate(()=>{window.fixtureSharedDeny=false;window.fixtureSharedDelay=new Promise(done=>window.releaseShared=done);});
+  await sharedButtons.first().click();
+  const callCount=await page.evaluate(()=>window.fixtureCalls.filter(([name])=>name==="company-interest-shared-cv").length);
+  await sharedButtons.first().click();
+  await page.waitForFunction(n=>window.fixtureCalls.filter(([name])=>name==="company-interest-shared-cv").length>n,callCount);
+  await secondInbox.click();
+  await page.getByText("مفيش طلبات في الصفحة دي.",{exact:true}).waitFor();
+  await page.evaluate(()=>{window.releaseShared();window.fixtureSharedDelay=null;});
+  assert.equal(await sharedText.count(),0);
+  assert.equal(await sharedButtons.count(),0);
+  await firstInbox.click();
+  await sharedButtons.first().click();
+  await sharedText.waitFor();
+  await page.getByRole("button",{name:"الصفحة التالية",exact:true}).click();
+  await page.getByText("Synthetic message 25",{exact:true}).waitFor();
+  assert.equal(await sharedText.count(),0);
   artifact=withSend;
   await page.goto(appOrigin+"/personal?interest=hidden-fixture");
   await page.getByText("صفحة الشركة مش متاحة لإرسال الطلب.",{exact:true}).waitFor();

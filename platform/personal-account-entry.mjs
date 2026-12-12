@@ -23,7 +23,7 @@ export async function startPersonalAccount({
   ]);
   const interestSlug=interest?.personalInterestSlug(interestUrl);
   return mountPersonalAccountShell({root,windowRef,supabase,enabled:true,link,mountProfile:mountPersonalCv,
-    mountInterestSend:interestSlug?args=>interest.mountPersonalCompanyInterestSend({...args,config,slug:interestSlug}):null,mountInterestInbox:inbox?.mountPersonalCompanyInterestInbox,mountPublicPageEditor:editor?.mountPersonalCompanyPublicPage,showWorkspaceModules:config.workspaceModulesEnabled===true,mountWorkspaceList:list?.mountPersonalWorkspaceList,mountCompanyCreate:create?.mountPersonalCompanyCreate});
+    mountInterestSend:interestSlug?args=>interest.mountPersonalCompanyInterestSend({...args,config,slug:interestSlug}):null,mountInterestInbox:inbox?args=>inbox.mountPersonalCompanyInterestInbox({...args,showSharedCv:config.workspaceInterestSharedCvEnabled===true}):null,mountPublicPageEditor:editor?.mountPersonalCompanyPublicPage,showWorkspaceModules:config.workspaceModulesEnabled===true,mountWorkspaceList:list?.mountPersonalWorkspaceList,mountCompanyCreate:create?.mountPersonalCompanyCreate});
 }
 
 const configElement=globalThis.document?.getElementById("personal-account-config");
