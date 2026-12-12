@@ -38,3 +38,18 @@ editor. Save keeps text hidden; publish previews and confirms the exact
 saved text, not any unsaved input. Hide requires confirmation as well.
 Switching companies or signing out discards in-flight display results.
 After an uncertain outcome, reload the state instead of resending a mutation.
+
+### Message-only expression of interest (service draft)
+
+The isolated submission service is separately disabled by default. Apply
+`20261212_company_interest_submit.sql.draft` after the directory draft and
+use `TENANT_COMPANY_INTEREST_SUBMIT_ENABLED=true` only on the paired isolated
+backend. Only a confirmed signed-in account may submit, including MFA where
+enrolled. No membership is required or created. Only an active published page
+can receive an explicit message of 1–1000 characters. While it remains
+available, repeating the same message returns the same private receipt;
+a different message for that company is rejected. Hiding a page prevents
+new submissions and retry reads. No CV, attached files, mail, notifications,
+recruiter inbox, listing of other requests, or hosted activation is included.
+Reconcile any future recruiting candidate against this private table rather
+than applying a duplicate table draft.
