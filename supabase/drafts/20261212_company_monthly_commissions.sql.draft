@@ -15,6 +15,7 @@ CREATE OR REPLACE FUNCTION public.get_company_monthly_commissions(p_company_id u
 AS $function$
 begin
  if auth.uid() is null or not private.has_company_role(p_company_id, array['owner','admin']::text[]) then raise exception 'غير مصرح لك بعرض تقرير العمولات'; end if;
+ if not private.company_module_enabled(p_company_id,'sales') then raise exception 'Sales module disabled' using errcode='42501'; end if;
  return query
  with month_dates as (
   select date_trunc('month',p_month::timestamp)::date start_date,
@@ -54,9 +55,9 @@ begin
    when not private.company_module_enabled(p_company_id,'commissions') then null
    when e.commission_rate_override<>'null'::jsonb
      then e.total_sales*((e.commission_rate_override#>>'{}')::numeric/100)
-   when e.monthly_target is null or e.monthly_target<=0 then 0
+   when e.monthly_target is null or e.monthly_target<=0 then null
    when e.tier1_min_target_percent is null or e.tier1_total_sales_rate is null
-     or e.tier2_min_target_percent is null or e.tier2_triple_zero_rate is null or e.tier2_plus_rate is null then 0
+     or e.tier2_min_target_percent is null or e.tier2_triple_zero_rate is null or e.tier2_plus_rate is null then null
    when e.achievement>=e.tier2_min_target_percent
      then (e.triple_zero_sales*e.tier2_triple_zero_rate+e.plus_sales*e.tier2_plus_rate)/100
    when e.achievement>=e.tier1_min_target_percent
