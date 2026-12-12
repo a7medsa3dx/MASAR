@@ -1,5 +1,27 @@
 -- DRAFT ONLY. Requires tenant backfill and membership helpers.
 begin;
+create table public.company_commission_policies (
+ company_id uuid not null references public.companies(id),
+ effective_month date not null check(extract(day from effective_month)=1),
+ mode text not null check(mode in ('none','flat','legacy')),
+ rate numeric check(rate between 0 and 100),
+ changed_by uuid not null references public.profiles(id),
+ changed_at timestamptz not null default now(),
+ primary key(company_id,effective_month),
+ check((mode='flat' and rate is not null) or (mode<>'flat' and rate is null))
+);
+alter table public.company_commission_policies enable row level security;
+revoke all on public.company_commission_policies from public,anon,authenticated;
+create function public.set_company_commission_policy(c uuid,m date,policy_mode text,policy_rate numeric)
+returns void language plpgsql security definer set search_path='' as $$
+begin
+ if not private.has_company_role(c,array['owner','admin']) or not private.company_module_enabled(c,'commissions') then raise insufficient_privilege; end if;
+ if policy_mode not in ('none','flat') then raise invalid_parameter_value; end if;
+ insert into public.company_commission_policies(company_id,effective_month,mode,rate,changed_by)
+ values(c,m,policy_mode,policy_rate,auth.uid());
+end $$;
+revoke all on function public.set_company_commission_policy(uuid,date,text,numeric) from public,anon,authenticated;
+grant execute on function public.set_company_commission_policy(uuid,date,text,numeric) to authenticated;
 create or replace function private.get_company_commission_setting(p_company_id uuid,p_employee_id uuid,p_setting_key text,p_as_of date,p_default jsonb)
 returns jsonb language sql stable set search_path = '' as $$
  select coalesce((select case when s.setting_value='null'::jsonb then p_default else s.setting_value end
@@ -13,9 +35,11 @@ CREATE OR REPLACE FUNCTION public.get_company_monthly_commissions(p_company_id u
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
+declare policy_mode text; policy_rate numeric;
 begin
  if auth.uid() is null or not private.has_company_role(p_company_id, array['owner','admin']::text[]) then raise exception 'غير مصرح لك بعرض تقرير العمولات'; end if;
  if not private.company_module_enabled(p_company_id,'sales') then raise exception 'Sales module disabled' using errcode='42501'; end if;
+ select p.mode,p.rate into policy_mode,policy_rate from public.company_commission_policies p where p.company_id=p_company_id and p.effective_month<=date_trunc('month',p_month)::date order by p.effective_month desc limit 1;
  return query
  with month_dates as (
   select date_trunc('month',p_month::timestamp)::date start_date,
@@ -53,6 +77,9 @@ begin
   round(e.achievement,2),
   round(case
    when not private.company_module_enabled(p_company_id,'commissions') then null
+   when policy_mode='none' then null
+   when policy_mode='flat' then e.total_sales*policy_rate/100
+   when policy_mode is distinct from 'legacy' then null
    when e.commission_rate_override<>'null'::jsonb
      then e.total_sales*((e.commission_rate_override#>>'{}')::numeric/100)
    when e.monthly_target is null or e.monthly_target<=0 then null
@@ -65,6 +92,9 @@ begin
    else 0 end,2),
   case
    when not private.company_module_enabled(p_company_id,'commissions') then null
+   when policy_mode='none' then null
+   when policy_mode='flat' then 'عمولة ثابتة للشركة'
+   when policy_mode is distinct from 'legacy' then null
    when e.commission_rate_override<>'null'::jsonb then 'عمولة خاصة'
    when e.monthly_target is null or e.monthly_target<=0 then 'لم يتم تحديد التارجت'
    when e.tier1_min_target_percent is null or e.tier1_total_sales_rate is null
