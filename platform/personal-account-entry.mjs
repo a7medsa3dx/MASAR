@@ -13,13 +13,14 @@ export async function startPersonalAccount({
   const link=consumePersonalAccountLink(windowRef);
   const [{createClient},{mountPersonalCv}]=await Promise.all([loadSdk(),loadProfile()]);
   const supabase=createPersonalAccountClient(createClient,config.backendOrigin,config.publishableKey);
-  const [list,create,editor]=await Promise.all([
+  const [list,create,editor,inbox]=await Promise.all([
     config.workspaceListEnabled===true?import("./personal-workspace-list.mjs"):null,
     config.workspaceListEnabled===true&&config.workspaceCreateEnabled===true?import("./personal-company-create.mjs"):null,
     config.workspaceListEnabled===true&&config.workspacePublicEditorEnabled===true?import("./personal-company-public-page.mjs"):null,
+    config.workspaceListEnabled===true&&config.workspaceInterestInboxEnabled===true?import("./personal-company-interest-inbox.mjs"):null,
   ]);
   return mountPersonalAccountShell({root,windowRef,supabase,enabled:true,link,mountProfile:mountPersonalCv,
-    mountPublicPageEditor:editor?.mountPersonalCompanyPublicPage,showWorkspaceModules:config.workspaceModulesEnabled===true,mountWorkspaceList:list?.mountPersonalWorkspaceList,mountCompanyCreate:create?.mountPersonalCompanyCreate});
+    mountInterestInbox:inbox?.mountPersonalCompanyInterestInbox,mountPublicPageEditor:editor?.mountPersonalCompanyPublicPage,showWorkspaceModules:config.workspaceModulesEnabled===true,mountWorkspaceList:list?.mountPersonalWorkspaceList,mountCompanyCreate:create?.mountPersonalCompanyCreate});
 }
 
 const configElement=globalThis.document?.getElementById("personal-account-config");

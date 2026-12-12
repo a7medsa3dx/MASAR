@@ -10,7 +10,7 @@ const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIG
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
 const settings={appOrigin,backendOrigin,publishableKey:"sb_publishable_synthetic_personal_browser_fixture"};
-const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withEditor=join(artifacts,"editor");
+const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withEditor=join(artifacts,"editor"),withInbox=join(artifacts,"inbox");
 const sdkUrl="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 const sdk=`
 export function createClient(url,key,{auth}){
@@ -129,6 +129,22 @@ export function createClient(url,key,{auth}){
         sessionStorage.setItem(key,JSON.stringify(page));
         return {data:page};
       }
+      if(name==="company-interest-inbox"){
+        if(Object.keys(body).sort().join(",")!=="before,company_id")throw Error("Unexpected inbox request");
+        const north=body.company_id.endsWith("002"),south=body.company_id.endsWith("004");
+        if(!north&&!south||window.fixtureInboxDeny)return {error:{context:Response.json({code:"INBOX_UNAVAILABLE"},{status:403})}};
+        if(north&&window.fixtureInboxDelay)await window.fixtureInboxDelay;
+        const date="2026-12-12T20:00:00.123456+00:00";
+        const row=i=>({request_id:"00000000-0000-4000-8000-"+String(100-i).padStart(12,"0"),
+          message:i===0?"<b>Synthetic message</b>":"Synthetic message "+i,created_at:date,applicant_id:"not in the panel"});
+        if(south)return {data:{company_id:body.company_id,entries:[],next:null}};
+        if(body.before!==null){
+          if(body.before.request_id!==row(24).request_id||body.before.created_at!==date)throw Error("Changed inbox cursor");
+          return {data:{company_id:body.company_id,entries:[row(25)],next:null}};
+        }
+        return {data:{company_id:body.company_id,entries:Array.from({length:25},(_,i)=>row(i)),
+          next:{request_id:row(24).request_id,created_at:date}}};
+      }
       throw new Error("Unexpected synthetic request: "+name);
     },
   }};
@@ -150,6 +166,8 @@ try{
     personalCompanyCreateEnabled:true,personalWorkspaceModulesEnabled:true,...settings});
   await buildStagingPreview({outDir:withEditor,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceModulesEnabled:true,personalWorkspacePublicEditorEnabled:true,...settings});
+  await buildStagingPreview({outDir:withInbox,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
+    personalWorkspaceInterestInboxEnabled:true,...settings});
   browser=await chromium.launch({executablePath:process.env.TEAMHUB_CHROMIUM??"/usr/bin/chromium",
     args:["--no-sandbox","--disable-background-networking"]});
   const context=await browser.newContext({serviceWorkers:"block"});
@@ -324,6 +342,31 @@ try{
   await northEdit.click();
   await page.getByText("إدارة الصفحة مش متاحة للحساب ده.",{exact:true}).waitFor();
   assert.equal(await page.getByLabel("نبذة عامة",{exact:true}).isVisible(),false);
+  assert.equal(await page.getByRole("button",{name:/طلبات الاهتمام/}).count(),0);
+  artifact=withInbox;
+  await page.reload();
+  const firstInbox=page.getByRole("button",{name:"طلبات الاهتمام: Fixture company 2",exact:true});
+  const secondInbox=page.getByRole("button",{name:"طلبات الاهتمام: New Fixture Workspace",exact:true});
+  await firstInbox.waitFor();
+  assert.equal(await page.getByRole("button",{name:"طلبات الاهتمام: Fixture company 3",exact:true}).count(),0);
+  await page.evaluate(()=>{window.fixtureInboxDelay=new Promise(done=>window.releaseInbox=done);});
+  await firstInbox.click();
+  await page.waitForFunction(()=>window.fixtureCalls.some(([name])=>name==="company-interest-inbox"));
+  await secondInbox.click();
+  await page.getByText("مفيش طلبات في الصفحة دي.",{exact:true}).waitFor();
+  await page.evaluate(()=>window.releaseInbox());
+  assert.equal(await page.getByText("<b>Synthetic message</b>",{exact:true}).count(),0);
+  await firstInbox.click();
+  await page.getByText("<b>Synthetic message</b>",{exact:true}).waitFor();
+  assert.equal(await page.locator("b").filter({hasText:"Synthetic message"}).count(),0);
+  assert.equal(await page.getByText("not in the panel",{exact:true}).count(),0);
+  await page.getByRole("button",{name:"الصفحة التالية",exact:true}).click();
+  await page.getByText("Synthetic message 25",{exact:true}).waitFor();
+  assert.equal(await page.getByText("<b>Synthetic message</b>",{exact:true}).count(),0);
+  await page.evaluate(()=>{window.fixtureInboxDeny=true;});
+  await page.getByRole("button",{name:"حدّث صندوق الطلبات",exact:true}).click();
+  await page.getByText("صندوق الطلبات مش متاح دلوقتي.",{exact:true}).waitFor();
+  assert.equal(await page.getByText("Synthetic message 25",{exact:true}).count(),0);
   await page.evaluate(()=>{window.fixtureDeny=true;});
   await page.getByRole("button",{name:"حدّث القائمة",exact:true}).click();
   await page.getByText("مقدرناش نحمّل شركاتك.",{exact:false}).waitFor();
@@ -340,7 +383,7 @@ try{
   assert.equal(await page.getByRole("heading",{name:"إنشاء شركة",exact:true}).count(),0);
   assert.equal(await page.getByText("Fixture company 3",{exact:true}).count(),0);
   assert.ok(requests>0);
-  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, read-only company modules, and explicit public publication passed in isolated Chromium.");
+  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, read-only company modules, explicit public publication, and owner-only interest inbox passed in isolated Chromium.");
 }finally{
   await browser?.close();
   await rm(artifacts,{force:true,recursive:true});

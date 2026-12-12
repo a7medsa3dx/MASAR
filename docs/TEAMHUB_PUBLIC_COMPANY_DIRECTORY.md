@@ -65,3 +65,9 @@ previously received messages. Pages return at most 25 entries and a cursor
 using the exact server timestamp and request ID; never round the cursor
 through browser date formatting. No applicant metadata, CV, delegated role,
 browser inbox, reply controls, or notification delivery is included.
+
+The private inbox may be separately enabled in the isolated personal preview
+with `TEAMHUB_PERSONAL_WORKSPACE_INTEREST_INBOX_ENABLED=true` and the personal
+account/list flags. It opens only after explicitly choosing an owned company.
+The browser renders message/date only, drops previous rows on scope/permission
+changes, and copies the exact pagination cursor without rounding.

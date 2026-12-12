@@ -12,12 +12,12 @@ async function exactToken(supabase,userId,isCurrent){
 }
 
 /** The existing RLS policies scope the list to the verified user's own memberships. */
-export async function loadPersonalWorkspaces({supabase,userId,isCurrent,showModules=false,showEditor=false}){
+export async function loadPersonalWorkspaces({supabase,userId,isCurrent,showModules=false,showEditor=false,showInbox=false}){
   const token=()=>exactToken(supabase,userId,isCurrent);
   if(!UUID.test(userId))return null;
   const before=await token();
   if(!before)return null;
-  const {data,error}=await supabase.from("company_memberships").select(showModules||showEditor?"role,companies!inner(id,name)":"companies!inner(id,name)")
+  const {data,error}=await supabase.from("company_memberships").select(showModules||showEditor||showInbox?"role,companies!inner(id,name)":"companies!inner(id,name)")
     .eq("user_id",userId).eq("status","active").eq("companies.status","active")
     .order("company_id",{ascending:true}).limit(LIMIT+1);
   if(!isCurrent()||await token()!==before||!isCurrent()||error||!Array.isArray(data)||data.length>LIMIT+1)return null;
@@ -31,11 +31,12 @@ export async function loadPersonalWorkspaces({supabase,userId,isCurrent,showModu
   const items=companies.slice(0,LIMIT).map((row,index)=>({
     id:row.id,name:row.name,canViewModules:showModules&&isWorkspaceAdmin(data[index]?.role),
     canEditPublicPage:showEditor&&isWorkspaceAdmin(data[index]?.role),
+    canSeeInterest:showInbox&&data[index]?.role==="owner",
   })).sort((a,b)=>a.name.localeCompare(b.name));
   return {items,truncated:data.length>LIMIT};
 }
 
-export function mountPersonalWorkspaceList({root,windowRef,supabase,userId,locale,isCurrent,showModules=false,mountPublicPageEditor}){
+export function mountPersonalWorkspaceList({root,windowRef,supabase,userId,locale,isCurrent,showModules=false,mountPublicPageEditor,mountInterestInbox}){
   const doc=root.ownerDocument;
   root.classList.add("personal-workspace-list");
   const t=(ar,en)=>locale==="en"?en:ar;
@@ -46,15 +47,15 @@ export function mountPersonalWorkspaceList({root,windowRef,supabase,userId,local
   const retry=doc.createElement("button");
   retry.type="button";retry.textContent=t("حدّث القائمة","Refresh companies");
   const details=doc.createElement("section");
-  root.replaceChildren(heading,status,list,retry,...(showModules||mountPublicPageEditor?[details]:[]));
+  root.replaceChildren(heading,status,list,retry,...(showModules||mountPublicPageEditor||mountInterestInbox?[details]:[]));
   let generation=0,selection=0,closed=false,editor;
   function clearSelection(){++selection;editor?.destroy();editor=null;details.replaceChildren();}
   function clear(){++generation;clearSelection();list.replaceChildren();status.textContent="";}
-  function editPage(company){
+  function mountDetail(company,mount){
     clearSelection();
     const key=selection;
     const current=()=>!closed&&selection===key&&isCurrent();
-    if(current())editor=mountPublicPageEditor({root:details,supabase,company,locale,isCurrent:current,
+    if(current())editor=mount({root:details,supabase,company,locale,isCurrent:current,
       sessionToken:()=>exactToken(supabase,userId,current)});
   }
   async function showCompany(company){
@@ -97,7 +98,7 @@ export function mountPersonalWorkspaceList({root,windowRef,supabase,userId,local
     if(!current())return;
     status.textContent=t("بنحمّل شركاتك…","Loading your companies…");
     let result;
-    try{result=await loadPersonalWorkspaces({supabase,userId,isCurrent:current,showModules,showEditor:!!mountPublicPageEditor});}catch{/* Fail closed. */}
+    try{result=await loadPersonalWorkspaces({supabase,userId,isCurrent:current,showModules,showEditor:!!mountPublicPageEditor,showInbox:!!mountInterestInbox});}catch{/* Fail closed. */}
     if(!current())return;
     if(!result){
       status.textContent=t("مقدرناش نحمّل شركاتك. جرّب تاني.","Could not load your companies. Try again.");
@@ -115,7 +116,12 @@ export function mountPersonalWorkspaceList({root,windowRef,supabase,userId,local
       if(company.canEditPublicPage){
         const edit=doc.createElement("button");edit.type="button";
         edit.textContent=t("إدارة الصفحة: ","Manage public page: ")+company.name;
-        edit.onclick=()=>{if(current())editPage(company);};item.append(edit);
+        edit.onclick=()=>{if(current())mountDetail(company,mountPublicPageEditor);};item.append(edit);
+      }
+      if(company.canSeeInterest){
+        const inbox=doc.createElement("button");inbox.type="button";
+        inbox.textContent=t("طلبات الاهتمام: ","Expressions of interest: ")+company.name;
+        inbox.onclick=()=>{if(current())mountDetail(company,mountInterestInbox);};item.append(inbox);
       }
       list.append(item);
     }
