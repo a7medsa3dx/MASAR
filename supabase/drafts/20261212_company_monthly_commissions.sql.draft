@@ -55,6 +55,24 @@ create table private.company_commission_periods (
 );
 alter table private.company_commission_periods enable row level security;
 revoke all on private.company_commission_periods from public,anon,authenticated,service_role;
+-- Approved corrections are separate entries, never a rewrite of the closed snapshot.
+create table private.company_commission_adjustments (
+ company_id uuid not null,
+ month_start date not null,
+ request_id uuid not null,
+ employee_id uuid not null references public.profiles(id),
+ delta numeric not null check(delta<>0 and delta between -1000000000 and 1000000000 and delta=pg_catalog.round(delta,2)),
+ reason text not null check(pg_catalog.char_length(reason) between 3 and 240),
+ recorded_by uuid not null references public.profiles(id),
+ recorded_at timestamptz not null default pg_catalog.clock_timestamp(),
+ primary key(company_id,request_id),
+ foreign key(company_id,month_start) references private.company_commission_periods(company_id,month_start)
+);
+create index company_commission_adjustments_month_employee
+ on private.company_commission_adjustments(company_id,month_start,employee_id);
+alter table private.company_commission_adjustments enable row level security;
+revoke all on private.company_commission_adjustments from public,anon,authenticated,service_role;
+
 create function public.set_company_commission_policy(c uuid,m date,policy_mode text,policy_rate numeric)
 returns void language plpgsql security definer set search_path='' as $$
 begin
@@ -116,13 +134,21 @@ begin
  select p.report_rows into saved_rows from private.company_commission_periods p
   where p.company_id=p_company_id and p.month_start=pg_catalog.date_trunc('month',p_month::timestamp)::date;
  if found then
-   return query select r.employee_id,r.employee_name,r.monthly_target,r.total_sales,r.plus_sales,r.triple_zero_sales,
+   return query with corrections as (
+    select a.employee_id,pg_catalog.sum(a.delta) as amount
+    from private.company_commission_adjustments a where a.company_id=p_company_id
+      and a.month_start=pg_catalog.date_trunc('month',p_month::timestamp)::date group by a.employee_id
+   )
+   select r.employee_id,r.employee_name,r.monthly_target,r.total_sales,r.plus_sales,r.triple_zero_sales,
     r.achievement_percent,
-    case when private.company_module_enabled(p_company_id,'commissions') then r.commission_amount else null end,
-    case when private.company_module_enabled(p_company_id,'commissions') then r.commission_tier else null end
+    case when private.company_module_enabled(p_company_id,'commissions')
+      then r.commission_amount+coalesce(c.amount,0) else null end,
+    case when private.company_module_enabled(p_company_id,'commissions') then
+      case when c.employee_id is not null then 'عمولة مقفولة بتسوية' else r.commission_tier end else null end
    from pg_catalog.jsonb_to_recordset(saved_rows) as r(employee_id uuid,employee_name text,monthly_target numeric,
     total_sales numeric,plus_sales numeric,triple_zero_sales numeric,achievement_percent numeric,
     commission_amount numeric,commission_tier text)
+   left join corrections c on c.employee_id=r.employee_id
    order by r.employee_name,r.employee_id;
    return;
  end if;
@@ -258,4 +284,66 @@ begin
 end;
 $close$;
 revoke all on function public.close_company_commission_period(uuid,date) from public,anon,authenticated,service_role;
+-- Owner-only and staged. Do not expose private notes, amounts or record mutation to API roles.
+create function public.record_closed_commission_adjustment(
+ p_company_id uuid,p_month date,p_employee_id uuid,p_request_id uuid,p_delta numeric,p_reason text)
+returns jsonb language plpgsql security definer set search_path='' as $adjust$
+declare
+ actor uuid := auth.uid();
+ note text := pg_catalog.btrim(p_reason,E' \t\r\n');
+ saved private.company_commission_adjustments%rowtype;
+ original_amount numeric;
+ total_delta numeric;
+begin
+ if actor is null or not private.has_company_role(p_company_id,array['owner']::text[])
+      or not private.company_module_enabled(p_company_id,'sales')
+      or not private.company_module_enabled(p_company_id,'commissions') then raise insufficient_privilege; end if;
+ if p_month is null or not pg_catalog.isfinite(p_month) or extract(day from p_month)<>1
+      or p_employee_id is null or p_request_id is null or p_delta is null
+      or p_delta not between -1000000000 and 1000000000 or p_delta=0
+      or p_delta<>pg_catalog.round(p_delta,2) or note is null
+      or pg_catalog.char_length(note) not between 3 and 240 then raise invalid_parameter_value; end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('teamhub-commission-period:'||p_company_id::text,0));
+ perform 1 from public.company_enabled_modules m where m.company_id=p_company_id
+    and m.module_key in ('sales','commissions') order by m.module_key for share;
+ if not private.has_company_role(p_company_id,array['owner']::text[])
+      or not private.company_module_enabled(p_company_id,'sales')
+      or not private.company_module_enabled(p_company_id,'commissions') then raise insufficient_privilege; end if;
+
+ select * into saved from private.company_commission_adjustments a
+  where a.company_id=p_company_id and a.request_id=p_request_id;
+ if found then
+   if saved.recorded_by<>actor or saved.month_start<>p_month or saved.employee_id<>p_employee_id
+        or saved.delta<>p_delta or saved.reason<>note then
+     raise exception using errcode='PT409',message='Adjustment request no longer matches';
+   end if;
+ else
+   -- Do not make changes to existing legacy settlements through this feature.
+   if coalesce((select p.mode from public.company_commission_policies p
+      where p.company_id=p_company_id and p.effective_month<=p_month
+      order by p.effective_month desc limit 1),'none') not in ('flat','tiered') then
+     raise exception using errcode='PT409',message='No supported closed commission policy';
+   end if;
+   select r.commission_amount into original_amount
+     from private.company_commission_periods p cross join lateral
+       pg_catalog.jsonb_to_recordset(p.report_rows) as r(employee_id uuid,commission_amount numeric)
+     where p.company_id=p_company_id and p.month_start=p_month and r.employee_id=p_employee_id;
+   if not found or original_amount is null then
+     raise exception using errcode='PT409',message='No adjustable closed commission record';
+   end if;
+   select coalesce(pg_catalog.sum(a.delta),0) into total_delta from private.company_commission_adjustments a
+     where a.company_id=p_company_id and a.month_start=p_month and a.employee_id=p_employee_id;
+   if original_amount+total_delta+p_delta<0 then
+     raise exception using errcode='PT409',message='Adjustment would make the commission negative';
+   end if;
+   insert into private.company_commission_adjustments
+       (company_id,month_start,request_id,employee_id,delta,reason,recorded_by)
+     values (p_company_id,p_month,p_request_id,p_employee_id,p_delta,note,actor) returning * into saved;
+ end if;
+ return pg_catalog.jsonb_build_object('company_id',saved.company_id,'month_start',saved.month_start,
+    'employee_id',saved.employee_id,'request_id',saved.request_id,'recorded_at',saved.recorded_at);
+end;
+$adjust$;
+revoke all on function public.record_closed_commission_adjustment(uuid,date,uuid,uuid,numeric,text)
+ from public,anon,authenticated,service_role;
 commit;

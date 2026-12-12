@@ -993,3 +993,15 @@ settings, and profile/role data come only from the verified new membership.
 Company creation remains off pending a combined isolated test. Run
 `scripts/check-company-neutral-bootstrap-local.mjs` with the isolated SQL
 suite to check these boundaries against synthetic accounts.
+
+### Closed commission corrections (draft only)
+
+The recorded sale has no tenant-defined type ID in the current commission contract;
+do not assign different rates by matching human-readable legacy labels. For new
+flat or tiered plans only, an authorized owner can later record a signed correction
+with an explicit reason and a unique request ID. This is an append-only audited
+entry: the original closed snapshot stays intact and the monthly report reflects
+the net correction. Retrying the exact request produces the same receipt; changed
+details or a correction making the total negative are rejected. No API role has
+execution or direct ledger access in the draft. No legacy-company policy, payment,
+or automatic recalculation changes.

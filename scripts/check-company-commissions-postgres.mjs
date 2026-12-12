@@ -221,6 +221,58 @@ try {
  await db.query("select set_config('fixture.actor',$1,false)",[actor]);
  await assert.rejects(setTier(b,"2027-02-01",tiers),{code:"42501"});
  console.log("Optional custom tiers use exact unrounded achievement, do not require legacy sale types, and preserve independent historical versions");
+ const adjustmentSql="select public.record_closed_commission_adjustment($1,$2,$3,$4,$5,$6) as receipt";
+ const request="00000000-0000-4000-8000-000000000006", reversal="00000000-0000-4000-8000-000000000007";
+ const adjust=(client,overrides={})=>{
+   const {company=b,month="2026-11-01",employeeId=actor,requestId=request,delta=13.25,reason="Verified fixture correction"}=overrides;
+   return client.query(adjustmentSql,[company,month,employeeId,requestId,delta,reason]);
+ };
+ await db.query("select set_config('fixture.actor',$1,false)",[secondAdmin]);
+ await assert.rejects(adjust(db),{code:"42501"});
+ await assert.rejects(db.query("select reason from private.company_commission_adjustments"),{code:"42501"});
+ await db.query("reset role");
+ const original=(await db.query("select report_rows from private.company_commission_periods where company_id=$1",[b])).rows[0];
+ await db.query("grant execute on function public.record_closed_commission_adjustment(uuid,date,uuid,uuid,numeric,text) to authenticated"); // Fixture only.
+ await db.query("set role authenticated");
+ await assert.rejects(adjust(db,{company:a}),{code:"42501"});
+ await assert.rejects(adjust(db,{month:"2026-12-01"}),{code:"PT409"});
+ await assert.rejects(adjust(db,{employeeId:secondAdmin}),{code:"PT409"});
+ await assert.rejects(adjust(db,{reason:" \t\n "}),{code:"22023"});
+ await assert.rejects(adjust(db,{delta:"NaN"}),{code:"22023"});
+ await assert.rejects(adjust(db,{delta:0.001}),{code:"22023"});
+ const retryDb=new pg.Client({connectionString:Deno.env.get("TEAMHUB_OPERATIONAL_DATABASE_URL")});
+ await retryDb.connect();
+ try {
+   await retryDb.query("select set_config('fixture.actor',$1,false)",[secondAdmin]);
+   await retryDb.query("set role authenticated");
+   const [one,replayed]=await Promise.all([adjust(db),adjust(retryDb)]);
+   assert.deepEqual(one.rows,replayed.rows);
+   assert.deepEqual(Object.keys(one.rows[0].receipt).sort(),["company_id","employee_id","month_start","recorded_at","request_id"]);
+ } finally {await retryDb.end();}
+ assert.equal(Number((await bQuery()).rows[0].commission_amount),85.25);
+ await assert.rejects(adjust(db,{delta:19}),{code:"PT409"});
+ await assert.rejects(adjust(db,{requestId:reversal,delta:-90}),{code:"PT409"});
+ await adjust(db,{requestId:reversal,delta:-13.25,reason:"Audited reversal of correction"});
+ assert.equal(Number((await bQuery()).rows[0].commission_amount),72);
+ assert.equal((await bQuery()).rows[0].commission_tier,"عمولة مقفولة بتسوية");
+ await db.query("select public.set_company_module($1,'commissions',false)",[b]);
+ await assert.rejects(adjust(db),{code:"42501"});
+ assert.equal((await bQuery()).rows[0].commission_amount,null);
+ await db.query("reset role");
+ assert.deepEqual((await db.query("select report_rows from private.company_commission_periods where company_id=$1",[b])).rows[0],original);
+ const audit=(await db.query("select delta,reason,recorded_by from private.company_commission_adjustments where company_id=$1 order by recorded_at",[b])).rows;
+ assert.deepEqual(audit.map(x=>[Number(x.delta),x.reason,x.recorded_by]),[
+   [13.25,"Verified fixture correction",secondAdmin],[-13.25,"Audited reversal of correction",secondAdmin],
+ ]);
+ // Use the authorized owner branch as well: the legacy policy stays excluded.
+ await db.query("update company_memberships set role='owner' where company_id=$1 and user_id=$2",[a,admin]);
+ await db.query("select set_config('fixture.actor',$1,false)",[admin]);
+ await db.query("set role authenticated");
+ await close(db,a,"2026-11-01");
+ await assert.rejects(adjust(db,{company:a}),{code:"PT409"});
+ assert.equal(Number((await query()).rows[0].commission_amount),700);
+ console.log("Owner-only closed-period adjustment: concurrent exact replay, scope and amount guards, audit, immutable snapshot and unchanged legacy.");
+
 
 
 } finally {await db.end();}
