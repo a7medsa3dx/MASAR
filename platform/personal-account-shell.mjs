@@ -58,6 +58,10 @@ export function mountPersonalAccountShell({
     signOut.hidden=!userId&&state!=="blocked";
     const signup=mode==="sign_up";
     userName.label.hidden=!signup;userName.input.required=signup;
+    secret.input.minLength=signup?8:0;
+    secret.input.pattern=signup?"(?=.*[A-Z])(?=.*[0-9]).{8,128}":"";
+    if(!signup)secret.input.removeAttribute("pattern");
+    secret.input.title=signup?text("٨ أحرف على الأقل، حرف إنجليزي كبير ورقم","At least 8 characters, an uppercase English letter and a digit"):"";
     secret.input.autocomplete=signup?"new-password":"current-password";
     submit.textContent=signup?text("أنشئ حساب","Create account"):text("سجّل دخول","Sign in");
     change.textContent=signup?text("عندي حساب بالفعل","I already have an account"):text("أنشئ حساب شخصي","Create a personal account");
@@ -144,8 +148,8 @@ export function mountPersonalAccountShell({
             mode="sign_in";
             announce("افتح رسالة تأكيد البريد في نفس المتصفح عشان تكمّل.","Open the confirmation email in this browser to continue.");
           }else if(result==="invalid"){
-            announce("راجع البريد والاسم، وكلمة المرور لازم تكون ٨ أحرف على الأقل.",
-              "Check your email, username and password. Use at least eight characters.");
+            announce("راجع البريد والاسم، وكلمة المرور لازم تكون ٨ أحرف على الأقل، وفيها حرف إنجليزي كبير ورقم.",
+              "Check your email, username and password. Use at least eight characters, an uppercase English letter and a digit.");
           }else{
             const currentSession=await supabase.auth.getSession();
             if(!current())return;
