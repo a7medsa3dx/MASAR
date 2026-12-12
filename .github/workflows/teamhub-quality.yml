@@ -2,7 +2,7 @@ name: TEAMHUB quality checks
 
 on:
   push:
-    branches: [main, feat/global-unique-usernames, feat/teamhub-pro-social-expansion]
+    branches: [main, feat/global-unique-usernames, feat/teamhub-pro-social-expansion, codex/personal-workspace-integration]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -27,7 +27,7 @@ jobs:
       - name: Validate platform expansion preview
         run: node tests/validate-platform-preview.mjs
       - name: Verify independent personal identity contract
-        run: node --test tests/personal-identity.test.mjs
+        run: node --test tests/personal-identity.test.mjs tests/personal-account-auth.test.mjs tests/personal-cv-image.test.mjs tests/personal-cv-view.test.mjs
       - name: Verify exact local candidate evidence gate
         run: node --test tests/expansion-candidate-local.test.mjs
       - name: Verify Edge Function authentication contracts
