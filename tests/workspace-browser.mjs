@@ -55,6 +55,9 @@ try {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
   page.setDefaultTimeout(5000);
   page.on("pageerror", (e) => console.error(e.message));
+  let holdNext = false;
+  const pending = Promise.withResolvers(),
+    release = Promise.withResolvers();
   await page.route("**/*", async (route) => {
     const req = route.request(),
       url = new URL(req.url()),
@@ -98,6 +101,11 @@ try {
     const response = await route.fetch({
       url: dest + p.replace(/^\/(auth|rest)\/v1/, "") + url.search,
     });
+    if (holdNext && p.endsWith("/workspace_form")) {
+      holdNext = false;
+      pending.resolve();
+      await release.promise;
+    }
     return route.fulfill({
       response,
       headers: { ...response.headers(), ...headers },
@@ -144,8 +152,27 @@ try {
   await button("تسجيل").click();
   await page.getByText(/^approved/).waitFor();
   await page.setViewportSize({ width: 1440, height: 900 });
+  holdNext = true;
+  await button("المهام والمذكرات").click();
+  await Promise.race([
+    pending.promise,
+    new Promise((_, reject) =>
+      setTimeout(() => reject(Error("No form request")), 5000),
+    ),
+  ]);
   await button("Alpha · owner").click();
   await button("الحضور والانصراف").waitFor();
+  const stale = page.waitForResponse((r) =>
+    r.url().endsWith("/workspace_form"),
+  );
+  release.resolve();
+  await (await stale).finished();
+  await page.evaluate(
+    () =>
+      new Promise((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
   assert(!(await page.locator("body").textContent()).includes("Private Beta"));
   assert.equal(
     await page.locator("aside").getByText("المهام والمذكرات").count(),

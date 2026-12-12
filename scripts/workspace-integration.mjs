@@ -255,3 +255,63 @@ await member.rpc("workspace_action", {
 });
 assert.equal(asUser(member, count).split("\n").pop(), "0");
 console.log("Storage policy and direct entry passed");
+const employees = { company: c, system_key: "employees" };
+const sample = {
+  long: "A long comment",
+  number: 0,
+  date: "2026-12-12",
+  time: "14:15",
+  select: "One",
+  multi: ["One", "Two"],
+  boolean: false,
+};
+await rpc("define_workspace_form", {
+  ...employees,
+  expected: 0,
+  resubmit: false,
+  steps: ["manager"],
+  fields: Object.keys(sample).map((type) => ({
+    key: type,
+    type,
+    label: type,
+    options: ["One", "Two"],
+    view: [],
+    edit: [],
+    active: true,
+    required: true,
+  })),
+});
+const submitEmployee = (payload) =>
+  rpc("workspace_action", {
+    ...employees,
+    token: uuid(),
+    action: "submit",
+    expected: 1,
+    payload,
+  });
+for (const invalid of [
+  { date: "2026-02-30" },
+  { time: "25:00" },
+  { select: "Other" },
+  { multi: ["Other"] },
+  { boolean: "false" },
+  { number: "0" },
+]) {
+  await assert.rejects(submitEmployee({ ...sample, ...invalid }), /400/);
+}
+const request = await submitEmployee(sample);
+assert.deepEqual(
+  (await rpc("workspace_form", employees)).items[0].values,
+  sample,
+);
+await assert.rejects(
+  rpc("workspace_action", {
+    ...employees,
+    token: uuid(),
+    action: "approve",
+    expected: 1,
+    item: request,
+  }),
+  /403/,
+);
+console.log("All form types and self-approval denial passed");
