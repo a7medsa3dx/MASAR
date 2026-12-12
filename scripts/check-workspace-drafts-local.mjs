@@ -15,6 +15,7 @@ const db = new PGlite();
 const id = n => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const [owner, member, suspended, outsider, southOwner] = [1, 2, 3, 4, 5].map(id);
 const south = id(90);
+const independent = id(6);
 const draft = name =>
   readFile(new URL(`../supabase/drafts/${name}.sql.draft`, import.meta.url), 'utf8');
 
@@ -40,7 +41,8 @@ try {
     insert into public.profiles (id, role, active, employee_code) values
       ('${owner}', 'owner', true, 'OWNER'),
       ('${member}', 'employee', true, 'SAME-CODE'),
-      ('${suspended}', 'employee', false, 'INACTIVE');
+      ('${suspended}', 'employee', false, 'INACTIVE'),
+      ('${independent}', 'employee', true, null);
   `);
   await db.exec(await draft('20261205_workspace_membership_foundation'));
   const result = await db.query("select id, created_by from public.companies where slug = 'example-north'");
@@ -56,6 +58,8 @@ try {
     { id: member, account_status: 'active', role: 'member', status: 'active' },
     { id: suspended, account_status: 'suspended', role: 'member', status: 'active' },
   ]);
+
+  assert.equal((await db.query('select count(*)::int as n from public.company_memberships where user_id=$1',[independent])).rows[0].n,0);
 
   // Minimal test substitute for the table provided by the operational backfill.
   await db.exec(`
@@ -88,6 +92,11 @@ try {
   assert.deepEqual(await readAs(southOwner), [['example-south'], [southOwner], [south]]);
   assert.deepEqual(await readAs(suspended), [[], [], []]);
   assert.deepEqual(await readAs(outsider), [[], [], []]);
+  assert.deepEqual(await readAs(independent), [[], [], []]);
+  await db.query("update public.profiles set account_status='active' where id=$1",[suspended]);
+  assert.deepEqual(await readAs(suspended), [[], [], []]);
+  await db.query("update public.profiles set account_status='suspended' where id=$1",[suspended]);
+  console.log('Independent pre-backfill identity and inactive legacy account with active global status denied.');
   const [northTeam,southTeam,archivedTeam,emptyTeam,leader,southMember,leftMember]=[101,102,103,104,105,106,107].map(id);
   await db.exec(await draft('20261207_company_teams_foundation'));
   await db.exec(await draft('20261207_company_teams_rls'));
