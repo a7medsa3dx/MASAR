@@ -139,6 +139,12 @@ jobs:
             docker exec ${{ job.services.postgres.id }} createdb -U postgres "report_${suite}"
             TEAMHUB_OPERATIONAL_DATABASE_URL="postgres://postgres:fixture-only-password@127.0.0.1:5432/report_${suite}?sslmode=disable" deno run --allow-env --allow-net=127.0.0.1:5432 --allow-read "scripts/check-company-report-${suite}-postgres.mjs"
           done
+      - name: Native attendance and leave tenant guards
+        env:
+          TEAMHUB_OPERATIONAL_DATABASE_URL: postgres://postgres:fixture-only-password@127.0.0.1:5432/attendancefixture?sslmode=disable
+        run: |
+          docker exec ${{ job.services.postgres.id }} createdb -U postgres attendancefixture
+          deno run --allow-env --allow-net=127.0.0.1:5432 --allow-read scripts/check-attendance-tenant-postgres.mjs
       - name: Cleanup
         if: always()
         run: docker rm -f fixture-auth || true
