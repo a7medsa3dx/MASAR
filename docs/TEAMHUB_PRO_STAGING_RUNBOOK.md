@@ -980,3 +980,16 @@ period, and do not create a default policy for new companies. The draft
 configuration function has no API execution grant; grant only inside a
 disposable fixture until a separate hosted rollout is reviewed. Rates by
 sale type or department and the configuration UI remain separate work.
+
+### Neutral workspace creation baseline
+
+The atomic company bootstrap starts an independent account as owner of
+the new company only, without changing its global profile or an existing
+company's records. It sets no location, logos or deductions and enables no
+operations modules. UTC and placeholder hours meet the current schema and
+don't represent approved attendance settings. Before onboarding activation,
+ensure attendance stays off until the owner explicitly chooses and tests its
+settings, and profile/role data come only from the verified new membership.
+Company creation remains off pending a combined isolated test. Run
+`scripts/check-company-neutral-bootstrap-local.mjs` with the isolated SQL
+suite to check these boundaries against synthetic accounts.

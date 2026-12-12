@@ -59,9 +59,11 @@ begin
     daily_report_deduction_amount
   )
   values (
-    v_company.id, 'Not set', null, null, 100,
-    15, 60, 'Africa/Cairo', time '10:00', time '18:00',
-    null, null, true, 50, true, 50, false, null, 50
+    -- Placeholder hours satisfy the existing NOT NULL columns only.
+    -- No location or deduction policy is inherited, and no module is enabled.
+    v_company.id, '', null, null, 150,
+    0, 0, 'UTC', time '09:00', time '17:00',
+    null, null, false, 0, false, 0, false, null, 0
   );
 
   return pg_catalog.jsonb_build_object(
