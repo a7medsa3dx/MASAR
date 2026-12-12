@@ -74,3 +74,25 @@ verifier. Enable `PERSONAL_IDENTITY_ENABLED` and
 `TENANT_PERSONAL_SIGNUP_CV_ENABLED` only on the isolated Edge services.
 Build the preview with `TEAMHUB_PERSONAL_SIGNUP_CV_ENABLED=true` in addition
 to the existing explicit preview origin and backend settings.
+
+### Isolated service acceptance
+
+The personal signup/CV implementation at commit `e17da63` passed a Chromium
+journey against real local GoTrue v2.185.0, PostgreSQL 17.9 and PostgREST 14.3
+with the three checked-in Deno Edge handlers. The environment used a fresh
+minimal test schema and two synthetic companies. A loopback gateway routed
+requests to these services. A local SMTP sink captured the real GoTrue
+confirmation message and the browser followed its link and exchanged the
+PKCE code. No outbound email provider was used.
+
+- Unconfirmed signup could not open the CV.
+- The confirmed account had zero visible companies through actual PostgREST
+  and RLS, including after a CV save.
+- The CV persisted after reload and the replacement JPEG changed the bytes
+  read back from the database through the actual Edge handler.
+- The existing invitation handler accepted the invitation on the same Auth
+  ID. The CV remained intact and RLS returned only the invited company.
+
+This is acceptance against isolated local Supabase components and a fixture
+schema. Hosted email delivery and the full staging schema are separate from
+this run. No hosted project, employee data, or production keys were used.
