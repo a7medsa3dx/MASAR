@@ -113,7 +113,8 @@ const monthFixture="2026-10",newerMonthFixture="2026-11";
 const managerReportIds=["00000000-0000-4000-8000-000000000091","00000000-0000-4000-8000-000000000092"];
 const outsideStaffCompany={id:"00000000-0000-4000-8000-000000000033",role:"member",name:"Employee only fixture"};
 let holdStaffSwitch=false,denyStaffSwitch=false,releaseStaffSwitch=()=>{};
-const unscopedStartup=[], managerSalesReads=[];
+const unscopedStartup=[], managerSalesReads=[], pendingInviteReads=[];
+let holdPendingInvites=false, releasePendingInvites=()=>{}, onPendingInvitesHeld=()=>{};
 let browser,holdNorth=false,releaseNorth=()=>{},onNorthHeld=()=>{};
 const directCalls=[],directRows=new Map();
 let directMode="unconfirmed",holdDirect=false,releaseDirect=()=>{},onDirectHeld=()=>{};
@@ -332,6 +333,24 @@ try{
     if(url.pathname==="/functions/v1/company-invitations"){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       const input=JSON.parse(Buffer.concat(chunks).toString());
+      if(staffScenario&&input.action==="list_pending_staff"){
+        if(method!=="POST"||auth!=="Bearer "+token||input.actor_user_id!==employee||
+          !companies.some(company=>company.id===input.company_id)||!Number.isInteger(input.page))
+          return reply(403,{code:"FIXTURE_PENDING_INVITATIONS_UNAVAILABLE"});
+        pendingInviteReads.push({scope:input.company_id,page:input.page});
+        const north=input.company_id===companies[0].id;
+        if(holdPendingInvites){
+          holdPendingInvites=false;
+          await new Promise(resolve=>{releasePendingInvites=resolve;onPendingInvitesHeld();});
+          return reply(403,{message:"Late private list failure"});
+        }
+        const has_next=north&&input.page===0;
+        const invitations=Array.from({length:has_next?25:1},(_,i)=>({
+          email:(north?"north":"south")+"-"+(input.page*25+i+1)+"@example.invalid",
+          expires_at:new Date(Date.now()+60000).toISOString(),
+        }));
+        return reply(200,{success:true,company_id:input.company_id,actor_user_id:employee,invitations,has_next});
+      }
       if(staffScenario&&input.action==="create_staff_link"){
         if(method!=="POST"||auth!=="Bearer "+token||input.actor_user_id!==employee||
           input.company_id!==companies[0].id||input.role!=="member"||input.team_id!==null||
@@ -1502,6 +1521,7 @@ try{
     window.TEAMHUB_COMPANY_LEAVE_REVIEW_ENABLED=true;
     window.TEAMHUB_COMPANY_LEAVE_APPROVAL_ENABLED=true;
     window.TEAMHUB_COMPANY_STAFF_INVITATION_ENABLED=true;
+    window.TEAMHUB_COMPANY_PENDING_STAFF_INVITATIONS_ENABLED=true;
     window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED=true;
     window.TEAMHUB_COMPANY_MANAGER_WORKSPACE_PICKER_ENABLED=true;
     window.TEAMHUB_COMPANY_MANAGER_REPORTS_ENABLED=true;
@@ -1544,6 +1564,23 @@ try{
   await staffInviteResult.waitFor();
   assert.equal(await staffInviteResult.inputValue(),appOrigin+"/invite?token="+fixtureInvite);
   assert.deepEqual(staffInviteCalls,[companies[0].id]);
+  const pendingInviteBox=roster.locator("[data-company-staff-pending-invitations]");
+  assert.equal(pendingInviteReads.length,0);
+  await pendingInviteBox.locator("summary").click();
+  await pendingInviteBox.getByText(/north-1@example.invalid/).waitFor();
+  assert.equal(await pendingInviteBox.locator("li").count(),25);
+  await pendingInviteBox.getByRole("button",{name:"Next",exact:true}).click();
+  await pendingInviteBox.getByText(/north-26@example.invalid/).waitFor();
+  assert.equal(await pendingInviteBox.locator("li").count(),1);
+  assert.equal(await pendingInviteBox.getByRole("button",{name:"Next",exact:true}).isHidden(),true);
+  holdPendingInvites=true;
+  const heldInvites=new Promise(resolve=>{onPendingInvitesHeld=resolve;});
+  await pendingInviteBox.getByRole("button",{name:"Refresh invitations"}).click();
+  await Promise.race([heldInvites,new Promise((_,reject)=>setTimeout(()=>reject(new Error("Invitation fixture not held")),5000))]);
+  await pendingInviteBox.locator("summary").click();
+  releasePendingInvites();
+  assert.equal(await pendingInviteBox.locator("li").count(),0);
+  await managerPage.waitForFunction(()=>document.querySelector("[data-company-staff-pending-invitations] [role=status]")?.textContent==="");
   const teamNav=managerPage.locator('#mgrSidebar [data-nav="companyteams"]');
   const teamsSection=managerPage.locator("#companyTeamsSection");
   await teamNav.evaluate(button=>button.click());
@@ -1808,7 +1845,16 @@ try{
   await roster.getByText(/Fixture South directory member/).waitFor();
   assert.deepEqual([...new Set(staffCalls)],companies.map(company=>company.id));
   assert.equal(staffCalls.at(-1),companies[1].id);
+  await pendingInviteBox.locator("summary").click();
+  await pendingInviteBox.getByText(/south-1@example.invalid/).waitFor();
+  assert.doesNotMatch(await pendingInviteBox.textContent(),/north-|token|revoke/i);
+  assert.deepEqual(pendingInviteReads,[
+    {scope:companies[0].id,page:0},{scope:companies[0].id,page:1},{scope:companies[0].id,page:1},
+    {scope:companies[1].id,page:0},
+  ]);
   await staff.locator("#backFromCompanyStaffButton").click();
+  await pendingInviteBox.locator("li").first().waitFor({state:"detached"});
+  console.log("Pending staff invitations: explicit company, exact roster entry, bounded pages, closing clears data and fences late result, no links or actions.");
   await managerPage.locator("#dashboardSection").waitFor();
   await staff.waitFor({state:"hidden"});
   await managerPage.waitForFunction(()=>!document.querySelector("[data-company-staff-roster]").open);
@@ -1842,7 +1888,7 @@ try{
 
   console.log("Chromium employee report smoke: real login form/SDK, HTTP 409 and visible workspace buttons, two-company report/customer/private ratings reads, attendance UI success, mismatched confirmation and stale response isolation, upcoming leave per company, rejected login, pre-dashboard workspace choice and deduplicated focus-time revocation after a 503, and a scoped offsite shift from start to checkout"+(editReportFixture?", plus session-only count recovery, revision-conflict refresh and same-day edit":linkedReportFixture?", plus scoped linked report and refresh after unconfirmed":initialReportFixture?", plus a confirmed first daily report":"")+(directCustomerFixture?", plus direct registration, exact retry, conflict review and stale catalog isolation":"")+(assignmentReplyFixture?", plus assignment response, conflict refresh and stale company response isolation":"")+(employeeSalesFixture?", plus scoped employee sales, separate zero/missing/disabled states and old month isolation":"")+(inviteLinkFixture?", plus invite URL scrubbing, explicit acceptance, refreshed membership and expiry":"")+(firstInviteFixture?", plus isolated first-company Auth, MFA denial and no persisted session":"")+(notebookFixture?", plus read-only notebook scope and late-company response isolation":"")+(leadDashboardFixture?", plus isolated lead shell with two teams, company switch and role revocation":", plus team leader shell off by default")+(platformRegistryFixture?", plus separate platform registry authorization, MFA and revocation":", plus platform registry off by default")+". Account-bound device preferences and local employee sign-out/reload passed. All Auth/API responses are synthetic."+(leaveRequestFixture?" Leave-request refresh and isolation passed.":""));
 }finally{
-  releaseManagerMonth();releaseManagerDetail();releaseStaffSwitch();releaseNorth();releaseAttendance();releaseLeave();releaseLeaveHistory();releaseDirect();releaseAssignmentReply();releaseSales();releaseNote();releaseLead();
+  releasePendingInvites();releaseManagerMonth();releaseManagerDetail();releaseStaffSwitch();releaseNorth();releaseAttendance();releaseLeave();releaseLeaveHistory();releaseDirect();releaseAssignmentReply();releaseSales();releaseNote();releaseLead();
   await browser?.close();
   await Promise.all(servers.map(server=>new Promise(resolve=>server.close(resolve))));
   await rm(root,{force:true,recursive:true});

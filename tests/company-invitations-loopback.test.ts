@@ -98,6 +98,20 @@ function fixtureBackend(db: PGlite) {
         assert.ok([north, south].includes(equality("company_id")));
         return Response.json([{ timezone: "Africa/Cairo" }]);
       case "/rest/v1/company_invitations":
+        if (request.method === "GET") {
+          assert.equal(url.searchParams.get("select"), "company_id,email,expires_at");
+          assert.equal(equality("invited_role"), "member");
+          assert.equal(equality("status"), "pending");
+          assert.equal(url.searchParams.get("team_id"), "is.null");
+          assert.equal(url.searchParams.get("order"), "expires_at.asc,id.asc");
+          const expiry = url.searchParams.get("expires_at") ?? "";
+          assert.ok(expiry.startsWith("gt."));
+          assert.equal(url.searchParams.get("limit"), "26");
+          return query(`select company_id,email,expires_at from public.company_invitations
+            where company_id=$1 and invited_role='member' and team_id is null and status='pending'
+            and expires_at>$2 order by expires_at,id limit 26 offset $3`,
+            [equality("company_id"), expiry.slice(3), Number(url.searchParams.get("offset"))]);
+        }
         if (request.method === "PATCH") {
           const body = await request.json();
           assert.equal(body.status, "expired");
@@ -191,6 +205,7 @@ Deno.test("local invitation acceptance, replay and actual workspace selection mo
     SUPABASE_ANON_KEY: "synthetic-anon-key",
     SUPABASE_SERVICE_ROLE_KEY: "synthetic-service-key",
     TENANT_INVITATIONS_ENABLED: "false",
+    TENANT_PENDING_STAFF_INVITATIONS_ENABLED: "false",
     TEAMHUB_APP_URL: app,
   };
   const saved = Object.keys(env).map(key => [key, Deno.env.get(key)] as const);
@@ -235,6 +250,18 @@ Deno.test("local invitation acceptance, replay and actual workspace selection mo
     await expectCode(await create(), 403, "INVITATIONS_NOT_ENABLED");
     Deno.env.set("TENANT_INVITATIONS_ENABLED", "true");
 
+    const pending = (acting=owner, company=south, page=0) => post(invitations, "/company-invitations", acting, {
+      action:"list_pending_staff",company_id:company,actor_user_id:acting.id,page,
+    });
+    await expectCode(await pending(),403,"INVITATION_LIST_NOT_ENABLED");
+    Deno.env.set("TENANT_PENDING_STAFF_INVITATIONS_ENABLED", "true");
+    assert.equal((await pending(owner,north)).status,403);
+    assert.equal((await pending(invitee,north)).status,403);
+    assert.equal((await pending(owner,south,100)).status,400);
+    assert.deepEqual(await (await pending()).json(),{
+      success:true,company_id:south,actor_user_id:owner.id,invitations:[],has_next:false,
+    });
+
     const before = companySession(context, invitee);
     try {
       const snapshot = await before.start();
@@ -258,6 +285,14 @@ Deno.test("local invitation acceptance, replay and actual workspace selection mo
     assert.equal(issued.status, 201);
     const valid = await issued.json() as { invite_url: string; invitation: { id: string; company_id: string }; actor_user_id: string };
     assert.equal(valid.actor_user_id, owner.id);
+    const listed = await (await pending()).json();
+    assert.equal(listed.company_id,south);
+    assert.equal(listed.actor_user_id,owner.id);
+    assert.equal(listed.has_next,false);
+    assert.equal(listed.invitations.length,1,"Expired link is not listed");
+    assert.deepEqual(Object.keys(listed.invitations[0]).sort(),["email","expires_at"]);
+    assert.equal(listed.invitations[0].email,invitee.email);
+    assert.deepEqual((await (await pending(owner,south,1)).json()).invitations,[]);
     assert.equal(valid.invitation.company_id, south);
     await expectCode(await createStaffLink(), 409, "PENDING_INVITATION_EXISTS");
     const accepted = await openLink(valid.invite_url, invitee);

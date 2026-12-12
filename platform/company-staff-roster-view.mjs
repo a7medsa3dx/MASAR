@@ -1,3 +1,4 @@
+import { mountPendingStaffInvitations } from "./company-staff-pending-invitations.mjs";
 import { mountStaffInvitation } from "./company-staff-invitation.mjs";
 import {createCompanyStaffAccount,staffCreateDetails} from "./company-staff-create-client.mjs";
 import { companyMemberRevision } from "./company-member-revision.mjs";
@@ -26,6 +27,7 @@ export function installCompanyStaffRoster({windowRef=globalThis.window,provider,
   enabled=windowRef?.TEAMHUB_COMPANY_STAFF_ROSTER_ENABLED===true,
   editEnabled=windowRef?.TEAMHUB_COMPANY_STAFF_EDITOR_ENABLED===true,
   createEnabled=windowRef?.TEAMHUB_COMPANY_STAFF_CREATE_ENABLED===true,
+  pendingInvitesEnabled=windowRef?.TEAMHUB_COMPANY_PENDING_STAFF_INVITATIONS_ENABLED===true,
   inviteEnabled=windowRef?.TEAMHUB_COMPANY_STAFF_INVITATION_ENABLED===true&&windowRef?.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED===true}={}){
   if(enabled!==true||provider?.enabled!==true||!supabase?.auth?.getSession||!supabase?.functions?.invoke)return null;
   const doc=windowRef.document,section=doc?.getElementById(sectionId);
@@ -65,15 +67,17 @@ export function installCompanyStaffRoster({windowRef=globalThis.window,provider,
   let scope=null,rows=[],page=0,version=0,stopped=false,selected=null,saving=false;
   const visible=()=>!section.hidden&&!section.classList.contains("hidden")&&doc.body?.dataset?.preview!=="1";
   const live=ticket=>!stopped&&ticket===version&&visible()&&panel.open&&scope?.secure.isCurrent();
-  const invitation=inviteEnabled===true?mountStaffInvitation({windowRef,panel,tr,field,supabase,
+  const scopedOptions={panel,tr,supabase,
     capture:()=>scope&&live(version)?scope:null,
     isCurrent:captured=>live(version)&&scope===captured,
-    getBearer:verifiedSession}):null;
+    getBearer:verifiedSession};
+  const invitation=inviteEnabled===true?mountStaffInvitation({...scopedOptions,windowRef,field}):null;
+  const pendingInvites=pendingInvitesEnabled===true?mountPendingStaffInvitations(scopedOptions):null;
   function closeEditor(){
     selected=null;editor.reset();editor.hidden=true;save.disabled=cancel.disabled=false;
   }
   function clear({keepCreationLock=false}={}){
-    invitation?.clear();
+    invitation?.clear();pendingInvites?.clear();
     version++;rows=[];page=0;saving=false;items.replaceChildren();closeEditor();
     if(creation){
       creation.form.reset();creation.card.open=false;
@@ -95,7 +99,7 @@ export function installCompanyStaffRoster({windowRef=globalThis.window,provider,
       }
     }
     panel.hidden=!visible()||!scope;
-    invitation?.localize();
+    invitation?.localize();pendingInvites?.localize();
     title.textContent=tr("موظفو الشركة","Workspace staff");
     workspace.textContent=scope?tr("الشركة: ","Workspace: ")+scope.name:"";
     save.textContent=tr("احفظ","Save changes");cancel.textContent=tr("إلغاء","Cancel");
@@ -245,6 +249,6 @@ export function installCompanyStaffRoster({windowRef=globalThis.window,provider,
   observer?.observe(section,{attributes:true,attributeFilter:["hidden","class"]});
   if(doc.body)observer?.observe(doc.body,{attributes:true,attributeFilter:["data-preview"]});
   sync();
-  return Object.freeze({destroy(){stopped=true;clear();invitation?.destroy();observer?.disconnect();panel.remove();
+  return Object.freeze({destroy(){stopped=true;clear();invitation?.destroy();pendingInvites?.destroy();observer?.disconnect();panel.remove();
     windowRef.removeEventListener("teamhub:company-context-change",sync);}});
 }

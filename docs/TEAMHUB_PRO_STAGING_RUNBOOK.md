@@ -920,3 +920,16 @@ backing views (monthly company/employee sales performance, sales history,
 and the request queue as distinct read surfaces) against the isolated
 database before enabling the route. Keep legacy edits, commissions and
 sale-request decisions out of this route.
+
+### Pending staff invitations
+
+The manager Staff surface can list pending, unexpired, non-team employee
+invitations when both the default-off browser
+`TEAMHUB_COMPANY_PENDING_STAFF_INVITATIONS_ENABLED` and server
+`TENANT_PENDING_STAFF_INVITATIONS_ENABLED` flags are explicitly enabled
+in a disposable preview (in addition to the existing roster and invitation
+service gates). The server validates the authenticated owner/admin and exact
+company, returns recipient email and expiration only, and pages by expiry
+and invitation ID. It never returns a token, hash or reusable link.
+Verify a second synthetic workspace, denied membership, expiry and bounds
+before enabling. Viewing this list does not resend or revoke invitations.

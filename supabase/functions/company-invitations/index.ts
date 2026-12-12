@@ -117,6 +117,40 @@ Deno.serve(async (req) => {
     }
     const actor = resolution.actor;
 
+    if (action === "list_pending_staff") {
+      if (Deno.env.get("TENANT_PENDING_STAFF_INVITATIONS_ENABLED") !== "true") {
+        return respond({ code: "INVITATION_LIST_NOT_ENABLED", error: "Pending invitations are not enabled." }, 403);
+      }
+      if (!["owner", "admin"].includes(actor.role) || actor.companyId !== companyId || body.actor_user_id !== actor.userId) {
+        return respond({ code: "INVITATION_ROLE_FORBIDDEN", error: "A workspace owner or admin is required." }, 403);
+      }
+      const page = body.page, pageSize = 25;
+      if (Object.keys(body).length !== 4 || typeof page !== "number" || !Number.isInteger(page) || page < 0 || page > 99) {
+        return respond({ error: "Invalid pending invitation filters." }, 400);
+      }
+      const start = page * pageSize, asOf = new Date().toISOString();
+      const { data, error } = await admin.from("company_invitations")
+        .select("company_id,email,expires_at")
+        .eq("company_id", actor.companyId)
+        .eq("invited_role", "member")
+        .is("team_id", null)
+        .eq("status", "pending")
+        .gt("expires_at", asOf)
+        .order("expires_at").order("id")
+        .range(start, start + pageSize);
+      if (error || !data || data.length > pageSize + 1 ||
+          data.some(row => row.company_id !== actor.companyId ||
+            typeof row.email !== "string" || row.email.length > 320 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.email) ||
+            typeof row.expires_at !== "string" || !(Date.parse(row.expires_at) > Date.parse(asOf)))) {
+        return respond({ error: "Unable to load pending invitations." }, 500);
+      }
+      return respond({
+        success: true, company_id: actor.companyId, actor_user_id: actor.userId,
+        invitations: data.slice(0, pageSize).map(({ email, expires_at }) => ({ email, expires_at })),
+        has_next: data.length > pageSize && page < 99,
+      });
+    }
+
     if (action === "create" || action === "create_staff_link") {
       const staffLink = action === "create_staff_link";
       const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
