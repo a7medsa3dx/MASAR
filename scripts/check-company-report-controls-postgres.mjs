@@ -2,8 +2,8 @@
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
-import pg from "npm:pg@8.16.3";
-const db=new pg.Client({connectionString:Deno.env.get("TEAMHUB_OPERATIONAL_DATABASE_URL")});
+import {createFixtureClient} from "./operational-postgres-fixture-client.mjs";
+const db=await createFixtureClient();
 await db.connect();
 await db.query("set search_path to public, auth");
 const exec=sql=>db.query(sql);
