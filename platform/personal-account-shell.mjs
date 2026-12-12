@@ -9,7 +9,7 @@ import {resolvePersonalAreaRoute} from "./personal-area-route.mjs";
 import {loadVerifiedPersonalIdentity,provisionVerifiedPersonalIdentity} from "./personal-identity-client.mjs";
 
 export function mountPersonalAccountShell({
-  root,windowRef=globalThis.window,supabase,enabled=false,link={},mountProfile,
+  root,windowRef=globalThis.window,supabase,enabled=false,link={},mountProfile,mountWorkspaces,
 }={}){
   if(enabled!==true||!root||!supabase?.auth)return null;
   const doc=root.ownerDocument;
@@ -45,7 +45,8 @@ export function mountPersonalAccountShell({
   invitation.append(inviteButton,inviteFeedback);
   const keep=el("a",text("ارجع إلى TeamHub","Back to TeamHub"));keep.href="/";
   authForm.append(submit,change);recover.append(recoverSubmit);
-  root.replaceChildren(heading,feedback,authForm,recover,profile,invitation,signOut,keep);
+  const spaces=el("section");let workspace;
+  root.replaceChildren(heading,feedback,authForm,recover,spaces,profile,invitation,signOut,keep);
   let state="loading",mode="sign_in",closed=false,busy=false,revision=0,userId=null,mounted;
   let authReady=false,subscription;
 
@@ -54,7 +55,7 @@ export function mountPersonalAccountShell({
     const signed=state==="verified";
     authForm.hidden=state!=="signed_out";
     recover.hidden=state!=="username_unavailable";
-    profile.hidden=invitation.hidden=!signed;
+    profile.hidden=invitation.hidden=!signed||Boolean(workspace?.active);
     signOut.hidden=!userId&&state!=="blocked";
     const signup=mode==="sign_up";
     userName.label.hidden=!signup;userName.input.required=signup;
@@ -69,6 +70,7 @@ export function mountPersonalAccountShell({
       inviteField.input,inviteButton,signOut])control.disabled=busy;
   }
   function clearProfile(){
+    workspace?.destroy();workspace=null;spaces.replaceChildren();profile.hidden=invitation.hidden=true;
     try{mounted?.destroy?.();}finally{mounted=null;profile.replaceChildren();}
   }
   function forgetInvitation(){
@@ -107,6 +109,7 @@ export function mountPersonalAccountShell({
       });
       if(route.decision!=="personal_profile")throw new Error("Personal identity unavailable.");
       state="verified";announce("","");
+      workspace=mountWorkspaces?.({root:spaces,supabase,userId:pinned,isCurrent,onSelect:active=>{profile.hidden=invitation.hidden=active;}});
       mounted=mountProfile?.({root:profile,supabase,userId:route.userId,locale,enabled:true,
         isCurrent:()=>isCurrent()&&state==="verified"});
     }catch{
@@ -194,6 +197,7 @@ export function mountPersonalAccountShell({
       inviteFeedback.textContent=text("جارٍ التحقق من الدعوة…","Checking your invitation…");
       try{
         const receipt=await acceptPersonalCompanyInvite({supabase,userId,token,isCurrent:current});
+        if(receipt&&current())workspace?.refresh();
         if(!current())return;
         inviteFeedback.textContent=receipt
           ?text("الدعوة اتقبلت على نفس حسابك.","The invitation was accepted for this account.")
