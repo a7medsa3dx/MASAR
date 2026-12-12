@@ -96,3 +96,31 @@ PKCE code. No outbound email provider was used.
 This is acceptance against isolated local Supabase components and a fixture
 schema. Hosted email delivery and the full staging schema are separate from
 this run. No hosted project, employee data, or production keys were used.
+
+### Recruiting interest integration contract (no implementation here)
+
+The CV text allowlist is `title` (120), `bio` (1200), `experience` (3600),
+`education` (2400), `skills` (1600), and `achievements` (2400 characters).
+A separate explicit per-request consent selection may include these fields and
+optionally the single normalized JPEG. Public visibility is not consent to
+send a recruiting request. The receiving service must derive the sender from
+verified Auth, validate the selected allowlist server-side, and never expose
+unselected fields, raw private CV rows, Auth email, staff code, role, or tokens.
+No membership or workspace access may result from interest. No PDF.
+
+### Follow-up acceptance gates (not yet executed)
+
+Require minimum length 8, uppercase English letter and digit in isolated Auth
+configuration as well as the signup client. For local GoTrue, verify support
+for GOTRUE_PASSWORD_MIN_LENGTH=8 and GOTRUE_PASSWORD_REQUIRED_CHARACTERS=ABCDEFGHIJKLMNOPQRSTUVWXYZ:0123456789
+against the installed version before starting the isolated service. Test direct
+Auth signup with short, missing-uppercase and missing-digit passwords using
+fresh synthetic emails; require a password-specific rejection, not a UI error.
+Never change hosted employee Auth settings. Re-run the browser journey with a
+compliant fixture password and the full isolated schema. Test existing staff
+login and company selection, zero memberships before invitation, wrong-account
+and revoked invitation rejection, field privacy, image replacement and CV
+persistence after invitation. Latest upstream efd7f31 adds pending invitation
+revocation and changes the invitation endpoint; include those changes in the
+isolated compatibility run before marking acceptance complete. The earlier
+fixture-schema acceptance above is historical, not a new test result.
