@@ -10,7 +10,7 @@ const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIG
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
 const settings={appOrigin,backendOrigin,publishableKey:"sb_publishable_synthetic_personal_browser_fixture"};
-const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies");
+const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation");
 const sdkUrl="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 const sdk=`
 export function createClient(url,key,{auth}){
@@ -57,6 +57,8 @@ export function createClient(url,key,{auth}){
         const data=sessionStorage.getItem("fixture-joined") ? [2,3].map((i)=>({
           companies:{id:"00000000-0000-4000-8000-00000000000"+i,name:"Fixture company "+i},
         })):[];
+        const created=JSON.parse(sessionStorage.getItem("fixture-company")??"null");
+        if(created)data.push({companies:{id:created.id,name:created.name}});
         return {data};
       },
     };
@@ -89,6 +91,15 @@ export function createClient(url,key,{auth}){
         sessionStorage.setItem("fixture-joined","true");
         return {data:{success:true,membership:{company_id:"00000000-0000-4000-8000-000000000002",role:"member",team_id:null,status:"accepted"}}};
       }
+      if(name==="company-create"){
+        if(body.slug==="unavailable")return {error:{context:Response.json({code:"COMPANY_CREATION_NOT_ENABLED"},{status:403})}};
+        if(sessionStorage.getItem("fixture-company"))return {error:{context:Response.json({code:"SLUG_TAKEN"},{status:409})}};
+        if(window.fixtureCreateDelay)await window.fixtureCreateDelay;
+        if(body.slug!=="new-fixture"||body.name!=="New Fixture Workspace")throw new Error("Unexpected creation input");
+        const company={id:"00000000-0000-4000-8000-000000000004",name:body.name,slug:body.slug,status:"active"};
+        sessionStorage.setItem("fixture-company",JSON.stringify(company));
+        return {data:{success:true,company,membership:{company_id:company.id,user_id:userId,role:"owner",status:"active"}}};
+      }
       throw new Error("Unexpected synthetic request: "+name);
     },
   }};
@@ -104,6 +115,8 @@ try{
   assert.match(await readFile(join(on,"index.html"),"utf8"),/href="\/personal"/);
   assert.match(await readFile(join(on,"_redirects"),"utf8"),/\/personal\/confirm \/personal.html 200/);
   await buildStagingPreview({outDir:withCompanies,personalSignupEnabled:true,personalWorkspaceListEnabled:true,...settings});
+  await buildStagingPreview({outDir:withCreation,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
+    personalCompanyCreateEnabled:true,...settings});
   browser=await chromium.launch({executablePath:process.env.TEAMHUB_CHROMIUM??"/usr/bin/chromium",
     args:["--no-sandbox","--disable-background-networking"]});
   const context=await browser.newContext({serviceWorkers:"block"});
@@ -187,6 +200,33 @@ try{
   await page.getByText("Fixture company 3",{exact:true}).waitFor();
   assert.deepEqual((await page.evaluate(()=>window.fixtureCalls)).slice(-2),[["company-invitations","accept",sameUser],["workspace-list"]]);
   assert.equal(await page.getByLabel("رابط الدعوة",{exact:true}).inputValue(),"");
+  assert.equal(await page.getByRole("heading",{name:"إنشاء شركة",exact:true}).count(),0);
+  artifact=withCreation;
+  await page.reload();
+  await page.getByText("Fixture company 2",{exact:true}).waitFor();
+  const createName=page.getByLabel("اسم الشركة الجديدة",{exact:true});
+  const createSlug=page.getByLabel("معرّف الشركة بالإنجليزي",{exact:true});
+  const createButton=page.getByRole("button",{name:"أنشئ الشركة",exact:true});
+  await createName.fill("New Fixture Workspace");
+  await createSlug.fill("unavailable");
+  await createButton.click();
+  await page.getByText("إنشاء الشركة مش متاح للحساب ده في المعاينة.",{exact:true}).waitFor();
+  await createSlug.fill("new-fixture");
+  await page.evaluate(()=>{window.fixtureCreateDelay=new Promise(resolve=>window.releaseCompany=resolve);});
+  await createButton.click();
+  await page.getByText("بنعمل الشركة…",{exact:true}).waitFor();
+  assert.equal(await createButton.isDisabled(),true);
+  await page.evaluate(()=>window.releaseCompany());
+  await page.getByText("الشركة اتعملت. الشركة المختارة ما اتغيّرتش.",{exact:true}).waitFor();
+  await page.getByText("New Fixture Workspace",{exact:true}).waitFor();
+  assert.equal(await createName.inputValue(),"");
+  await createName.fill("New Fixture Workspace");
+  await createSlug.fill("new-fixture");
+  await createButton.click();
+  await page.getByText("المعرّف مستخدم.",{exact:false}).waitFor();
+  assert.equal(await page.getByText("New Fixture Workspace",{exact:true}).count(),1);
+  assert.deepEqual(await page.evaluate(()=>window.fixtureCalls.filter(c=>c[0]==="company-create").map(c=>c[2])),
+    [sameUser,sameUser,sameUser]);
   await page.evaluate(()=>{window.fixtureDeny=true;});
   await page.getByRole("button",{name:"حدّث القائمة",exact:true}).click();
   await page.getByText("مقدرناش نحمّل شركاتك.",{exact:false}).waitFor();
@@ -200,9 +240,10 @@ try{
   await page.getByRole("button",{name:"سجّل دخول",exact:true}).waitFor();
   assert.equal(await page.getByRole("heading",{name:"السيرة المهنية"}).count(),0);
   assert.equal(await page.getByRole("heading",{name:"شركاتي",exact:true}).count(),0);
+  assert.equal(await page.getByRole("heading",{name:"إنشاء شركة",exact:true}).count(),0);
   assert.equal(await page.getByText("Fixture company 3",{exact:true}).count(),0);
   assert.ok(requests>0);
-  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, and opt-in read-only workspace list passed in isolated Chromium.");
+  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, and explicit workspace creation passed in isolated Chromium.");
 }finally{
   await browser?.close();
   await rm(artifacts,{force:true,recursive:true});

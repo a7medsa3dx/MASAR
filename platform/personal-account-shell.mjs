@@ -9,7 +9,7 @@ import {resolvePersonalAreaRoute} from "./personal-area-route.mjs";
 import {loadVerifiedPersonalIdentity,provisionVerifiedPersonalIdentity} from "./personal-identity-client.mjs";
 
 export function mountPersonalAccountShell({
-  root,windowRef=globalThis.window,supabase,enabled=false,link={},mountProfile,mountWorkspaceList,
+  root,windowRef=globalThis.window,supabase,enabled=false,link={},mountProfile,mountWorkspaceList,mountCompanyCreate,
 }={}){
   if(enabled!==true||!root||!supabase?.auth)return null;
   const doc=root.ownerDocument;
@@ -46,10 +46,12 @@ export function mountPersonalAccountShell({
   const keep=el("a",text("ارجع إلى TeamHub","Back to TeamHub"));keep.href="/";
   authForm.append(submit,change);recover.append(recoverSubmit);
   const workspaceList=mountWorkspaceList?el("section"):null;
-  root.replaceChildren(heading,feedback,authForm,recover,profile,invitation,...(workspaceList?[workspaceList]:[]),signOut,keep);
+  const companyCreate=mountCompanyCreate?el("section"):null;
+  root.replaceChildren(heading,feedback,authForm,recover,profile,invitation,
+    ...[workspaceList,companyCreate].filter(Boolean),signOut,keep);
 
   let state="loading",mode="sign_in",closed=false,busy=false,revision=0,userId=null,mounted;
-  let authReady=false,subscription,workspaceMounted;
+  let authReady=false,subscription,workspaceMounted,creationMounted;
 
   function announce(ar,en){feedback.textContent=text(ar,en);}
   function render(){
@@ -58,6 +60,7 @@ export function mountPersonalAccountShell({
     recover.hidden=state!=="username_unavailable";
     profile.hidden=invitation.hidden=!signed;
     if(workspaceList)workspaceList.hidden=!signed;
+    if(companyCreate)companyCreate.hidden=!signed;
     signOut.hidden=!userId&&state!=="blocked";
     const signup=mode==="sign_up";
     userName.label.hidden=!signup;userName.input.required=signup;
@@ -78,7 +81,8 @@ export function mountPersonalAccountShell({
     inviteField.input.value="";inviteFeedback.textContent="";
   }
   function invalidate(){
-    ++revision;workspaceMounted?.destroy();workspaceMounted=null;clearProfile();state="loading";
+    ++revision;creationMounted?.destroy();creationMounted=null;
+    workspaceMounted?.destroy();workspaceMounted=null;clearProfile();state="loading";
   }
   async function verify({expected,username}={}){
     invalidate();
@@ -112,8 +116,10 @@ export function mountPersonalAccountShell({
       state="verified";announce("","");
       mounted=mountProfile?.({root:profile,supabase,userId:route.userId,locale,enabled:true,
         isCurrent:()=>isCurrent()&&state==="verified"});
-      workspaceMounted=mountWorkspaceList?.({root:workspaceList,windowRef,supabase,userId:route.userId,locale,
-        isCurrent:()=>isCurrent()&&state==="verified"});
+      const isVerified=()=>isCurrent()&&state==="verified";
+      workspaceMounted=mountWorkspaceList?.({root:workspaceList,windowRef,supabase,userId:route.userId,locale,isCurrent:isVerified});
+      creationMounted=mountCompanyCreate?.({root:companyCreate,supabase,userId:route.userId,locale,isCurrent:isVerified,
+        onCreated:()=>void workspaceMounted?.refresh()});
     }catch{
       if(!active())return;
       state="blocked";
