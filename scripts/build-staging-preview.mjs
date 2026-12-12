@@ -86,7 +86,7 @@ export function rewriteStagingEntry(source,rawConfig){
   return {html,config};
 }
 
-export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupEnabled=false,personalWorkspaceListEnabled=false,personalCompanyCreateEnabled=false,personalWorkspaceModulesEnabled=false,...config}={}){
+export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupEnabled=false,personalWorkspaceListEnabled=false,personalCompanyCreateEnabled=false,personalWorkspaceModulesEnabled=false,publicCompanyDirectoryEnabled=false,...config}={}){
   if(typeof outDir!=="string"||!outDir)throw new Error("An explicit new output directory is required");
   const source=await realpath(sourceDir);
   const target=resolve(outDir);
@@ -113,6 +113,21 @@ export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupE
     personalIndex=html.replace(entryAnchor,match=>match+
       '\n<a href="/personal" class="btn sec">الحساب الشخصي / Personal account</a>');
   }
+  let directory=null;
+  if(publicCompanyDirectoryEnabled===true){
+    const {appOrigin,backendOrigin,publishableKey}=validateStagingConfig(config);
+    const raw=await readFile(join(source,"companies.html"),"utf8");
+    const anchor=/(<script id="company-directory-config" type="application\/json">)null(<\/script>)/g;
+    const policy=/connect-src 'none'/g;
+    unique(raw,anchor,"public company directory preview configuration");
+    unique(raw,policy,"public company directory preview connection policy");
+    directory=raw.replace(anchor,(_m,a,b)=>a+JSON.stringify({enabled:true,appOrigin,backendOrigin,publishableKey})+b)
+      .replace(policy,"connect-src "+backendOrigin);
+    verifyRuntime(directory,checks,"companies.html");
+    const home=/<main class="container">/g;
+    unique(personalIndex,home,"directory preview navigation");
+    personalIndex=personalIndex.replace(home,tag=>tag+'<a href="/companies.html" class="btn sec">دليل الشركات / Companies</a>');
+  }
   const entries=await readdir(join(source,"platform"),{withFileTypes:true});
   const modules=entries.filter(v=>v.isFile()&&/^[a-z0-9-]+\.mjs$/.test(v.name)).map(v=>v.name).sort();
   if(!modules.includes("legacy-company-context-bootstrap.mjs")||entries.some(v=>v.isSymbolicLink()||v.isDirectory()||!modules.includes(v.name))){
@@ -132,6 +147,7 @@ export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupE
       writeFile(join(dest,"_headers"),"/*\n  Cache-Control: no-store\n  Referrer-Policy: no-referrer\n  X-Robots-Tag: noindex, nofollow\n"),
       writeFile(join(dest,"_redirects"),"/invite /index.html 200\n/platform-registry /index.html 200\n"+
         (personal===null?"":"/personal /personal.html 200\n/personal/confirm /personal.html 200\n")),
+      ...(directory===null?[]:[writeFile(join(dest,"companies.html"),directory)]),
       ...(personal===null?[]:[writeFile(join(dest,"personal.html"),personal)]),
       ...runtime.map(([name,module])=>writeFile(join(dest,"platform",name),module)),
       ...ASSETS.map(name=>copyFile(join(source,name),join(dest,name))),
@@ -151,7 +167,8 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
       personalSignupEnabled:process.env.TEAMHUB_PERSONAL_SIGNUP_CV_ENABLED==="true",
       personalWorkspaceListEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_LIST_ENABLED==="true",
       personalCompanyCreateEnabled:process.env.TEAMHUB_PERSONAL_COMPANY_CREATE_ENABLED==="true",
-      personalWorkspaceModulesEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_MODULES_ENABLED==="true"});
+      personalWorkspaceModulesEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_MODULES_ENABLED==="true",
+      publicCompanyDirectoryEnabled:process.env.TEAMHUB_PUBLIC_COMPANY_DIRECTORY_ENABLED==="true"});
     console.log("Isolated preview artifact: "+result);
   }catch(error){
     console.error("Preview build failed: "+error.message);

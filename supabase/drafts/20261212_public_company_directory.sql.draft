@@ -1,0 +1,36 @@
+-- DRAFT ONLY. Read-only slice of the reviewed private publication contract.
+-- Seed only synthetic published pages in isolated acceptance; no publishing RPC.
+begin;
+create table private.company_public_pages (
+  company_id uuid primary key references public.companies(id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 120),
+  summary text not null check (char_length(summary)<=1600),
+  logo_png text check (char_length(logo_png)<=174764),
+  published boolean not null default false
+);
+alter table private.company_public_pages enable row level security;
+revoke all on private.company_public_pages from public,anon,authenticated,service_role;
+
+create function public.read_public_company_directory(p_action text,p_slug text)
+returns jsonb language plpgsql stable security definer set search_path='' set row_security=off
+as $fn$
+begin
+  if p_action='directory' and (p_slug is null or p_slug ~ '^[a-z0-9][a-z0-9-]{1,62}$') then
+    return coalesce((select pg_catalog.jsonb_agg(pg_catalog.to_jsonb(item) order by item.slug collate "C") from (
+      select c.slug,p.name,p.summary from private.company_public_pages p
+      join public.companies c on c.id=p.company_id
+      where c.status='active' and p.published and c.slug collate "C">coalesce(p_slug,'')
+      order by c.slug collate "C" limit 25
+    ) item),'[]'::jsonb);
+  end if;
+  if p_action='page' and p_slug ~ '^[a-z0-9][a-z0-9-]{1,62}$' then
+    return (select pg_catalog.jsonb_build_object('slug',c.slug,'name',p.name,'summary',p.summary,'logo_png',p.logo_png)
+      from private.company_public_pages p join public.companies c on c.id=p.company_id
+      where c.slug=p_slug and c.status='active' and p.published);
+  end if;
+  raise exception using errcode='22023',message='Invalid published company read';
+end;
+$fn$;
+revoke all on function public.read_public_company_directory(text,text) from public,anon,authenticated,service_role;
+grant execute on function public.read_public_company_directory(text,text) to service_role;
+commit;
