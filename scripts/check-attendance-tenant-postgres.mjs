@@ -18,7 +18,7 @@ try {
  const rls=await read("20261205_workspace_membership_rls");
  await db.query(rls.slice(rls.indexOf("create or replace function private.has_active_company_membership"),rls.indexOf("drop policy if exists companies_select_active_members")));
  const guards=await read("20261206_operational_tenant_rls_guards");
- for(const table of ["attendance","employee_deductions","employee_days_off","employee_work_schedules"]){
+ for(const table of ["attendance","employee_deductions","employee_days_off","employee_work_schedules","monthly_company_targets","monthly_employee_targets","sales_transactions"]){
   await db.query(`create table ${table}(id int primary key,company_id uuid,employee_id uuid);
    insert into ${table} values (1,'${a}','${actor}'),(2,'${b}','${actor}');
    alter table ${table} enable row level security;
@@ -37,5 +37,5 @@ try {
   } finally {await db.query("reset role");}
   assert.equal((await db.query(`select count(*)::int n from ${table}`)).rows[0].n,3);
  }
- console.log("Native attendance, deductions, leave and schedule tenant read/write guards passed");
+ console.log("Native attendance, deductions, leave, schedule, sales and target tenant read/write guards passed");
 } finally {await db.end();}
