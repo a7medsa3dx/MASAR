@@ -121,3 +121,40 @@ test("client ignores stale sessions and does not accept additional or mismatched
     assert.equal(await loadVerifiedPersonalIdentity(client({reply:{success:true,identity:row}}).options),null);
   }
 });
+
+test("verified signup provisions only the matching marked Auth identity",async()=>{
+  let profile=null,calls=[],allow=false;
+  const user={...authUser,user_metadata:{teamhub_personal_signup:true,username:"Original_Name",company_id:other,role:"owner"}};
+  const handler=buildPersonalIdentityHandler({enabled:()=>true,provisionEnabled:()=>allow,
+    getAuthClient:()=>({auth:{getUser:async()=>({data:{user}})}}),
+    getAccountClient:()=>({
+      from(table){assert.equal(table,"profiles");return {
+        select(){return this;},eq(key,value){assert.deepEqual([key,value],["id",id]);return this;},
+        async maybeSingle(){return {data:profile};},
+      };},
+      async rpc(name,args){
+        calls.push({name,args});
+        if(args.p_username==="original_name")return {error:{code:"23505"}};
+        profile={id,active:true,account_status:"active"};
+        return {};
+      },
+    }),
+  });
+  const invoke=(body)=>handler(new Request("http://127.0.0.1/personal-identity",{
+    method:"POST",headers:{Authorization:"Bearer fixture"},body:JSON.stringify(body),
+  }));
+  assert.equal((await invoke({action:"provision"})).status,403);
+  assert.deepEqual(calls,[]);
+  allow=true;
+  const conflict=await invoke({action:"provision"});
+  assert.equal(conflict.status,409);
+  assert.deepEqual(await conflict.json(),{code:"PERSONAL_USERNAME_UNAVAILABLE"});
+  assert.equal((await invoke({action:"provision",userId:other})).status,400);
+  const recovered=await invoke({action:"provision",username:"Personal_CV"});
+  assert.equal(recovered.status,200);
+  assert.deepEqual(await recovered.json(),safeReply);
+  assert.deepEqual(calls.at(-1),{name:"provision_verified_personal_identity",
+    args:{p_user_id:id,p_username:"personal_cv"}});
+  assert.equal((await invoke({action:"provision",username:"ignore_this"})).status,200);
+  assert.equal(calls.length,2);
+});
