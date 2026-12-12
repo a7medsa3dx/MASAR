@@ -33,3 +33,17 @@ Before adding a caller, in isolated staging only:
    a pending-only endpoint with explicit Auth identity and duplicate-safe
    receipts. Do not enable or reuse the old manager approve call as part
    of submission.
+
+## Company-defined sale types
+
+The separate draft `20261213_company_sale_type_identity.sql.draft` adds an
+optional identity for future company-defined sale categories. The existing
+application catalog identifies which application was used; it is not a sale
+category or a commission schedule. New companies start with no categories
+or rates. Existing ledger rows retain their historical text and amounts;
+no category IDs are inferred. A new ledger identity must belong to the same
+company, and existing client/service table grants cannot assign it directly.
+An inactive category remains linked to history but is not available to a
+future writer. This does not open submission, approval, or commissions.
+The older submission draft's fixed type labels and legacy table-hook
+verification are still separate rollout blockers.
