@@ -4,6 +4,9 @@ import {readCompanyReportPages} from "./company-home-reports-client.mjs";
 export const COMPANY_SALES_MONTHS = Object.freeze([2026,2027].flatMap(year =>
   Array.from({length:12},(_,i) => year + "-" + String(i+1).padStart(2,"0"))));
 
+const EMPLOYEE_COLUMNS = "employee_id,employee_code,full_name,total_sales,plus_sales,plus_count,triple_zero_sales,triple_zero_count,target_amount,achievement_percentage";
+const employeeFields = ["company_id","month_start",...EMPLOYEE_COLUMNS.split(",")];
+
 export async function loadCompanySalesPerformance({supabase,contextProvider,month}) {
   if (!COMPANY_SALES_MONTHS.includes(month)) throw new Error("Choose a sales month in 2026 or 2027.");
   const scope = captureCompanyAdminScope(contextProvider);
@@ -14,7 +17,7 @@ export async function loadCompanySalesPerformance({supabase,contextProvider,mont
     read("monthly_company_sales_performance",
       "total_sales,plus_sales,triple_zero_sales,transaction_count,company_target,achievement_percentage,remaining_target").maybeSingle(),
     readCompanyReportPages(scope, () => read("monthly_employee_sales_performance",
-      "employee_id,employee_code,full_name,total_sales,plus_sales,plus_count,triple_zero_sales,triple_zero_count,target_amount,achievement_percentage,commission_amount")
+      EMPLOYEE_COLUMNS)
       .order("employee_code").order("employee_id"))
   ]);
   if (!scope.isCurrent() || !employees) return null;
@@ -26,5 +29,7 @@ export async function loadCompanySalesPerformance({supabase,contextProvider,mont
     seen.add(row.employee_id);
     return false;
   })) throw new Error("Invalid company sales performance response.");
-  return {summary:summary.data,employees,isCurrent:scope.isCurrent};
+  return {summary:summary.data,
+    employees:employees.map(row => Object.fromEntries(employeeFields.map(field => [field,row[field]]))),
+    isCurrent:scope.isCurrent};
 }

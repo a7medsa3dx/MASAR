@@ -14,6 +14,10 @@ let company=north,role="owner",active,mode=null,revision=0;
 const provider={enabled:true,getSnapshot:()=>({enabled:true,userId:owner,company:{active},
   gate:{allowed:role==="owner",decision:role==="owner"?"open_dashboard":"denied",companyId:company,role}})};
 window.teamHubCompanyContextProvider=provider;
+window.TEAMHUB_COMPANY_MANAGER_SALES_ENABLED=true;
+window.EL={A:{isOwner:true,authUser:{id:owner}}};
+window.teamHubCompanyDashboardEntry={getRoute(user){return user===owner&&role==="owner"?{shell:"manager",companyId:company,role}:null;}};
+
 const publish=()=>{active={id:company};window.dispatchEvent(new CustomEvent("teamhub:company-context-change",{detail:provider.getSnapshot()}));};
 window.test={hold(http){window.test.release=undefined;mode=http;},toSouth(){company=south;publish();},revoke(){role="member";publish();}};
 const db={from(table){

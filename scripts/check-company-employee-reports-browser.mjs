@@ -113,7 +113,7 @@ const monthFixture="2026-10",newerMonthFixture="2026-11";
 const managerReportIds=["00000000-0000-4000-8000-000000000091","00000000-0000-4000-8000-000000000092"];
 const outsideStaffCompany={id:"00000000-0000-4000-8000-000000000033",role:"member",name:"Employee only fixture"};
 let holdStaffSwitch=false,denyStaffSwitch=false,releaseStaffSwitch=()=>{};
-const unscopedStartup=[];
+const unscopedStartup=[], managerSalesReads=[];
 let browser,holdNorth=false,releaseNorth=()=>{},onNorthHeld=()=>{};
 const directCalls=[],directRows=new Map();
 let directMode="unconfirmed",holdDirect=false,releaseDirect=()=>{},onDirectHeld=()=>{};
@@ -541,16 +541,29 @@ try{
         if(!q.get("campaign_id")?.includes(campaignId))return reply(403,{message:"Fixture campaign ID mismatch"});
         return rows([{company_id:scope,campaign_id:campaignId,reports_count:3,total_messages:11,interested:4,no_reply:3,not_interested:2,with_them:2}]);
       }
+      if(staffScenario&&["company_sale_request_queue","company_sales_history"].includes(table)){
+        const month=q.getAll("sale_date").find(x=>x.startsWith("gte."))?.slice(4);
+        const status=q.get("status")?.replace(/^eq\./,"");
+        const employee=q.get("employee_id")?.replace(/^eq\./,"");
+        const select=q.get("select")??"";
+        managerSalesReads.push({table,scope,month,status,employee,method,select});
+        if(!company||auth!=="Bearer "+token||method!=="GET"||!/^20\d{2}-\d{2}-01$/.test(month??"")||
+          /commission|customer/.test(select))return reply(403,{message:"Fixture manager sales detail scope mismatch"});
+        const row={company_id:scope,id:company.id,sale_date:month,sale_type:"plus",amount:37};
+        if(table==="company_sales_history")return rows(employee===scope?[{...row,employee_id:scope}]:[]);
+        if(!["pending","recorded","rejected"].includes(status))return reply(403,{message:"Fixture sale request status mismatch"});
+        return rows([{...row,status,employee_name:company.name+" "+status+" sale request"}]);
+      }
       if(staffScenario&&["monthly_company_sales_performance","monthly_employee_sales_performance"].includes(table)){
         const month=q.get("month_start")?.replace(/^eq\./,"");
-        monthlyManagerCalls.push({table,scope,month});
+        monthlyManagerCalls.push({table,scope,month,select:q.get("select")});
         if(!company||auth!=="Bearer "+token||method!=="GET"||!/^20\d{2}-\d{2}-01$/.test(month??""))
           return reply(403,{message:"Fixture manager monthly scope mismatch"});
         const held=table==="monthly_company_sales_performance"&&company===companies[0]&&month===monthFixture+"-01"&&holdManagerMonth;
         if(held){holdManagerMonth=false;await new Promise(resolve=>{releaseManagerMonth=resolve;onManagerMonthHeld();});}
         const amount=held?987654:company===companies[1]?270:month===newerMonthFixture+"-01"?160:120;
         const sales={company_id:scope,month_start:month,total_sales:amount,achievement_percentage:25};
-        return rows([table==="monthly_company_sales_performance"?{...sales,company_target:500}:{...sales,employee_id:company.id,target_amount:450}]);
+        return rows([table==="monthly_company_sales_performance"?{...sales,company_target:500}:{...sales,employee_id:company.id,target_amount:450,full_name:company.name+" Sales rep",commission_amount:989898}]);
       }
       if(staffScenario&&["attendance","employee_days_off"].includes(table)){
         if(!company||auth!=="Bearer "+token||method!=="GET")return reply(403,{message:"Fixture manager home scope mismatch"});
@@ -1398,6 +1411,7 @@ try{
     window.TEAMHUB_COMPANY_WORK_SCHEDULE_ENABLED=true;
     window.TEAMHUB_COMPANY_TEAMS_NAV_ENABLED=true;
     window.TEAMHUB_COMPANY_DEPARTMENTS_NAV_ENABLED=true;
+    window.TEAMHUB_COMPANY_MANAGER_SALES_ENABLED=true;
   });
   await clean.route("**/*",route=>{
     const url=route.request().url();
@@ -1426,6 +1440,10 @@ try{
   assert.equal(await employeePage.locator("#companyDepartmentsSection").isHidden(),true);
   assert.equal(await employeePage.locator('[data-nav="companydepartments"]').count(),0);
   assert.equal(deptReads.length,0);
+  await employeePage.evaluate(()=>window.showSection("salesManagementSection"));
+  assert.equal(await employeePage.locator("#salesManagementSection").isHidden(),true);
+  assert.equal(await employeePage.locator('[data-nav="sales"]').count(),0);
+  assert.equal(managerSalesReads.length,0);
   await employeePage.locator('[data-etab="account"]').click();
   const deviceLocale=employeePage.locator("#employeeDeviceLocale"),deviceTheme=employeePage.locator("#employeeDeviceTheme");
   const beforeDeviceWrites=fixtureMetadataWrites.length;
@@ -1479,6 +1497,7 @@ try{
     window.TEAMHUB_COMPANY_WORK_SCHEDULE_ENABLED=true;
     window.TEAMHUB_COMPANY_TEAMS_NAV_ENABLED=true;
     window.TEAMHUB_COMPANY_DEPARTMENTS_NAV_ENABLED=true;
+    window.TEAMHUB_COMPANY_MANAGER_SALES_ENABLED=true;
     window.TEAMHUB_COMPANY_TEAM_CREATE_ENABLED=true;
     window.TEAMHUB_COMPANY_LEAVE_REVIEW_ENABLED=true;
     window.TEAMHUB_COMPANY_LEAVE_APPROVAL_ENABLED=true;
@@ -1655,6 +1674,34 @@ try{
   await (await oldMonthResponse).finished();
   assert.doesNotMatch(await monthResults.textContent(),/987,654|Fixture South directory member/);
   assert.ok(monthlyManagerCalls.some(call=>call.scope===companies[0].id&&call.month===newerMonthFixture+"-01"&&call.table==="attendance"));
+  const salesNav=managerPage.locator('#mgrSidebar [data-nav="sales"]');
+  const salesSection=managerPage.locator("#salesManagementSection"), managerSalesPanel=salesSection.locator("#companySalesPerformancePanel");
+  const salesPicker=managerSalesPanel.locator("#companySalesMonth"), saleStatus=managerSalesPanel.locator("#companySaleRequestStatus");
+  const legacySalesCount=unscopedStartup.length;
+  await managerPage.evaluate(()=>{window.TEAMHUB_COMPANY_MANAGER_SALES_ENABLED=false;window.showSection("salesManagementSection");});
+  assert.equal(await salesSection.isHidden(),true);
+  assert.equal(await managerSalesPanel.textContent(),"");
+  await managerPage.evaluate(()=>{window.TEAMHUB_COMPANY_MANAGER_SALES_ENABLED=true;});
+  await salesNav.evaluate(button=>button.click());
+  await managerSalesPanel.getByText("Fixture North pending sale request",{exact:true}).waitFor();
+  assert.equal(await salesSection.locator("#legacySalesManagementPanel").isHidden(),true);
+  await salesPicker.selectOption(newerMonthFixture);
+  await managerSalesPanel.getByRole("button",{name:"Apply",exact:true}).click();
+  await managerSalesPanel.getByText("Total sales: 160 EGP",{exact:true}).waitFor();
+  await saleStatus.selectOption("recorded");
+  await managerSalesPanel.getByText("Fixture North recorded sale request",{exact:true}).waitFor();
+  await managerSalesPanel.locator("#companySalesLedgerEmployee").selectOption(companies[0].id);
+  await managerSalesPanel.locator("#companySalesLedgerResult").getByText("37 EGP",{exact:true}).waitFor();
+  assert.doesNotMatch(await managerSalesPanel.textContent(),/Commission|989,898|Approve sale|Reject sale/);
+  const salesReadCount=managerSalesReads.length;
+  await managerPage.evaluate(()=>window.ELRefreshCurrentView());
+  assert.equal(await saleStatus.inputValue(),"recorded");
+  assert.equal(await salesPicker.inputValue(),newerMonthFixture);
+  assert.equal(managerSalesReads.length,salesReadCount+1);
+  assert.equal(managerSalesReads.at(-1).status,"recorded");
+  assert.equal(managerSalesReads.at(-1).month,newerMonthFixture+"-01");
+  assert.equal(unscopedStartup.length,legacySalesCount);
+  assert.ok(monthlyManagerCalls.filter(call=>call.table==="monthly_employee_sales_performance").every(call=>!call.select?.includes("commission")));
   const reportNav=managerPage.locator('#mgrSidebar [data-nav="reports"]');
   const managerReports=managerPage.locator("#reportsSection"),reportDetail=managerReports.locator("#rpCompanyDetail");
   await reportNav.evaluate(button=>button.click());
@@ -1685,6 +1732,9 @@ try{
   await switcher.locator("summary").click();
   await switcher.getByText(companies[0].name,{exact:true}).waitFor();
   assert.equal(await switcher.getByRole("button",{name:outsideStaffCompany.name}).count(),0);
+  await salesNav.evaluate(button=>button.click());
+  await managerSalesPanel.getByText("Fixture North pending sale request",{exact:true}).waitFor();
+  if (!(await switcher.evaluate(node=>node.open))) await switcher.locator("summary").click();
   holdStaffSwitch=true;
   await switcher.getByRole("button",{name:companies[1].name,exact:true}).click();
   await switcher.getByRole("status").getByText("Verifying the selected workspace.").waitFor();
@@ -1693,10 +1743,16 @@ try{
   assert.doesNotMatch(await switcher.textContent(),/Fixture North/);
   assert.equal(await workSchedule.textContent(),"");
   assert.equal(await teamsSection.textContent(),"");
+  assert.equal(await managerSalesPanel.textContent(),"");
   releaseStaffSwitch();
   await managerPage.waitForFunction(()=>window.teamHubCompanyContextProvider.getSnapshot().gate?.companyId==="00000000-0000-4000-8000-000000000022");
   await managerBody.waitFor();
   assert.equal(await managerBody.evaluate(node=>node.inert),false);
+  await salesNav.evaluate(button=>button.click());
+  await managerSalesPanel.getByText("Fixture South pending sale request",{exact:true}).waitFor();
+  assert.doesNotMatch(await managerSalesPanel.textContent(),/Fixture North/);
+  assert.deepEqual([...new Set(managerSalesReads.map(call=>call.scope))],companies.map(company=>company.id));
+  assert.ok(managerSalesReads.every(call=>call.method==="GET"));
   await deptNav.evaluate(button=>button.click());
   await deptSection.getByRole("heading",{name:"South department 1",exact:true}).waitFor();
   await managerPage.evaluate(()=>window.EL.applyAppLocale("ar",false));
@@ -1759,8 +1815,10 @@ try{
   assert.doesNotMatch(await roster.textContent(),/Fixture South directory member/);
   await scheduleNav.evaluate(button=>button.click());
   await workSchedule.getByText("Fixture South",{exact:true}).waitFor();
+  await salesNav.evaluate(button=>button.click());
+  await managerSalesPanel.getByText("Fixture South pending sale request",{exact:true}).waitFor();
+  if (!(await switcher.evaluate(node=>node.open))) await switcher.locator("summary").click();
   denyStaffSwitch=true;
-  await switcher.locator("summary").click();
   await switcher.getByRole("button",{name:companies[0].name,exact:true}).click();
   await managerPage.locator("#loginForm").waitFor();
   assert.equal(await switcher.isHidden(),true);
@@ -1770,6 +1828,9 @@ try{
   assert.equal(await managerReports.textContent(),"");
   assert.equal(await workSchedule.textContent(),"");
   assert.equal(await workSchedule.isHidden(),true);
+  assert.equal(await salesSection.isHidden(),true);
+  assert.equal(await managerSalesPanel.textContent(),"");
+  console.log("Manager Sales & Targets: read-only navigation, isolated workspace data and ledger, month/status pinning, no commissions, employee and denied access blocked.");
   console.log("Manager work teams: real scoped navigation, requested team created in exact workspace, independent staff gates, old teams clear, employee denied.");
   console.log("Manager work schedule: read-only defaults, zero values, two companies, employee and revoked workspace denied, hidden pending verification.");
   await managerContext.close();staffScenario=false;

@@ -28,10 +28,11 @@ test("sales performance loads only explicit company/month aggregate fields and p
   const data=await loadCompanySalesPerformance(options);
   assert.equal(data.summary.company_target,1000);
   assert.equal(data.employees.length,501);
-  assert.equal(data.employees[500].commission_amount,2);
+  assert.equal(Object.hasOwn(data.employees[500],"commission_amount"),false);
   assert.deepEqual(calls.map(x=>x[0]),["monthly_company_sales_performance","monthly_employee_sales_performance","monthly_employee_sales_performance"]);
   for (const c of calls) {
     assert.match(c[1][1],/^company_id,month_start,/);
+    assert.doesNotMatch(c[1][1],/commission/);
     assert.deepEqual(c.slice(2,4),[["eq","company_id",companyId],["eq","month_start","2026-12-01"]]);
   }
   assert.deepEqual(calls[2].slice(4),[["order","employee_code"],["order","employee_id"],["range",500,999]]);
@@ -78,7 +79,8 @@ test("company Sales & Targets entry and refresh cannot fall through to the legac
   const html=readFileSync(new URL("../index.html",import.meta.url),"utf8");
   const ui=html.slice(html.indexOf("function companySalesPerformanceEnabled()"),html.indexOf("// لا يتم تطبيق الشهر أثناء التنقل"));
   assert.match(ui,/event\.detail\?\.enabled!==true[^]*?resetCompanySalesView\(true\);/);
-  assert.match(ui,/if \(enabled\) \{ void mountCompanySalesPerformance\(\); return; \}[^]*?loadSalesList\(\)/);
+  assert.match(ui,/if \(companySalesPerformanceEnabled\(\)\) \{[^]*?window.showSection\("salesManagementSection"\);\s+return;[^]*?loadSalesList\(\)/);
+  assert.match(html,/if \(tenantShellEnabled\(\) && id === "salesManagementSection" && !getCompanySalesRoute\(\)\) return;/);
   assert.match(ui,/id===request/);
   assert.match(ui,/if \(!current\(\) \|\| !data\?\.isCurrent\(\)\) return;/);
   assert.doesNotMatch(ui,/db\.from|sales_transactions|\.upsert\(/);

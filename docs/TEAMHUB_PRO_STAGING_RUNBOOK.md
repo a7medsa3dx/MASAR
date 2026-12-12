@@ -907,3 +907,16 @@ it never falls back to the live employee site. Loopback tests must set an
 explicit loopback app origin. Production still defaults to the primary live
 app; an override must be one of the two existing live app origins. This changes
 where a newly created link points, not the default-off invitation gate.
+
+### Manager Sales & Targets (read-only)
+
+`TEAMHUB_COMPANY_MANAGER_SALES_ENABLED` is off by default. Test only in the
+isolated preview with a verified owner/admin and two synthetic companies.
+Confirm that the month, employee sales history, and sale request status views
+follow the selected company and clear during workspace checks, after leaving
+the page, and when access is denied. The synthetic Chromium test covers these
+transitions but does not verify real view permissions. Confirm the
+backing views (monthly company/employee sales performance, sales history,
+and the request queue as distinct read surfaces) against the isolated
+database before enabling the route. Keep legacy edits, commissions and
+sale-request decisions out of this route.

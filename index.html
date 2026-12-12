@@ -9362,6 +9362,14 @@ function companySalesPerformanceEnabled() {
   return window.teamHubCompanyContextBootstrapEnabled === true || window.teamHubCompanyContextProvider?.enabled === true;
 }
 
+function getCompanySalesRoute() {
+  const state = window.EL?.A, user = state?.authUser?.id;
+  if (window.TEAMHUB_COMPANY_MANAGER_SALES_ENABLED !== true || !companySalesPerformanceEnabled() ||
+      !user || state.isOwner !== true || document.body.dataset.preview === "1") return null;
+  const route = window.teamHubCompanyDashboardEntry?.getRoute(user);
+  return route?.shell === "manager" && route.companyId ? {user,companyId:route.companyId,role:route.role} : null;
+}
+
 let companySalesView = 0;
 let refreshCompanySalesPerformance;
 function resetCompanySalesView(enabled) {
@@ -9374,9 +9382,17 @@ function resetCompanySalesView(enabled) {
   return panel;
 }
 async function mountCompanySalesPerformance() {
+  const scope = getCompanySalesRoute(), sourceProvider = window.teamHubCompanyContextProvider;
+  if (!scope || sourceProvider?.enabled !== true) return;
+  const active = sourceProvider.getSnapshot()?.company?.active;
   const panel = resetCompanySalesView(true), version = companySalesView;
   const isOpen = () => !$("salesManagementSection").classList.contains("hidden");
-  const currentView = () => version === companySalesView && companySalesPerformanceEnabled() && isOpen();
+  const currentView = () => {
+    const route = getCompanySalesRoute();
+    return version === companySalesView && isOpen() && route?.user === scope.user &&
+      route.companyId === scope.companyId && route.role === scope.role &&
+      window.teamHubCompanyContextProvider === sourceProvider && sourceProvider.getSnapshot()?.company?.active === active;
+  };
   const en = document.documentElement.lang === "en", tr = (ar,eng) => en ? eng : ar;
   panel.textContent = tr("جارٍ تجهيز أداء المبيعات…","Preparing sales performance…");
   try {
@@ -9385,7 +9401,7 @@ async function mountCompanySalesPerformance() {
     if (!currentView()) return;
     const {COMPANY_SALES_MONTHS,loadCompanySalesPerformance} = await import("./platform/company-sales-performance-client.mjs");
     if (!currentView()) return;
-    if (provider?.enabled !== true) throw new Error("Company context unavailable.");
+    if (provider !== sourceProvider) throw new Error("Company context unavailable.");
     panel.innerHTML = "<h2>" + tr("المبيعات والأهداف","Sales &amp; Targets") + "</h2><p>" +
       tr("عرض للشركة المختارة. تعديل الأهداف والعمليات غير متاح هنا حاليًا.",
       "Read-only for the selected company. Targets and transactions cannot be edited here yet.") +
@@ -9454,7 +9470,7 @@ async function mountCompanySalesPerformance() {
           for (const person of employees) {
             staff.append(option(person.employee_id,person.full_name||"—"));
           }
-          const companyId=provider.getSnapshot()?.gate?.companyId;
+          const companyId=scope.companyId;
           let ledgerRequest=0;
           const read = async page => {
             const requestId=++ledgerRequest, employeeId=staff.value;
@@ -9517,8 +9533,8 @@ async function mountCompanySalesPerformance() {
         const wrap=el("div",""), table=el("table","");
         wrap.className="home-attendance-table-wrap"; table.className="home-attendance-table";
         const head=table.createTHead().insertRow();
-        for (const title of en ? ["Employee","Sales","Plus","Triple Zero","Target","Achievement","Commission"]
-            : ["الموظف","المبيعات","Plus","Triple Zero","الهدف","التحقيق","العمولة"]) {
+        for (const title of en ? ["Employee","Sales","Plus","Triple Zero","Target","Achievement"]
+            : ["الموظف","المبيعات","Plus","Triple Zero","الهدف","التحقيق"]) {
           const th=el("th",title); th.scope="col"; head.append(th);
         }
         const body=table.createTBody();
@@ -9527,7 +9543,7 @@ async function mountCompanySalesPerformance() {
           const byType=(amount,count)=>money(amount)+(count==null?"":" ("+number(count)+")");
           for (const value of [p.full_name||"—",money(p.total_sales),byType(p.plus_sales,p.plus_count),
               byType(p.triple_zero_sales,p.triple_zero_count),money(p.target_amount),
-              percent(p.achievement_percentage),money(p.commission_amount)]) row.insertCell().textContent=value;
+              percent(p.achievement_percentage)]) row.insertCell().textContent=value;
         }
         wrap.append(table); result.append(wrap);
       } catch (error) {
@@ -9622,15 +9638,20 @@ async function mountCompanySalesPerformance() {
 window.addEventListener("teamhub:company-context-change",event=>{
   if (event.detail?.enabled!==true) return;
   resetCompanySalesView(true);
-  if (!$("salesManagementSection").classList.contains("hidden") && event.detail.gate?.decision==="open_dashboard" &&
-      ["owner","admin"].includes(event.detail.gate.role)) void mountCompanySalesPerformance();
+  const section = $("salesManagementSection");
+  if (!section.classList.contains("hidden")) {
+    if (getCompanySalesRoute()) void mountCompanySalesPerformance();
+    else section.classList.add("hidden");
+  }
 });
 
 $("manageSalesButton").addEventListener("click", () => {
-  const enabled=companySalesPerformanceEnabled();
-  if (!enabled) resetCompanySalesView(false);
+  if (companySalesPerformanceEnabled()) {
+    if (getCompanySalesRoute()) window.showSection("salesManagementSection");
+    return;
+  }
+  resetCompanySalesView(false);
   showSection("salesManagementSection");
-  if (enabled) { void mountCompanySalesPerformance(); return; }
 
   const today = new Date();
   const cairoDate = new Intl.DateTimeFormat("en-CA", {
@@ -15472,7 +15493,8 @@ const BUILTIN = [
   { key: 'companyteams', icon: 'users', grp: 'main', go: () => window.showSection('companyTeamsSection') },
   { key: 'workschedule', icon: 'calendar', grp: 'main', go: () => window.showSection('companyWorkScheduleSection') },
   { key: 'daysoff', icon: 'calendar', grp: 'main', go: () => proxy('openEmployeeDaysOffButton', 'daysoff') },
-  { key: 'sales', icon: 'trend', grp: 'main', go: () => proxy('manageSalesButton', 'sales') },
+  { key: 'sales', icon: 'trend', grp: 'main', go: () => tenantShellEnabled()
+    ? window.showSection('salesManagementSection') : proxy('manageSalesButton', 'sales') },
   { key: 'reports', icon: 'doc', grp: 'clients', go: () => openOwner('reportsSection', 'reports', () => Owner.renderReports()) },
   { key: 'dailycontrols', icon: 'calendar', grp: 'clients', go: () => openOwner('dailyReportControlsSection', 'dailycontrols', () => Owner.renderDailyReportControls()) },
   { key: 'monthly', icon: 'calendar-days', grp: 'clients', go: () => openOwner('monthlyReportSection', 'monthly', () => Owner.renderMonthlyReport()) },
@@ -15607,6 +15629,7 @@ function navItems() {
     (item.key === "workschedule" && canOpenCompanyWorkSchedule()) ||
     (item.key === "companyteams" && canOpenCompanyTeams()) ||
     (item.key === "companydepartments" && canOpenCompanyDepartments()) ||
+    (item.key === "sales" && !!getCompanySalesRoute()) ||
     (item.key === "reports" && canOpenTenantManagerReports()) ||
     (item.key === "monthly" && canOpenTenantManagerMonthlyReport()) ||
     (["customers","campaigns"].includes(item.key) && canOpenTenantManagerCustomerView(item.key))) : BUILTIN.filter(item => !["workschedule","companyteams","companydepartments"].includes(item.key));
@@ -15670,10 +15693,12 @@ window.showSection = function (id) {
        (id === "monthlyReportSection" && !canOpenTenantManagerMonthlyReport()) ||
        (id === "customersSection" && !canOpenTenantManagerCustomerView("customers")) ||
        (id === "campaignsSection" && !canOpenTenantManagerCustomerView("campaigns")))) return;
+  if (tenantShellEnabled() && id === "salesManagementSection" && !getCompanySalesRoute()) return;
   if (tenantShellEnabled() && MGR.includes(id) &&
-      (!A.isOwner || !["dashboardSection","employeeDaysOffSection","companyStaffSection","reportsSection","monthlyReportSection","customersSection","campaignsSection","companyWorkScheduleSection","companyTeamsSection","companyDepartmentsSection"].includes(id) ||
+      (!A.isOwner || !["dashboardSection","employeeDaysOffSection","companyStaffSection","reportsSection","monthlyReportSection","customersSection","campaignsSection","companyWorkScheduleSection","companyTeamsSection","companyDepartmentsSection","salesManagementSection"].includes(id) ||
        !["owner","admin"].includes(window.teamHubCompanyContextProvider?.getSnapshot().gate?.role))) return;
   if (tenantShellEnabled()) {
+    if (id === "salesManagementSection" || !$("salesManagementSection").classList.contains("hidden")) resetCompanySalesView(true);
     if (id !== "employeeDaysOffSection" && activeDayOffSection()) resetCompanyDayOffView();
     if (id !== "reportsSection") $("reportsSection")?.replaceChildren();
     if (id !== "monthlyReportSection") $("monthlyReportSection")?.replaceChildren();
@@ -15701,6 +15726,7 @@ window.showSection = function (id) {
   if (id === "companyWorkScheduleSection") void renderCompanyWorkSchedule();
   if (id === "companyTeamsSection") void renderManagerCompanyTeams();
   if (id === "companyDepartmentsSection") void renderManagerCompanyDepartments();
+  if (id === "salesManagementSection" && tenantShellEnabled()) void mountCompanySalesPerformance();
   if (mode === 'employee') { Emp.onShow(); }
 };
 
@@ -16000,7 +16026,8 @@ const bell = $('mgrBell'); if (bell) bell.addEventListener('click', () => {
 });
 const topLogout = $('mgrLogoutTop'); if (topLogout) topLogout.addEventListener('click', () => $('logoutButton').click());
 
-window.EL = { A, $, q, qa, tenantShellEnabled, renderCompanyWorkSchedule, renderManagerCompanyTeams, renderManagerCompanyDepartments, esc, num, money, cairoToday, toEn, fmtDate, fmtTime, fmtDT, EGY, IC, ICON_NAMES, COLORS, icon, LABELS, lab, applyLabels,
+window.EL = { A, $, q, qa, tenantShellEnabled,
+  refreshTenantSales: () => getCompanySalesRoute() && refreshCompanySalesPerformance?.(), renderCompanyWorkSchedule, renderManagerCompanyTeams, renderManagerCompanyDepartments, esc, num, money, cairoToday, toEn, fmtDate, fmtTime, fmtDT, EGY, IC, ICON_NAMES, COLORS, icon, LABELS, lab, applyLabels,
   errMsg, toast, guard, safe, modal, csv, typeName, typeOptions, appChip, pageHead, sqlWarn, loadSettings, loadTypes, loadEmployees, loadEmployeeTaskSettings, employeeTaskValue, employeeTaskEnabled, sortStaff, empName, filterReportEmployees, excludedReportEmployeeIds, campaignStatsWithoutExcludedEmployee,
   buildSidebar, paintActive, navItems, canOpenTenantManagerReports, canOpenTenantManagerMonthlyReport, canOpenTenantManagerCustomerView, BUILTIN, afterLogin, languagePickerHtml, bindLanguagePicker, applyAppLocale };
 })();
@@ -19802,6 +19829,7 @@ Emp.loadAssignments = async function () {
         else if (key === 'workschedule') await window.EL.renderCompanyWorkSchedule();
         else if (key === 'companyteams') await window.EL.renderManagerCompanyTeams();
         else if (key === 'companydepartments') await window.EL.renderManagerCompanyDepartments();
+        else if (key === 'sales' && window.EL.tenantShellEnabled()) await window.EL.refreshTenantSales();
         else if (key === 'customers') await O.renderCustomers();
         else if (key === 'campaigns') await O.renderCampaigns();
         else if (key === 'alerts') await O.renderAlerts();
