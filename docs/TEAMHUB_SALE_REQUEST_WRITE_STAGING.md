@@ -47,3 +47,12 @@ An inactive category remains linked to history but is not available to a
 future writer. This does not open submission, approval, or commissions.
 The older submission draft's fixed type labels and legacy table-hook
 verification are still separate rollout blockers.
+
+The default-off `company-sale-type-editor` service lists, creates, renames,
+and retires categories for the selected company when Sales is enabled and
+the caller is a verified owner/admin. Renaming or retiring requires the
+current revision. The category ID and code do not change. The SQL records
+changes separately, and grants execute only to the service role. In an
+isolated preview, review the SQL and set the verified staging origin plus
+`TENANT_COMPANY_SALE_TYPE_EDITOR_ENABLED=true` only for a specific test.
+No browser settings screen, sale write or commission policy calls it yet.

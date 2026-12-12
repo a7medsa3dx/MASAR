@@ -1,0 +1,71 @@
+-- DRAFT ONLY. Requires company sale type identity and company module drafts.
+begin;
+alter table private.company_sale_types
+ add column revision uuid not null default pg_catalog.gen_random_uuid();
+create table private.company_sale_type_changes (
+ id uuid primary key default pg_catalog.gen_random_uuid(),
+ company_id uuid not null,
+ type_id uuid not null,
+ revision uuid not null,
+ changed_by uuid not null references public.profiles(id) on delete restrict,
+ action text not null check(action in ('create','rename','retire')),
+ label text not null,
+ changed_at timestamptz not null default pg_catalog.statement_timestamp(),
+ foreign key(company_id,type_id) references private.company_sale_types(company_id,id) on delete restrict,
+ unique(company_id,type_id,revision)
+);
+alter table private.company_sale_type_changes enable row level security;
+revoke all on private.company_sale_type_changes from public,anon,authenticated,service_role;
+
+create function public.manage_company_sale_types(p_actor uuid,p_company uuid,p_action text,
+ p_type uuid,p_revision uuid,p_code text,p_label text)
+returns jsonb
+language plpgsql security definer set search_path='' set row_security=off
+as $fn$
+declare v_type private.company_sale_types%rowtype;
+begin
+  if p_action is distinct from 'list' then
+    perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('teamhub-sale-types:'||p_company::text,0));
+  end if;
+  perform 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    join public.company_enabled_modules s on s.company_id=c.id and s.module_key='sales' and s.enabled
+    where m.user_id=p_actor and m.company_id=p_company and m.role in ('owner','admin')
+      and m.status='active' and c.status='active' and p.active is true and p.account_status='active'
+    for share of m,c,p,s;
+  if not found then raise insufficient_privilege; end if;
+
+  if p_action='list' and p_type is null and p_revision is null and p_code is null and p_label is null then
+    return pg_catalog.jsonb_build_object('company_id',p_company,'types',coalesce((
+      select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('id',t.id,'revision',t.revision,
+        'code',t.code,'label',t.label,'active',t.active) order by t.code)
+      from (select id,revision,code,label,active from private.company_sale_types
+        where company_id=p_company order by code limit 101) t),'[]'::jsonb));
+  end if;
+  if p_action in ('create','rename') and (p_label is null or p_label<>pg_catalog.btrim(p_label) or
+    pg_catalog.char_length(p_label) not between 1 and 120 or p_label ~ '[[:cntrl:]]') then raise invalid_parameter_value; end if;
+  if p_action='create' and p_type is null and p_revision is null and p_code ~ '^[a-z][a-z0-9_-]{0,39}$' then
+    if (select count(*) from private.company_sale_types where company_id=p_company)>=100 then
+      raise sqlstate 'PT409' using message='Company sale category limit reached';
+    end if;
+    insert into private.company_sale_types(company_id,code,label) values(p_company,p_code,p_label)
+      on conflict(company_id,code) do nothing returning * into v_type;
+  elsif p_action in ('rename','retire') and p_type is not null and p_revision is not null and p_code is null
+      and (p_action='rename' or p_label is null) then
+    update private.company_sale_types
+      set label=case when p_action='rename' then p_label else label end,
+          active=p_action='rename',revision=pg_catalog.gen_random_uuid()
+      where company_id=p_company and id=p_type and revision=p_revision and active returning * into v_type;
+  else raise invalid_parameter_value;
+  end if;
+  if v_type.id is null then raise sqlstate 'PT409' using message='Refresh company sale categories'; end if;
+  insert into private.company_sale_type_changes(company_id,type_id,revision,changed_by,action,label)
+    values(p_company,v_type.id,v_type.revision,p_actor,p_action,v_type.label);
+  return pg_catalog.jsonb_build_object('company_id',p_company,'type',
+    pg_catalog.jsonb_build_object('id',v_type.id,'revision',v_type.revision,'code',v_type.code,'label',v_type.label,'active',v_type.active));
+end;
+$fn$;
+revoke all on function public.manage_company_sale_types(uuid,uuid,text,uuid,uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.manage_company_sale_types(uuid,uuid,text,uuid,uuid,text,text) to service_role;
+commit;
