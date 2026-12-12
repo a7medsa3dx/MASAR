@@ -63,3 +63,14 @@ preview build requires personal signup, workspace list, and
 independent service flag. The owner/admin explicitly selects a company and
 confirms each create, rename, or retirement; stale or unconfirmed changes
 require refreshing the catalog. The screen does not enable sale posting.
+
+The default-off `company-pending-sale-terms` endpoint is a no-write preview,
+not a sale submission or authorization receipt. It verifies active employee
+membership, enabled Sales, the exact company-allowlisted application UUID and
+an optional current sale type UUID belonging to that company. No type is
+imputed when omitted. No amount, customer information, contact, commission
+or approval input is accepted. The preview flag is
+`TENANT_COMPANY_PENDING_SALE_TERMS_ENABLED` on the verified isolated origin.
+A future writer must repeat this check inside the same transaction as the
+pending insert. The existing request table and hooks still require an
+independent staged schema review; no parallel request queue is introduced.

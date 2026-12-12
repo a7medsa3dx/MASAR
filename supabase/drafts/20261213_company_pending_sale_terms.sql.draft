@@ -1,0 +1,50 @@
+-- DRAFT ONLY. Requires the pending application catalog, stable sale type
+-- identities and company modules. This does not create a pending request.
+begin;
+
+-- A future writer must call this in its own write transaction. The preview
+-- wrapper below has no authority to reserve a category or authorize a write.
+create function private.lock_company_pending_sale_terms(
+ p_actor uuid,p_company uuid,p_application uuid,p_sale_type uuid
+)
+returns jsonb
+language plpgsql security invoker set search_path='' as $fn$
+declare v_application text; v_type text;
+begin
+  if p_actor is null or p_company is null or p_application is null then raise invalid_parameter_value; end if;
+  perform 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    join public.company_enabled_modules s on s.company_id=c.id and s.module_key='sales' and s.enabled
+    where m.user_id=p_actor and m.company_id=p_company and m.role='member' and m.status='active'
+      and c.status='active' and p.active is true and p.account_status='active'
+    for share of m,c,p,s;
+  if not found then raise insufficient_privilege; end if;
+
+  select pg_catalog.btrim(a.request_label) into v_application
+    from private.company_sale_pending_application_allowlist a
+    join public.application_types t on t.id::text=a.application_type_key and t.active is true
+      and pg_catalog.lower(pg_catalog.btrim(t.name))=pg_catalog.lower(pg_catalog.btrim(a.request_label))
+    where a.company_id=p_company and a.application_type_key=p_application::text
+    for share of a,t;
+  if not found then raise insufficient_privilege; end if;
+  if p_sale_type is not null then
+    v_type:=private.lock_active_company_sale_type(p_company,p_sale_type);
+  end if;
+  return pg_catalog.jsonb_build_object('company_id',p_company,
+    'application',pg_catalog.jsonb_build_object('id',p_application,'label',v_application),
+    'sale_type',case when p_sale_type is null then null
+      else pg_catalog.jsonb_build_object('id',p_sale_type,'label',v_type) end);
+end;
+$fn$;
+revoke all on function private.lock_company_pending_sale_terms(uuid,uuid,uuid,uuid) from public,anon,authenticated,service_role;
+
+create function public.preview_company_pending_sale_terms(
+ p_actor uuid,p_company uuid,p_application uuid,p_sale_type uuid
+)
+returns jsonb language sql security definer set search_path='' set row_security=off as $fn$
+ select private.lock_company_pending_sale_terms(p_actor,p_company,p_application,p_sale_type)
+$fn$;
+revoke all on function public.preview_company_pending_sale_terms(uuid,uuid,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.preview_company_pending_sale_terms(uuid,uuid,uuid,uuid) to service_role;
+commit;
