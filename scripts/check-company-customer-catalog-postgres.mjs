@@ -7,6 +7,7 @@ const readDraft=name=>readFile(new URL("../supabase/drafts/"+name+".sql.draft",i
 const [a,b,aOwner,bAdmin,member]=Array.from({length:5},(_,i)=>`00000000-0000-4000-8000-${String(i+1).padStart(12,"0")}`);
 const db=new pg.Client({connectionString:Deno.env.get("TEAMHUB_OPERATIONAL_DATABASE_URL")});
 await db.connect();
+await db.query('set search_path to public, auth');
 const exec=sql=>db.query(sql);
 try {
   await exec(`
