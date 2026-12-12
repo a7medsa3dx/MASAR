@@ -1,0 +1,63 @@
+name: Isolated personal Auth acceptance
+on:
+  push:
+    branches: [codex/personal-workspace-integration]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  password-policy:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: authfixture
+        ports:
+          - 5432:5432
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 15
+    steps:
+      - name: Start disposable GoTrue
+        run: |
+          docker run -d --name fixture-auth --network host \
+            -e GOTRUE_API_HOST=127.0.0.1 -e GOTRUE_API_PORT=9999 \
+            -e API_EXTERNAL_URL=http://127.0.0.1:9999 \
+            -e GOTRUE_SITE_URL=http://127.0.0.1:9999 \
+            -e GOTRUE_DB_DRIVER=postgres \
+            -e GOTRUE_DB_DATABASE_URL=postgres://postgres:fixture-only-password@127.0.0.1:5432/authfixture?sslmode=disable \
+            -e GOTRUE_JWT_SECRET=fixture-only-not-production-secret-1234567890 \
+            -e GOTRUE_JWT_EXP=3600 -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true \
+            -e GOTRUE_MAILER_AUTOCONFIRM=true \
+            -e GOTRUE_PASSWORD_MIN_LENGTH=8 \
+            -e GOTRUE_PASSWORD_REQUIRED_CHARACTERS=ABCDEFGHIJKLMNOPQRSTUVWXYZ:0123456789 \
+            supabase/gotrue:v2.185.0
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:9999/health; then exit 0; fi
+            sleep 2
+          done
+          docker logs fixture-auth
+          exit 1
+      - name: Verify direct Auth signup rejects weak passwords
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error
+          for i, password in enumerate(['Aa1','lowercase123','UppercaseOnly','ValidPass123']):
+              data=json.dumps({'email':f'fixture{i}@example.com','password':password}).encode()
+              req=urllib.request.Request('http://127.0.0.1:9999/signup',data=data,headers={'Content-Type':'application/json'})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      status=r.status
+                      body=json.load(r)
+              except urllib.error.HTTPError as e:
+                  status=e.code
+                  body=json.load(e)
+              if i<3:
+                  assert status in (400,422) and ('password' in json.dumps(body).lower() or body.get('error_code')=='weak_password'), (i,status,body)
+              else:
+                  assert status in (200,201) and (body.get('user') or body.get('id')), (i,status)
+              print('Fixture',i,'passed',status)
+          PY
+      - name: Cleanup
+        if: always()
+        run: docker rm -f fixture-auth || true
