@@ -71,7 +71,9 @@ jobs:
               if token: headers['Authorization']='Bearer '+token
               req=urllib.request.Request(base+path,data=json.dumps(data).encode() if data is not None else None,headers=headers)
               try:
-                  with urllib.request.urlopen(req) as r: return r.status,json.load(r)
+                  with urllib.request.urlopen(req) as r:
+                      raw=r.read()
+                      return r.status,json.loads(raw) if raw else {}
               except urllib.error.HTTPError as e: return e.code,json.load(e)
           status,body=request('/token?grant_type=password',{'email':'fixture3@example.com','password':'WrongPass123'})
           assert status in (400,401) and not body.get('access_token'),status
@@ -96,6 +98,13 @@ jobs:
           assert status==200 and user['id']==other['user']['id'] and user['id']!=uid,status
           print('Real password login, matching identity, wrong password and anonymous rejection passed')
           print('Refresh session identity and independent account isolation passed')
+          status,_=request('/logout',{},renewed['access_token'])
+          assert status in (200,204),status
+          status,revoked=request('/token?grant_type=refresh_token',{'refresh_token':renewed['refresh_token']})
+          assert status in (400,401,403) and not revoked.get('access_token'),status
+          status,user=request('/user',token=other['access_token'])
+          assert status==200 and user['id']==other['user']['id'],status
+          print('Logout revokes refresh session without affecting separate account')
           PY
       - name: Cleanup
         if: always()
