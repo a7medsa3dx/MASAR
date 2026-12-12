@@ -77,7 +77,7 @@ try {
     if(!authBinary||!sdkPath)throw Error("Personal confirmation requires the local Auth binary and SDK.");
     const {checkPersonalConfirmationNative}=await import("./check-personal-confirmation-native-fixture.mjs");
     await checkPersonalConfirmationNative({binary:await realpath(authBinary),connected,loopbackPort,dbPort:port,
-      dbPassword:password,secret:randomBytes(32).toString("hex"),scratchDir:dir},sdkPath);
+      dbPassword:password,secret:randomBytes(32).toString("hex"),scratchDir:dir},sdkPath,await realpath(restBinary));
   }
   if(process.env.TEAMHUB_TEST_PG_DUMP||process.env.TEAMHUB_TEST_PG_RESTORE){
     const {checkNativeLogicalRestore}=await import("./check-native-logical-restore-fixture.mjs");

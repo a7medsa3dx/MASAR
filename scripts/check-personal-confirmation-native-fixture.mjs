@@ -43,7 +43,7 @@ async function captureLocalConfirmation(){
   }};
 }
 
-export async function checkPersonalConfirmationNative(options,sdkPath){
+export async function checkPersonalConfirmationNative(options,sdkPath,postgrestBinary){
   const mail=await captureLocalConfirmation();
   try{
     const appOrigin="http://127.0.0.1:"+await options.loopbackPort();
@@ -95,6 +95,9 @@ export async function checkPersonalConfirmationNative(options,sdkPath){
       await options.connected(database,async db=>{
         assert.deepEqual((await db.query("select id,email from auth.users")).rows,[{id:userId,email:recipient}]);
         assert.equal((await db.query("select to_regclass('public.company_memberships') as membership")).rows[0].membership,null);
+        const {checkPersonalCvNative}=await import("./check-personal-cv-native-fixture.mjs");
+        await checkPersonalCvNative({db,dbPort:options.dbPort,database,authOrigin,appOrigin,postgrestBinary,
+          loopbackPort:options.loopbackPort,createClient,session});
       });
       console.log("Real GoTrue signup: local SMTP confirmation, no pre-confirmation session, PKCE callback scrubbing and actual SDK exchange.");
     });

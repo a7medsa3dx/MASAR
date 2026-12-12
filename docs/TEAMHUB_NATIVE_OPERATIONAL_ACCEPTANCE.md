@@ -166,3 +166,11 @@ and verifies that the callback exchanges a PKCE code after URL scrubbing.
 The fixture checks the resulting identity directly. It does not activate
 signup, cover deployed email delivery, create a company membership or test
 the whole CV/profile workflow against a hosted backend.
+
+The same confirmation run now exercises the repository's identity and CV
+handlers with the confirmed session, real SDK and local PostgREST. An
+existing verified Auth identity is provisioned once with no company
+membership or employee code. It starts with an empty private text CV,
+saves and reads the chosen text using the exact staged SQL, and verifies
+the public projection remains empty. Profile columns are a synthetic
+projection. This is not hosted signup or an image/PDF or invitation test.
