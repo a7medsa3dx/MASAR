@@ -145,6 +145,12 @@ jobs:
         run: |
           docker exec ${{ job.services.postgres.id }} createdb -U postgres attendancefixture
           deno run --allow-env --allow-net=127.0.0.1:5432 --allow-read scripts/check-attendance-tenant-postgres.mjs
+      - name: Native company commission calculations
+        env:
+          TEAMHUB_OPERATIONAL_DATABASE_URL: postgres://postgres:fixture-only-password@127.0.0.1:5432/commissionfixture?sslmode=disable
+        run: |
+          docker exec ${{ job.services.postgres.id }} createdb -U postgres commissionfixture
+          deno run --allow-env --allow-net=127.0.0.1:5432 --allow-read scripts/check-company-commissions-postgres.mjs
       - name: Cleanup
         if: always()
         run: docker rm -f fixture-auth || true
