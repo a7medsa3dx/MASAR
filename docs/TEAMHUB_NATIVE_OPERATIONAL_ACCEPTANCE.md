@@ -100,3 +100,20 @@ duplicate first submission, revision conflicts, a same-value no-op, and
 read-back of each company's report. The fixture does not add production
 grants or verify existing hosted hooks; this particular HTTP scenario
 does not submit customer contacts or verify live report deductions.
+
+## Representative legacy upgrade rehearsal
+
+The native fixture covers the exact workspace foundation and operational
+backfill drafts over 52 synthetic legacy tables. It demonstrates that a
+missing/ambiguous legacy workspace or missing table aborts without partial
+tenant columns, settings or membership edits. The successful pass keeps row
+contents and any pre-existing company IDs; a replay does not replace
+operator-reviewed workspace settings. Both legacy import steps refuse to
+re-run after another company has active memberships.
+
+It also verifies that the composite foreign-key draft rolls back when an
+existing parent/membership link is inconsistent or the expected catalog
+inventory does not match this smaller synthetic schema. This does not
+certify the full deployed foreign-key inventory or provide a production
+rollback or backup. Compatibility defaults must be removed in a separately
+reviewed multi-company cutover after the old writers have been replaced.

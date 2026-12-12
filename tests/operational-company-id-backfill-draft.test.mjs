@@ -42,7 +42,7 @@ test("every operational table receives company_id, a temporary legacy default, N
 
 test("backfill fails closed unless the legacy company is resolved from the singleton settings row", () => {
   assert.match(sql, /join public\.company_settings cs[\s\S]*c\.name = coalesce/i);
-  assert.match(sql, /if v_legacy_company_id is null then[\s\S]*raise exception/i);
+  assert.match(sql, /into strict v_legacy_company_id[\s\S]*when no_data_found or too_many_rows[\s\S]*raise exception/i);
   assert.match(sql, /set company_id = \$1 where company_id is null/i);
 });
 
@@ -52,7 +52,7 @@ test("company-keyed workspace settings preserve attendance and deduction configu
     assert.match(sql, new RegExp(field));
   }
   assert.match(sql, /left join public\.attendance_deduction_settings/i);
-  assert.match(sql, /join lateral \([\s\S]*order by created_at, id[\s\S]*limit 1/i);
+  assert.match(sql, /on conflict \(company_id\) do nothing/i);
   assert.match(sql, /left join public\.daily_report_deduction_settings/i);
   assert.match(sql, /alter table public\.company_workspace_settings enable row level security/i);
 });

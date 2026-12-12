@@ -63,6 +63,8 @@ create unique index if not exists company_memberships_company_employee_code_uidx
 create index if not exists company_memberships_user_status_idx
   on public.company_memberships (user_id, status);
 
+lock table public.companies, public.company_settings, public.company_memberships in share row exclusive mode;
+
 -- Backfill exactly one workspace from the existing singleton company settings row.
 -- No profile, operational row, or existing foreign key is deleted or rewritten.
 insert into public.companies (name, slug, status, created_by)
@@ -77,6 +79,21 @@ select
 from public.company_settings cs
 where cs.id is true
 on conflict (slug) do nothing;
+
+-- Do not attach legacy profiles to an arbitrary same-named workspace.
+do $verify_legacy_workspace$
+begin
+  if (select count(*) from public.companies c join public.company_settings cs
+      on cs.id is true and c.name=coalesce(nullif(btrim(cs.company_name),''),'Existing Workspace'))<>1 then
+    raise exception 'Legacy workspace is missing or ambiguous. Resolve the workspace mapping before retrying.';
+  end if;
+  if exists(select 1 from public.company_memberships m join public.companies c on c.id=m.company_id
+    cross join public.company_settings cs where cs.id is true and m.status='active'
+      and c.name<>coalesce(nullif(btrim(cs.company_name),''),'Existing Workspace')) then
+    raise exception 'Legacy membership import is not allowed after another workspace has active members.';
+  end if;
+end
+$verify_legacy_workspace$;
 
 -- Preserve legacy profile IDs and map role into the first workspace. The old `profiles.active`
 -- flag maps to GLOBAL account_status only; it must not erase the company membership.
@@ -104,8 +121,6 @@ cross join lateral (
   join public.company_settings cs
     on cs.id is true
    and c0.name = coalesce(nullif(btrim(cs.company_name), ''), 'Existing Workspace')
-  order by c0.created_at, c0.id
-  limit 1
 ) c
 where nullif(btrim(p.employee_code), '') is not null
   and lower(btrim(coalesce(p.role, ''))) in ('owner','admin','manager','team_leader','employee','member')
