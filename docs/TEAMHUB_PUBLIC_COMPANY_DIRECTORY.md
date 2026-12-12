@@ -17,3 +17,16 @@ route to allow anonymous calls only for isolated acceptance of this read;
 no hosted gateway settings have been provisioned or verified.
 Browser test uses the real page and Edge handler with a synthetic adapter,
 separate from tests of the actual local SQL and its grants.
+
+### Publication editor service draft
+
+Apply `20261212_company_public_page_editor.sql.draft` after the read-only
+directory draft. The separate editor service uses the same exact staging
+origin and requires `TENANT_COMPANY_PUBLIC_PAGE_EDITOR_ENABLED=true`.
+It verifies the signed-in, verified account and its existing MFA, then the
+database checks the exact active company owner/admin in the same transaction
+as the mutation. There is no direct client execute grant. Editor actions are
+get, save hidden text, publish an exact reviewed revision, and hide an exact
+revision. Hide before editing a published page; revision conflicts require a
+reload. Each mutation records the actor and timestamp privately. Logo editing,
+browser controls, recruitment and hosted gateway acceptance are not included.
