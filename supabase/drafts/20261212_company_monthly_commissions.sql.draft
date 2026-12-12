@@ -63,17 +63,24 @@ begin
    coalesce(s.triple_zero_sales,0)::numeric triple_zero_sales,
    t.tier1_min_target_percent,t.tier1_total_sales_rate,t.tier2_min_target_percent,
    t.tier2_triple_zero_rate,t.tier2_plus_rate,
-   private.get_company_commission_setting(p_company_id,p.id,'commission_rate',d.settings_date,'null'::jsonb) commission_rate_override,
+   case when policy_mode='legacy' then
+     private.get_company_commission_setting(p_company_id,p.id,'commission_rate',d.settings_date,'null'::jsonb)
+     else null end commission_rate_override,
    case when private.company_module_enabled(p_company_id,'targets') and coalesce((private.get_company_commission_setting(p_company_id,p.id,'sales_target_enabled',d.settings_date,'true'::jsonb)#>>'{}')::boolean,true)
              and mt.target_amount>0
         then (coalesce(s.total_sales,0)/mt.target_amount*100)::numeric else null end achievement
   from public.profiles p join public.company_memberships m on m.user_id=p.id and m.company_id=p_company_id and m.status='active' cross join month_dates d
   left join public.monthly_employee_targets mt on mt.company_id=p_company_id and mt.employee_id=p.id and mt.month_start=d.start_date
-  left join public.employee_employment_terms t on t.company_id=p_company_id and t.employee_id=p.id and t.status='published'
+  left join public.employee_employment_terms t on policy_mode='legacy' and t.company_id=p_company_id
+    and t.employee_id=p.id and t.status='published'
   left join sales_summary s on s.employee_id=p.id
   where p.active=true and p.account_status='active' and m.role<>'owner'
  )
- select e.id,e.full_name,e.monthly_target,e.total_sales,e.plus_sales,e.triple_zero_sales,
+ -- Legacy buckets stay available to explicitly migrated legacy policy only.
+ -- All companies still get their complete sales total, whatever sale types they use.
+ select e.id,e.full_name,e.monthly_target,e.total_sales,
+  case when policy_mode='legacy' then e.plus_sales else null end,
+  case when policy_mode='legacy' then e.triple_zero_sales else null end,
   round(e.achievement,2),
   round(case
    when not private.company_module_enabled(p_company_id,'commissions') then null

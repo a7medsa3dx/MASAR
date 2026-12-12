@@ -61,6 +61,8 @@ try {
  assert.equal(salesOnly.achievement_percent,null);
  assert.equal(salesOnly.commission_amount,null);
  assert.equal(salesOnly.commission_tier,null);
+ assert.equal(salesOnly.plus_sales,null);
+ assert.equal(salesOnly.triple_zero_sales,null);
  await db.query("select public.set_company_module($1,'targets',true)",[a]);
  const targetOnly=(await query()).rows.find(x=>x.employee_id===actor);
  assert.equal(Number(targetOnly.monthly_target),100000);
@@ -72,7 +74,10 @@ try {
  assert.equal((await query()).rows.find(x=>x.employee_id===actor).commission_amount,null);
  await assert.rejects(db.query("select public.set_company_commission_policy($1,'2026-11-01','legacy',null)",[a]),{code:"22023"});
  await db.query("select public.set_company_commission_policy($1,'2026-11-01','flat',2)",[a]);
- assert.equal(Number((await query()).rows.find(x=>x.employee_id===actor).commission_amount),1400);
+ const configured=(await query()).rows.find(x=>x.employee_id===actor);
+ assert.equal(Number(configured.commission_amount),1400);
+ assert.equal(configured.plus_sales,null);
+ assert.equal(configured.triple_zero_sales,null);
  await assert.rejects(db.query("select public.set_company_commission_policy($1,'2026-11-01','flat',3)",[a]),{code:"23505"});
  await assert.rejects(db.query("select public.set_company_commission_policy($1,'2026-11-01','flat',3)",[b]),{code:"42501"});
  await db.query("reset role");
@@ -80,7 +85,8 @@ try {
  await db.query("update public.company_commission_policies set mode='legacy',rate=null where company_id=$1",[a]);
  await db.query("set role authenticated");
  const rows=(await query()).rows; const employee=rows.find(x=>x.employee_id===actor);
- assert.ok(employee);assert.equal(Number(employee.total_sales),70000);assert.equal(Number(employee.monthly_target),100000);assert.equal(Number(employee.commission_amount),350);
+ assert.ok(employee);assert.equal(Number(employee.plus_sales),70000);
+ assert.equal(Number(employee.triple_zero_sales),0);assert.equal(Number(employee.total_sales),70000);assert.equal(Number(employee.monthly_target),100000);assert.equal(Number(employee.commission_amount),350);
  await assert.rejects(db.query("select * from public.get_company_monthly_commissions($1,'2026-11-01')",[b]));
  await db.query("reset role");
  await db.query("update sales_transactions set amount=60000 where company_id=$1",[a]);
@@ -103,5 +109,23 @@ try {
  await db.query("reset role");
  await db.query("select set_config('fixture.actor',$1,false)",[actor]);
  await db.query("set role authenticated");await assert.rejects(query());
- console.log("Company commission isolation, threshold, override and authorization passed");
+ await db.query("reset role");
+ const secondAdmin="00000000-0000-4000-8000-000000000005";
+ await db.query("insert into profiles values ($1,true,'active','Other Company Admin')",[secondAdmin]);
+ await db.query("insert into company_memberships values ($1,$2,'active','owner')",[b,secondAdmin]);
+ await db.query("update sales_transactions set amount=2400,sale_type='custom_installment' where company_id=$1",[b]);
+ // A custom-type company is not coupled to the first company's legacy rates or contract.
+ await db.query("select set_config('fixture.actor',$1,false)",[secondAdmin]);
+ await db.query("set role authenticated");
+ for (const module of ["sales","commissions"]) await db.query("select public.set_company_module($1,$2,true)",[b,module]);
+ await db.query("select public.set_company_commission_policy($1,'2026-11-01','flat',3)",[b]);
+ const custom=(await db.query("select * from public.get_company_monthly_commissions($1,'2026-11-01')",[b])).rows.find(x=>x.employee_id===actor);
+ assert.equal(Number(custom.total_sales),2400);
+ assert.equal(Number(custom.commission_amount),72);
+ assert.equal(custom.monthly_target,null);
+ assert.equal(custom.achievement_percent,null);
+ assert.equal(custom.plus_sales,null);
+ assert.equal(custom.triple_zero_sales,null);
+ await assert.rejects(query());
+ console.log("Company commission isolation, custom sales types with independent flat policy, legacy thresholds and override, and authorization passed");
 } finally {await db.end();}
