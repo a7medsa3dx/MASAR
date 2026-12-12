@@ -15,13 +15,13 @@ try {
     create function auth.uid() returns uuid language sql stable as
       $$ select nullif(current_setting('fixture.actor',true),'')::uuid $$;
     create table companies (id uuid primary key,status text);
-    create table profiles (id uuid primary key,account_status text);
+    create table profiles (id uuid primary key,account_status text,active boolean not null default true);
     create table company_memberships (company_id uuid,user_id uuid,status text,role text);
     create table master_customers (company_id uuid,id integer primary key,phone text, notes text);
     create table application_types (id integer primary key,name text);
     create table master_customer_apps (company_id uuid,master_customer_id integer,application_type_id integer,amount numeric);
     insert into companies values ('${a}','active'),('${b}','active');
-    insert into profiles values ('${aOwner}','active'),('${bAdmin}','active'),('${member}','active');
+    insert into profiles (id,account_status) values ('${aOwner}','active'),('${bAdmin}','active'),('${member}','active');
     insert into company_memberships values ('${a}','${aOwner}','active','owner'),('${b}','${bAdmin}','active','admin'),
       ('${a}','${member}','active','member');
     insert into master_customers values ('${a}',1,'demo0001','private'),('${a}',2,'demo0002','private'),
@@ -98,7 +98,7 @@ try {
   assert.deepEqual(await executed(member,"2026-12-01"),[]);
   await assert.rejects(executed(null,"2026-12-01","anon"),{code:"42501"});
   await db.exec(`
-    alter table public.profiles add column active boolean default true, add column full_name text;
+    alter table public.profiles add column full_name text;
     alter table public.company_memberships add column display_name text;
     alter table public.employee_sale_requests add column sale_date date, add column sale_type text,
       add column amount numeric, add column customer_phone text, add column manager_comment text;
