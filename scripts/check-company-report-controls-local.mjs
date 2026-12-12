@@ -21,7 +21,7 @@ try {
     create table public.profiles (id uuid primary key, role text not null, active boolean not null,
       employee_code text, full_name text, job_title text, created_at timestamptz not null default now());
     insert into public.company_settings values (true,'North Test');
-    insert into public.profiles (id,role,active) values ('${northOwner}','owner',true),('${northMember}','employee',true);
+    insert into public.profiles (id,role,active,employee_code) values ('${northOwner}','owner',true,'ADMIN001'),('${northMember}','employee',true,'EMP001');
   `);
   await db.exec(await draft("20261205_workspace_membership_foundation"));
   const [{id:north}] = (await db.query("select id from public.companies where slug='north-test'")).rows;
