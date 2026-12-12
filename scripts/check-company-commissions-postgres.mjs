@@ -52,6 +52,17 @@ try {
  await db.query("select set_config('fixture.actor','00000000-0000-4000-8000-000000000004',false)");
  await db.query("set role authenticated");
  const query=()=>db.query("select * from public.get_company_monthly_commissions($1,'2026-11-01')",[a]);
+ const salesOnly=(await query()).rows.find(x=>x.employee_id===actor);
+ assert.equal(Number(salesOnly.total_sales),70000);
+ assert.equal(salesOnly.monthly_target,null);
+ assert.equal(salesOnly.achievement_percent,null);
+ assert.equal(salesOnly.commission_amount,null);
+ assert.equal(salesOnly.commission_tier,null);
+ await db.query("select public.set_company_module($1,'targets',true)",[a]);
+ const targetOnly=(await query()).rows.find(x=>x.employee_id===actor);
+ assert.equal(Number(targetOnly.monthly_target),100000);
+ assert.equal(targetOnly.commission_amount,null);
+ await db.query("select public.set_company_module($1,'commissions',true)",[a]);
  const rows=(await query()).rows; const employee=rows.find(x=>x.employee_id===actor);
  assert.ok(employee);assert.equal(Number(employee.total_sales),70000);assert.equal(Number(employee.monthly_target),100000);assert.equal(Number(employee.commission_amount),350);
  await assert.rejects(db.query("select * from public.get_company_monthly_commissions($1,'2026-11-01')",[b]));
