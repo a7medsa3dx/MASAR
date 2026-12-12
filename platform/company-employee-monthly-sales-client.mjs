@@ -4,6 +4,7 @@ const MONTH=/^(?:20\d\d)-(?:0[1-9]|1[0-2])$/;
 const DECIMAL=/^-?\d{1,26}(?:\.\d{1,8})?$/;
 const COUNT=/^(?:0|[1-9]\d{0,18})$/;
 const decimal=value=>typeof value==="string"&&DECIMAL.test(value);
+export class EmployeeSalesModuleDisabled extends Error {}
 
 export async function loadCompanyEmployeeMonthlySales({supabase,provider,employeeId,month,current=()=>true}){
   if(typeof month!=="string"||!MONTH.test(month))throw new Error("Select a valid sales month.");
@@ -25,7 +26,9 @@ export async function loadCompanyEmployeeMonthlySales({supabase,provider,employe
   if(!before||!still())return null;
   const month_start=month+"-01";
   const {data,error}=await supabase.rpc("get_company_employee_monthly_sales",{p_company_id:scope.companyId,p_month_start:month_start});
-  if(!still()||!await checkSession()||!still())return null;
+  if(!still()||(await checkSession())?.access_token!==before.access_token||!still())return null;
+  if(error?.code==="PT403"&&error.message==="Company sales module disabled")
+    throw new EmployeeSalesModuleDisabled("Company sales module disabled");
   const row=data?.[0];
   if(error||!Array.isArray(data)||data.length!==1||row?.company_id!==scope.companyId||row.employee_id!==scope.employeeId||
     row.month_start!==month_start||!decimal(row.plus_sales)||!decimal(row.triple_zero_sales)||!decimal(row.total_sales)||

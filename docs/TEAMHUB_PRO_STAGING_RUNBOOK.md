@@ -1005,3 +1005,15 @@ the net correction. Retrying the exact request produces the same receipt; change
 details or a correction making the total negative are rejected. No API role has
 execution or direct ledger access in the draft. No legacy-company policy, payment,
 or automatic recalculation changes.
+
+### Employee monthly sales opt-in
+
+Apply the staged `20261212_company_enabled_modules.sql.draft` before
+`20261211_company_employee_monthly_sales.sql.draft`; the latter checks its
+dependency explicitly. The member-only employee read first verifies actor
+and company scope, then requires Sales enabled for that company. Targets and
+achievement stay hidden when company Targets is off, even if a previous
+individual target row exists. Commissions are independent and never returned
+by this read. Existing sales type labels and legacy routes do not change.
+The draft still grants no API role access to this read path; test and approve
+the isolated activation and legacy company flags before any cutover.

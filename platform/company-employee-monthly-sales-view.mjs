@@ -1,5 +1,5 @@
 import {captureCompanyAttendanceScope} from "./company-attendance-client.mjs";
-import {loadCompanyEmployeeMonthlySales} from "./company-employee-monthly-sales-client.mjs";
+import {EmployeeSalesModuleDisabled,loadCompanyEmployeeMonthlySales} from "./company-employee-monthly-sales-client.mjs";
 import {COMPANY_SALES_MONTHS} from "./company-sales-performance-client.mjs";
 
 const EVENT="teamhub:company-context-change";
@@ -75,8 +75,10 @@ export function installCompanyEmployeeMonthlySales({windowRef=globalThis.window,
     try{
       const row=await loadCompanyEmployeeMonthlySales({supabase,provider,employeeId:actor,month,current});
       if(current()&&row?.isCurrent())summary(row);
-    }catch{
-      if(current())status.textContent=tr("تعذر تحميل ملخص المبيعات للشركة دي.","Could not load the sales summary for this workspace.");
+    }catch(error){
+      if(current())status.textContent=error instanceof EmployeeSalesModuleDisabled
+        ?tr("المبيعات مش مفعّلة للشركة دي.","Sales is disabled for this company.")
+        :tr("تعذر تحميل ملخص المبيعات للشركة دي.","Could not load the sales summary for this workspace.");
     }finally{if(current())reload.disabled=false;}
   }
   function sync(){

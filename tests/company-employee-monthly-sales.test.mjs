@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {loadCompanyEmployeeMonthlySales} from "../platform/company-employee-monthly-sales-client.mjs";
+import {EmployeeSalesModuleDisabled,loadCompanyEmployeeMonthlySales} from "../platform/company-employee-monthly-sales-client.mjs";
 
 const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const [north,south,employee,other]=[1,2,3,4].map(id);
@@ -46,4 +46,16 @@ test("rejects hidden or missing target inconsistencies",async()=>{
   await assert.rejects(loadCompanyEmployeeMonthlySales(t.fetch),/do not match/);
   t.row.target_amount=t.row.achievement_percentage=null;
   assert.equal((await loadCompanyEmployeeMonthlySales(t.fetch)).target_amount,null);
+});
+
+
+test("shows a scoped module-off reason without mistaking access denial or stale results for disabled sales",async()=>{
+  const t=setup();
+  const disabled={error:{code:"PT403",message:"Company sales module disabled"}};
+  t.queue(()=>disabled);
+  await assert.rejects(loadCompanyEmployeeMonthlySales(t.fetch),EmployeeSalesModuleDisabled);
+  t.queue(()=>({error:{code:"42501",message:"Employee sales are not available in this company"}}));
+  await assert.rejects(loadCompanyEmployeeMonthlySales(t.fetch),error=>!(error instanceof EmployeeSalesModuleDisabled));
+  t.queue(()=>{t.setCompany(south);return disabled;});
+  assert.equal(await loadCompanyEmployeeMonthlySales(t.fetch),null);
 });

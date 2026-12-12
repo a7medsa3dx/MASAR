@@ -158,7 +158,18 @@ try {
       (${c(north)},${c(shared)},'sales_target_enabled','false','2027-05-14');
   `);
   const monthly=await readFile(new URL("../supabase/drafts/20261211_company_employee_monthly_sales.sql.draft",import.meta.url),"utf8");
+  const modules=await readFile(new URL("../supabase/drafts/20261212_company_enabled_modules.sql.draft",import.meta.url),"utf8");
+  await assert.rejects(db.exec(monthly),/company enabled modules draft/);
+  await db.exec("rollback");
+  await db.exec(modules);
   await db.exec(monthly);await db.exec(monthly);
+  const flags=async(actor,company,key,enabled)=>{
+    await as(actor);
+    try{await db.query("select public.set_company_module($1,$2,$3)",[company,key,enabled]);}
+    finally{await db.exec("reset role");}
+  };
+  await flags(northOwner,north,"sales",true);
+  await flags(northOwner,north,"targets",true);
   const sig="public.get_company_employee_monthly_sales(uuid,date)",core="private.read_company_employee_monthly_sales(uuid,date)";
   for(const role of ["anon","authenticated","service_role"]){
     const {rows:[row]}=await db.query("select has_function_privilege($1,$2,'execute') a,has_function_privilege($1,$3,'execute') b",
@@ -180,9 +191,23 @@ try {
   assert.deepEqual(await own(shared,north,"2026-12-01"),expected(north,shared,"2026-12-01",{
     plus_sales:"100",triple_zero_sales:"60",plus_count:"1",triple_zero_count:"1",total_sales:"160",target_amount:"200",achievement_percentage:"80.00",
   }));
-  assert.deepEqual(await own(shared,south,"2026-12-01"),expected(south,shared,"2026-12-01",{
-    triple_zero_sales:"9999",triple_zero_count:"1",total_sales:"9999",target_amount:"10000",achievement_percentage:"99.99",
-  }));
+  await assert.rejects(own(shared,south,"2026-12-01"),{code:"PT403"});
+  await assert.rejects(own(northStaff,south,"2026-12-01"),{code:"42501"});
+  await flags(southOwner,south,"targets",true);
+  await assert.rejects(own(shared,south,"2026-12-01"),{code:"PT403"});
+  await flags(southOwner,south,"targets",false);
+  await flags(southOwner,south,"sales",true);
+  const salesOnly=expected(south,shared,"2026-12-01",{
+    triple_zero_sales:"9999",triple_zero_count:"1",total_sales:"9999",target_enabled:false,
+  });
+  assert.deepEqual(await own(shared,south,"2026-12-01"),salesOnly);
+  await flags(southOwner,south,"commissions",true);
+  assert.deepEqual(await own(shared,south,"2026-12-01"),salesOnly);
+  await flags(southOwner,south,"targets",true);
+  assert.deepEqual(await own(shared,south,"2026-12-01"),{...salesOnly,
+    target_enabled:true,target_amount:"10000",achievement_percentage:"99.99"});
+  await flags(southOwner,south,"sales",false);
+  await assert.rejects(own(shared,south,"2026-12-01"),{code:"PT403"});
   assert.deepEqual(await own(shared,north,"2027-03-01"),expected(north,shared,"2027-03-01",{plus_sales:"90",plus_count:"1",total_sales:"90"}));
   assert.deepEqual(await own(shared,north,"2027-05-01"),expected(north,shared,"2027-05-01",
     {plus_sales:"100",plus_count:"1",total_sales:"100",target_enabled:false}));
@@ -196,7 +221,7 @@ try {
   await assert.rejects(own(shared,north,"2026-12-02"),{code:"22023"});
   await db.query("update companies set status='suspended' where id=$1",[north]);
   await assert.rejects(own(shared,north,"2026-12-01"),{code:"42501"});
-  console.log("Employee month summary: only verified actor and requested company/month; zero-sale and disabled target cases; no commission or customer fields.");
+  console.log("Employee month summary: only verified actor and requested company/month; sales-module gate before lookup, independent targets, and zero sales when enabled; no commission or customer fields.");
   console.log("Verified sales-only, employee-target-only, existing company-target and independent two-company reporting and read-only sales history fixtures.");
 } finally {
   await db.close();
