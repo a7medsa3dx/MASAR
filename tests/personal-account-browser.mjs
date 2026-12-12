@@ -10,7 +10,7 @@ const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIG
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
 const settings={appOrigin,backendOrigin,publishableKey:"sb_publishable_synthetic_personal_browser_fixture"};
-const off=join(artifacts,"off"),on=join(artifacts,"on");
+const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies");
 const sdkUrl="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 const sdk=`
 export function createClient(url,key,{auth}){
@@ -41,6 +41,25 @@ export function createClient(url,key,{auth}){
       return {data:{session}};
     },
     async signOut(){sessionStorage.removeItem("fixture-session");session=null;subscribed("SIGNED_OUT",null);return {};},
+  }, from(table){
+    if(table!=="company_memberships")throw new Error("Unexpected table: "+table);
+    fixtureCalls.push(["workspace-list"]);
+    const filters=[];
+    return {
+      select(fields){if(fields!=="companies!inner(id,name)")throw new Error("Unexpected projection");return this;},
+      eq(key,value){filters.push([key,value]);return this;},
+      order(key){if(key!=="company_id")throw new Error("Unexpected ordering");return this;},
+      async limit(value){
+        if(value!==101||JSON.stringify(filters)!==JSON.stringify([["user_id",userId],["status","active"],["companies.status","active"]]))
+          throw new Error("Unexpected workspace scope");
+        if(window.fixtureDelay)await window.fixtureDelay;
+        if(window.fixtureDeny)return {error:{code:"42501"}};
+        const data=sessionStorage.getItem("fixture-joined") ? [2,3].map((i)=>({
+          companies:{id:"00000000-0000-4000-8000-00000000000"+i,name:"Fixture company "+i},
+        })):[];
+        return {data};
+      },
+    };
   }, functions:{
     async invoke(name,{body,headers}){
       fixtureCalls.push([name,body.action??"verify",headers.Authorization]);
@@ -67,6 +86,7 @@ export function createClient(url,key,{auth}){
         if(body.action==="save"||body.action==="get")return {data:{success:true,profile:current}};
       }
       if(name==="company-invitations"&&body.action==="accept"&&body.token==="a".repeat(64)){
+        sessionStorage.setItem("fixture-joined","true");
         return {data:{success:true,membership:{company_id:"00000000-0000-4000-8000-000000000002",role:"member",team_id:null,status:"accepted"}}};
       }
       throw new Error("Unexpected synthetic request: "+name);
@@ -83,20 +103,21 @@ try{
   await buildStagingPreview({outDir:on,personalSignupEnabled:true,...settings});
   assert.match(await readFile(join(on,"index.html"),"utf8"),/href="\/personal"/);
   assert.match(await readFile(join(on,"_redirects"),"utf8"),/\/personal\/confirm \/personal.html 200/);
+  await buildStagingPreview({outDir:withCompanies,personalSignupEnabled:true,personalWorkspaceListEnabled:true,...settings});
   browser=await chromium.launch({executablePath:process.env.TEAMHUB_CHROMIUM??"/usr/bin/chromium",
     args:["--no-sandbox","--disable-background-networking"]});
   const context=await browser.newContext({serviceWorkers:"block"});
-  let requests=0;
+  let requests=0,artifact=on;
   await context.route("**/*",async route=>{
     const url=new URL(route.request().url());
     if(url.href===sdkUrl){requests++;return route.fulfill({contentType:"text/javascript",body:sdk,
       headers:{"Access-Control-Allow-Origin":appOrigin}});}
     if(url.origin!==appOrigin)return route.abort();
     if(/^\/personal(?:\/confirm)?$/.test(url.pathname)){
-      return route.fulfill({contentType:"text/html",body:await readFile(join(on,"personal.html"),"utf8")});
+      return route.fulfill({contentType:"text/html",body:await readFile(join(artifact,"personal.html"),"utf8")});
     }
     if(!/^\/platform\/[a-z-]+\.mjs$/.test(url.pathname))return route.abort();
-    return route.fulfill({contentType:"text/javascript",body:await readFile(join(on,url.pathname.slice(1)),"utf8")});
+    return route.fulfill({contentType:"text/javascript",body:await readFile(join(artifact,url.pathname.slice(1)),"utf8")});
   });
   await context.routeWebSocket("**/*",socket=>socket.close());
   const page=await context.newPage();
@@ -155,16 +176,33 @@ try{
   assert.notEqual(await page.evaluate(()=>localStorage.getItem("fixture-image")),firstPhoto);
   assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem("fixture-cv")).public_fields),[]);
 
+  assert.equal(await page.getByRole("heading",{name:"شركاتي",exact:true}).count(),0);
+  artifact=withCompanies;
+  await page.reload();
+  await page.getByText("لسه مش عضو في أي شركة نشطة.",{exact:true}).waitFor();
   await page.getByLabel("رابط الدعوة",{exact:true}).fill(appOrigin+"/invite?token="+"a".repeat(64));
   await page.getByRole("button",{name:"اقبل الدعوة",exact:true}).click();
   await page.getByText("الدعوة اتقبلت على نفس حسابك.",{exact:true}).waitFor();
-  assert.deepEqual((await page.evaluate(()=>window.fixtureCalls)).at(-1),["company-invitations","accept",sameUser]);
+  await page.getByText("Fixture company 2",{exact:true}).waitFor();
+  await page.getByText("Fixture company 3",{exact:true}).waitFor();
+  assert.deepEqual((await page.evaluate(()=>window.fixtureCalls)).slice(-2),[["company-invitations","accept",sameUser],["workspace-list"]]);
   assert.equal(await page.getByLabel("رابط الدعوة",{exact:true}).inputValue(),"");
+  await page.evaluate(()=>{window.fixtureDeny=true;});
+  await page.getByRole("button",{name:"حدّث القائمة",exact:true}).click();
+  await page.getByText("مقدرناش نحمّل شركاتك.",{exact:false}).waitFor();
+  assert.equal(await page.getByText("Fixture company 2",{exact:true}).count(),0);
+  await page.evaluate(()=>{window.fixtureDeny=false;window.fixtureDelay=new Promise(done=>window.fixtureRelease=done);});
+  await page.getByRole("button",{name:"حدّث القائمة",exact:true}).click();
+  await page.getByText("بنحمّل شركاتك…",{exact:true}).waitFor();
+  await page.waitForFunction(()=>window.fixtureCalls.filter(([name])=>name==="workspace-list").length===4);
   await page.getByRole("button",{name:"تسجيل الخروج",exact:true}).click();
+  await page.evaluate(()=>window.fixtureRelease());
   await page.getByRole("button",{name:"سجّل دخول",exact:true}).waitFor();
   assert.equal(await page.getByRole("heading",{name:"السيرة المهنية"}).count(),0);
+  assert.equal(await page.getByRole("heading",{name:"شركاتي",exact:true}).count(),0);
+  assert.equal(await page.getByText("Fixture company 3",{exact:true}).count(),0);
   assert.ok(requests>0);
-  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, and same-session invitation passed in isolated Chromium.");
+  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, and opt-in read-only workspace list passed in isolated Chromium.");
 }finally{
   await browser?.close();
   await rm(artifacts,{force:true,recursive:true});

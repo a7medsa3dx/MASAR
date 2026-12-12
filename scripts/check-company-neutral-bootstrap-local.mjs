@@ -5,7 +5,7 @@ import {pathToFileURL} from "node:url";
 const {PGlite}=await import(process.env.TEAMHUB_PGLITE_MODULE?
   pathToFileURL(process.env.TEAMHUB_PGLITE_MODULE).href:"@electric-sql/pglite");
 const db=new PGlite();
-const [legacy,independent,inactive]=[1,2,3].map(i=>"00000000-0000-4000-8000-00000000000"+i);
+const [legacy,independent,inactive,unaffiliated]=[1,2,3,4].map(i=>"00000000-0000-4000-8000-00000000000"+i);
 const bootstrap=(actor,name,slug)=>db.query("select public.create_company_workspace($1,$2,$3,null) as receipt",[actor,name,slug]);
 const draft=n=>readFile(new URL("../supabase/drafts/"+n+".sql.draft",import.meta.url),"utf8");
 try {
@@ -21,7 +21,8 @@ try {
       allowed_radius_m int,grace_minutes int,break_minutes int,timezone text,work_start time,work_end time,
       manager_logo_url text,employee_logo_url text);
     insert into public.profiles(id,role,active,employee_code) values
-      ('${legacy}','owner',true,'FIXTURE-ADMIN'),('${independent}',null,true,null),('${inactive}',null,false,null);
+      ('${legacy}','owner',true,'FIXTURE-ADMIN'),('${independent}',null,true,null),('${inactive}',null,false,null),
+      ('${unaffiliated}',null,true,null);
     insert into public.company_settings values
       (true,'Legacy Fixture','Fixture old site',30,31,180,25,47,'Africa/Cairo','11:00','21:00',null,null);
   `);
@@ -62,5 +63,29 @@ try {
   assert.deepEqual((await db.query("select id from public.companies")).rows,[{id:company.id}]);
   assert.deepEqual((await db.query("select company_id from public.company_workspace_settings")).rows,[{company_id:company.id}]);
   await db.exec("reset role");
+  // Match the personal preview projection and filters under the actual two-table RLS.
+  const visibleNames=(userId)=>db.query(`select c.id,c.name from public.company_memberships m
+    inner join public.companies c on c.id=m.company_id where
+    m.user_id=$1 and m.status='active' and c.status='active' order by m.company_id limit 101`,[userId]);
+  const signedIn=async (actor,check)=>{
+    await db.query("select set_config('fixture.actor',$1,false)",[actor]);
+    await db.exec("set role authenticated");
+    try {await check();}finally{await db.exec("reset role");}
+  };
+  await signedIn(independent,async()=>{
+    assert.deepEqual((await visibleNames(independent)).rows,[{id:company.id,name:"Independent Fixture"}]);
+    assert.deepEqual((await visibleNames(legacy)).rows,[]);
+  });
+  await signedIn(unaffiliated,async()=>assert.deepEqual((await visibleNames(unaffiliated)).rows,[]));
+  await signedIn(inactive,async()=>assert.deepEqual((await visibleNames(inactive)).rows,[]));
+  await db.query("insert into public.company_memberships(company_id,user_id,role,status) values($1,$2,'member','active')",[legacyId,independent]);
+  await signedIn(independent,async()=>{
+    assert.deepEqual((await visibleNames(independent)).rows.map(row=>row.name).sort(),["Independent Fixture","Legacy Fixture"]);
+  });
+  await db.query("update public.company_memberships set status='suspended' where company_id=$1 and user_id=$2",[legacyId,independent]);
+  await signedIn(independent,async()=>{
+    assert.deepEqual((await visibleNames(independent)).rows,[{id:company.id,name:"Independent Fixture"}]);
+  });
+  console.log("Personal workspace projection: zero, two, other account and suspended memberships checked against actual local RLS.");
   console.log("Independent neutral workspace: atomic owner only in new company, no copied deductions or enabled modules, pre-existing workspace unchanged");
 }finally{await db.close();}

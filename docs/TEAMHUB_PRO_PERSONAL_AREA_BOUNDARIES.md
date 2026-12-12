@@ -124,3 +124,15 @@ persistence after invitation. Latest upstream efd7f31 adds pending invitation
 revocation and changes the invitation endpoint; include those changes in the
 isolated compatibility run before marking acceptance complete. The earlier
 fixture-schema acceptance above is historical, not a new test result.
+
+### Read-only company membership preview
+
+The isolated preview can opt in with both `TEAMHUB_PERSONAL_SIGNUP_CV_ENABLED=true`
+and `TEAMHUB_PERSONAL_WORKSPACE_LIST_ENABLED=true`. The list is off otherwise.
+It shows names from the verified account's active memberships in active companies.
+The existing memberships and companies SELECT policies remain the access boundary;
+the query requests only linked company IDs and names. It is not a public directory,
+does not create or switch memberships, and does not persist company details.
+A confirmed invitation refreshes the list; sign-out removes it immediately when the
+session ends. The membership query still needs isolated PostgREST acceptance before
+rollout; Chromium's synthetic API fixture and local SQL policy checks are separate.

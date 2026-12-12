@@ -13,7 +13,9 @@ export async function startPersonalAccount({
   const link=consumePersonalAccountLink(windowRef);
   const [{createClient},{mountPersonalCv}]=await Promise.all([loadSdk(),loadProfile()]);
   const supabase=createPersonalAccountClient(createClient,config.backendOrigin,config.publishableKey);
-  return mountPersonalAccountShell({root,windowRef,supabase,enabled:true,link,mountProfile:mountPersonalCv});
+  const list=config.workspaceListEnabled===true?await import("./personal-workspace-list.mjs"):null;
+  return mountPersonalAccountShell({root,windowRef,supabase,enabled:true,link,mountProfile:mountPersonalCv,
+    mountWorkspaceList:list?.mountPersonalWorkspaceList});
 }
 
 const configElement=globalThis.document?.getElementById("personal-account-config");
