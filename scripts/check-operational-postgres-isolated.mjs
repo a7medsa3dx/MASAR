@@ -63,9 +63,12 @@ try {
     if(result.status!==0)throw Error(script+" failed: "+(result.error?.code??result.signal??result.status));
   }
   const restBinary=process.env.TEAMHUB_TEST_POSTGREST_BINARY;
+  const authBinary=process.env.TEAMHUB_TEST_GOTRUE_BINARY;
+  if(authBinary&&!restBinary)throw Error("The Auth bridge requires the PostgREST fixture binary as well.");
   if(restBinary){
     const {checkAttendanceRest}=await import("./check-attendance-postgrest-fixture.mjs");
-    await checkAttendanceRest({binary:await realpath(restBinary),connected,loopbackPort,dbPort:port});
+    await checkAttendanceRest({binary:await realpath(restBinary),connected,loopbackPort,dbPort:port,
+      authBinary:authBinary?await realpath(authBinary):null,dbPassword:authBinary?password:undefined,scratchDir:dir});
   }
   // A physical copy inside the disposable cluster, not a production disaster-recovery drill.
   await connected("postgres",db=>db.query("create database attendance_snapshot template attendance"));

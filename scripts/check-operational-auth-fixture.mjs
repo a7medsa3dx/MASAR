@@ -1,0 +1,71 @@
+import assert from "node:assert/strict";
+import {spawn,spawnSync} from "node:child_process";
+import {randomBytes} from "node:crypto";
+import {once} from "node:events";
+import {dirname,join} from "node:path";
+import {setTimeout as delay} from "node:timers/promises";
+
+export async function issueFixtureEmployeeSessions({binary,connected,loopbackPort,dbPort,dbPassword,secret,scratchDir}){
+  const version=spawnSync(binary,["version"],{encoding:"utf8",timeout:5000,env:{}});
+  if(version.status!==0||version.stdout.trim()!=="v2.185.0")throw Error("Use the verified Supabase Auth v2.185.0 fixture binary.");
+  await connected("postgres",async db=>{
+    await db.query("create database teamhub_auth_http");
+    await db.query("create role postgres nologin");
+    await db.query("alter database teamhub_auth_http set search_path to auth, public");
+  });
+  await connected("teamhub_auth_http",db=>db.query("create schema auth"));
+  const port=await loopbackPort();
+  const origin="http://127.0.0.1:"+port;
+  const env={
+    GOTRUE_API_HOST:"127.0.0.1",GOTRUE_API_PORT:String(port),API_EXTERNAL_URL:origin,
+    GOTRUE_SITE_URL:origin,GOTRUE_DB_DRIVER:"postgres",
+    GOTRUE_DB_DATABASE_URL:"postgresql://fixture_operator:"+dbPassword+"@127.0.0.1:"+dbPort+"/teamhub_auth_http?sslmode=disable",
+    GOTRUE_DB_MIGRATIONS_PATH:join(dirname(binary),"migrations"),
+    GOTRUE_JWT_SECRET:secret,GOTRUE_JWT_EXP:"120",GOTRUE_JWT_DEFAULT_GROUP_NAME:"authenticated",
+    GOTRUE_EXTERNAL_EMAIL_ENABLED:"true",GOTRUE_MAILER_AUTOCONFIRM:"true",
+  };
+  const migration=spawnSync(binary,["migrate"],{cwd:scratchDir,env,encoding:"utf8",timeout:20000});
+  if(migration.status!==0)throw Error("Disposable Auth migration failed: "+migration.stderr.slice(-1600));
+  const auth=spawn(binary,["serve"],{cwd:scratchDir,env,stdio:["ignore","pipe","pipe"]});
+  let failure=null,output="";
+  auth.on("error",error=>{failure=error;});
+  for(const stream of [auth.stdout,auth.stderr])stream.setEncoding("utf8").on("data",line=>{output=(output+line).slice(-1500);});
+  const request=(path,{body,bearer}={})=>fetch(origin+path,{
+    method:body?"POST":"GET",redirect:"error",signal:AbortSignal.timeout(2500),
+    headers:{"Content-Type":"application/json",...(bearer?{Authorization:"Bearer "+bearer}:{})},
+    body:body?JSON.stringify(body):undefined,
+  });
+  try{
+    let ready=false;
+    for(let i=0;i<40;i++){
+      if(failure||auth.exitCode!==null)break;
+      try{if((await request("/health")).ok){ready=true;break;}}catch{ /* still starting */ }
+      await delay(200);
+    }
+    if(!ready)throw Error("Supabase Auth fixture did not start: "+(failure?.code??auth.exitCode??"timeout")+" "+output);
+    const sessions=[];
+    for(const area of ["north","south"]){
+      const email=area+"@fixture.example.com",password="Aa0!"+randomBytes(16).toString("hex");
+      const signup=await request("/signup",{body:{email,password}});
+      assert.ok(signup.ok,"Synthetic signup status "+signup.status);
+      const rejected=await request("/token?grant_type=password",{body:{email,password:password+"wrong"}});
+      assert.ok([400,401].includes(rejected.status));
+      const login=await request("/token?grant_type=password",{body:{email,password}});
+      assert.equal(login.status,200);
+      const {access_token,user}=await login.json();
+      assert.match(user.id,/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/);
+      assert.equal(user.email,email);
+      assert.equal(typeof access_token,"string");
+      const identity=await request("/user",{bearer:access_token});
+      assert.equal(identity.status,200);
+      assert.equal((await identity.json()).id,user.id);
+      sessions.push({userId:user.id,token:access_token});
+    }
+    assert.notEqual(sessions[0].userId,sessions[1].userId);
+    return sessions;
+  }finally{
+    if(auth.exitCode===null&&auth.signalCode===null&&!failure){
+      const done=once(auth,"exit");auth.kill();await done;
+    }
+  }
+}

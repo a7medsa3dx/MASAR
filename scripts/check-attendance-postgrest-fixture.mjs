@@ -6,15 +6,19 @@ import {setTimeout as delay} from "node:timers/promises";
 
 const north="00000000-0000-4000-8000-000000000001";
 const south="00000000-0000-4000-8000-000000000002";
-const employeeNorth="00000000-0000-4000-8000-000000000003";
-const employeeSouth="00000000-0000-4000-8000-000000000004";
+const fixtureNorth="00000000-0000-4000-8000-000000000003";
+const fixtureSouth="00000000-0000-4000-8000-000000000004";
 const database="attendance_http";
 
-export async function checkAttendanceRest({binary,connected,loopbackPort,dbPort}){
+export async function checkAttendanceRest({binary,connected,loopbackPort,dbPort,authBinary,dbPassword,scratchDir}){
   const version=spawnSync(binary,["--version"],{encoding:"utf8",timeout:5000,env:{}});
   if(version.status!==0||!/^PostgREST 14\.10\s*$/.test(version.stdout))throw Error("Use the verified PostgREST 14.10 fixture binary.");
   const password=randomBytes(24).toString("hex");
   const secret=randomBytes(32).toString("hex");
+  const sessions=authBinary?
+    await (await import("./check-operational-auth-fixture.mjs")).issueFixtureEmployeeSessions(
+      {binary:authBinary,connected,loopbackPort,dbPort,dbPassword,secret,scratchDir}):null;
+  const [employeeNorth,employeeSouth]=sessions?sessions.map(x=>x.userId):[fixtureNorth,fixtureSouth];
   await connected("postgres",db=>db.query("create database attendance_http template attendance"));
   await connected(database,async db=>{
     // The database role can only switch to the two app roles, never its fixture operator.
@@ -23,6 +27,11 @@ export async function checkAttendanceRest({binary,connected,loopbackPort,dbPort}
     await db.query("revoke connect on database attendance_http from public; grant connect on database attendance_http to fixture_authenticator");
     await db.query(`create or replace function auth.uid() returns uuid language sql stable as $$
       select (nullif(current_setting('request.jwt.claims',true),'')::jsonb ->> 'sub')::uuid $$;`);
+    if(sessions){
+      await db.query("update public.profiles set id=$1 where id=$2",[employeeNorth,fixtureNorth]);
+      await db.query("update public.company_memberships set user_id=$1 where user_id=$2",[employeeNorth,fixtureNorth]);
+      await db.query("update public.attendance set employee_id=$1 where company_id=$2",[employeeNorth,north]);
+    }
     await db.query("insert into public.profiles values ($1,true,'active')",[employeeSouth]);
     await db.query("insert into public.company_memberships values ($1,$2,'active','member')",[south,employeeSouth]);
     await db.query("update public.attendance set employee_id=$1 where company_id=$2",[employeeSouth,south]);
@@ -45,6 +54,11 @@ export async function checkAttendanceRest({binary,connected,loopbackPort,dbPort}
   let logs="";
   rest.stderr.setEncoding("utf8").on("data",data=>{logs=(logs+data).slice(-1600);});
   const token=sub=>{
+    if(sessions){
+      const session=sessions.find(x=>x.userId===sub);
+      if(!session)throw Error("Unknown fixture identity");
+      return session.token;
+    }
     const encode=value=>Buffer.from(JSON.stringify(value)).toString("base64url");
     const payload=encode({alg:"HS256",typ:"JWT"})+"."+encode({sub,role:"authenticated",exp:Math.floor(Date.now()/1000)+120});
     return payload+"."+createHmac("sha256",secret).update(payload).digest("base64url");
@@ -75,6 +89,7 @@ export async function checkAttendanceRest({binary,connected,loopbackPort,dbPort}
     await connected(database,db=>db.query("update public.company_memberships set status='inactive' where company_id=$1 and user_id=$2",[south,employeeSouth]));
     assert.deepEqual(await records(list,employeeSouth),[]);
     assert.deepEqual(await records(list,employeeNorth),[{id:1,company_id:north},{id:4,company_id:north}]);
+    if(sessions)console.log("Real Supabase Auth signup, password login and /user verified; the issued sessions scoped real PostgREST attendance.");
     console.log("Real loopback PostgREST attendance: separate employee sessions, selected company, and no anonymous read.");
   }finally{
     if(rest.exitCode===null&&rest.signalCode===null&&!failure){
