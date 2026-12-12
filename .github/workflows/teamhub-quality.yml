@@ -2,7 +2,7 @@ name: TEAMHUB quality checks
 
 on:
   push:
-    branches: [main, feat/global-unique-usernames, feat/teamhub-pro-social-expansion]
+    branches: [main, feat/global-unique-usernames, feat/teamhub-pro-social-expansion, codex/personal-workspace-integration]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -27,7 +27,7 @@ jobs:
       - name: Validate platform expansion preview
         run: node tests/validate-platform-preview.mjs
       - name: Verify independent personal identity contract
-        run: node --test tests/personal-identity.test.mjs
+        run: node --test tests/personal-identity.test.mjs tests/personal-account-auth.test.mjs tests/personal-cv-image.test.mjs tests/personal-cv-view.test.mjs
       - name: Verify exact local candidate evidence gate
         run: node --test tests/expansion-candidate-local.test.mjs
       - name: Verify Edge Function authentication contracts
@@ -267,6 +267,10 @@ jobs:
         run: deno check supabase/functions/_shared/tenant-auth.ts
       - name: Type-check personal identity Edge Function
         run: deno check supabase/functions/personal-identity/index.ts
+      - name: Verify signup, CV and invitation SQL integration
+        run: deno test --allow-read tests/personal-signup-provision-sql.test.ts
+      - name: Typecheck personal CV endpoint
+        run: deno check supabase/functions/personal-cv/index.ts
       - name: Verify personal identity with the SDK on loopback
         run: deno test --allow-env --allow-net=127.0.0.1 tests/personal-identity-loopback.test.ts
       - name: Type-check company-context Edge Function
@@ -355,6 +359,25 @@ jobs:
           npm install --cache "$deps/npm-cache" --prefix "$deps" --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.3.15
           TEAMHUB_PGLITE_MODULE="$deps/node_modules/@electric-sql/pglite/dist/index.js" \
             node scripts/check-teamhub-sql-local.mjs
+          TEAMHUB_PGLITE_MODULE="$deps/node_modules/@electric-sql/pglite/dist/index.js" \
+            node --test tests/personal-cv-sql.test.mjs
+
+  personal-browser-integration:
+    if: github.ref == 'refs/heads/codex/personal-workspace-integration'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install isolated browser dependencies
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+      - name: Run personal account browser fixture
+        run: |
+          export TEAMHUB_CHROMIUM="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')"
+          node tests/personal-account-browser.mjs
 
   production-smoke:
     if: github.ref == 'refs/heads/main'

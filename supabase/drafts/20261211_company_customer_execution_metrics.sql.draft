@@ -9,7 +9,7 @@ create or replace view public.company_customer_execution_metrics
 with (security_invoker = true)
 as
 with supported_apps as (
-  select lower(btrim(name)) as app_key,min(btrim(name)) as app_name
+  select lower(btrim(name)) as app_key,min(btrim(name) collate "C") as app_name
   from public.application_types
   where nullif(btrim(name),'') is not null
   group by lower(btrim(name))

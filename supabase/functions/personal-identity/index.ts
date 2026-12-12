@@ -14,6 +14,7 @@ function config(name: string) {
 
 Deno.serve(buildPersonalIdentityHandler({
   enabled:()=>Deno.env.get("PERSONAL_IDENTITY_ENABLED")==="true",
+  provisionEnabled:()=>Deno.env.get("TENANT_PERSONAL_SIGNUP_CV_ENABLED")==="true",
   allowedOrigins,
   getAuthClient:()=>createClient(config("SUPABASE_URL"),config("SUPABASE_ANON_KEY"),{auth}),
   getAccountClient:()=>createClient(config("SUPABASE_URL"),config("SUPABASE_SERVICE_ROLE_KEY"),{auth}),

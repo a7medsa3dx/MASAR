@@ -1,0 +1,38 @@
+-- Apply after the stable Auth identity, global username, tenant RLS and
+-- profile privacy migrations in an isolated project. No account is seeded.
+begin;
+
+-- A personal identity has no legacy staff code or global staff role.
+alter table public.profiles alter column employee_code drop not null;
+alter table public.profiles alter column role drop not null;
+
+create or replace function public.provision_verified_personal_identity(p_user_id uuid,p_username text)
+returns void language plpgsql security definer set search_path='' set row_security=off
+as $fn$
+declare
+  v_email text;
+  v_username text := pg_catalog.lower(pg_catalog.btrim(p_username));
+begin
+  if v_username is null or v_username !~ '^[a-z0-9][a-z0-9._-]{2,29}$' then
+    raise exception using errcode='22023',message='Invalid username';
+  end if;
+  select u.email into v_email from auth.users u
+    where u.id=p_user_id and u.email_confirmed_at is not null
+      and u.email is not null and not u.is_anonymous
+      and u.raw_user_meta_data->'teamhub_personal_signup'='true'::jsonb
+    for share;
+  if not found then
+    raise exception using errcode='42501',message='Verified personal signup required';
+  end if;
+  -- Existing identities are verified by the caller and are never rewritten.
+  insert into public.profiles(id,username,full_name,auth_email,role,employee_code,
+    active,account_status,discoverable,profile_visibility,connection_policy)
+  values(p_user_id,v_username,v_username,v_email,null,null,true,'active',false,'private','nobody')
+  on conflict (id) do nothing;
+end;
+$fn$;
+
+revoke all on function public.provision_verified_personal_identity(uuid,text)
+  from public,anon,authenticated,service_role;
+grant execute on function public.provision_verified_personal_identity(uuid,text) to service_role;
+commit;

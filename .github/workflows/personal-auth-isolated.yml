@@ -1,0 +1,156 @@
+name: Isolated personal Auth acceptance
+on:
+  push:
+    branches: [codex/personal-workspace-integration]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  password-policy:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: fixture-only-password
+          POSTGRES_DB: authfixture
+        ports:
+          - 5432:5432
+        options: --health-cmd "pg_isready -U postgres -d authfixture" --health-interval 5s --health-timeout 5s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Initialize isolated Auth schema
+        run: |
+          docker exec ${{ job.services.postgres.id }} psql -v ON_ERROR_STOP=1 -U postgres -d authfixture -c 'CREATE SCHEMA IF NOT EXISTS auth; ALTER ROLE postgres SET search_path TO auth, public;'
+      - name: Start disposable GoTrue
+        run: |
+          docker run -d --name fixture-auth --network host \
+            -e GOTRUE_API_HOST=127.0.0.1 -e GOTRUE_API_PORT=9999 \
+            -e API_EXTERNAL_URL=http://127.0.0.1:9999 \
+            -e GOTRUE_SITE_URL=http://127.0.0.1:9999 \
+            -e GOTRUE_DB_DRIVER=postgres \
+            -e GOTRUE_DB_DATABASE_URL=postgres://postgres:fixture-only-password@127.0.0.1:5432/authfixture?sslmode=disable \
+            -e GOTRUE_JWT_SECRET=fixture-only-not-production-secret-1234567890 \
+            -e GOTRUE_JWT_EXP=3600 -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true \
+            -e GOTRUE_MAILER_AUTOCONFIRM=true \
+            -e GOTRUE_PASSWORD_MIN_LENGTH=8 \
+            -e GOTRUE_PASSWORD_REQUIRED_CHARACTERS=ABCDEFGHIJKLMNOPQRSTUVWXYZ:0123456789 \
+            supabase/gotrue:v2.185.0
+          for i in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:9999/health; then exit 0; fi
+            sleep 2
+          done
+          docker logs fixture-auth
+          exit 1
+      - name: Verify direct Auth signup rejects weak passwords
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error
+          for i, password in enumerate(['Aa1','lowercase123','UppercaseOnly','ValidPass123']):
+              data=json.dumps({'email':f'fixture{i}@example.com','password':password}).encode()
+              req=urllib.request.Request('http://127.0.0.1:9999/signup',data=data,headers={'Content-Type':'application/json'})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      status=r.status
+                      body=json.load(r)
+              except urllib.error.HTTPError as e:
+                  status=e.code
+                  body=json.load(e)
+              if i<3:
+                  assert status in (400,422) and ('password' in json.dumps(body).lower() or body.get('error_code')=='weak_password'), (i,status,body)
+              else:
+                  assert status in (200,201) and (body.get('user') or body.get('id')), (i,status)
+              print('Fixture',i,'passed',status)
+          PY
+      - name: Verify real password login and identity
+        run: |
+          python3 - <<'PY'
+          import json, urllib.request, urllib.error
+          base='http://127.0.0.1:9999'
+          def request(path, data=None, token=None):
+              headers={'Content-Type':'application/json'}
+              if token: headers['Authorization']='Bearer '+token
+              req=urllib.request.Request(base+path,data=json.dumps(data).encode() if data is not None else None,headers=headers)
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      raw=r.read()
+                      return r.status,json.loads(raw) if raw else {}
+              except urllib.error.HTTPError as e: return e.code,json.load(e)
+          status,body=request('/token?grant_type=password',{'email':'fixture3@example.com','password':'WrongPass123'})
+          assert status in (400,401) and not body.get('access_token'),status
+          status,body=request('/token?grant_type=password',{'email':'fixture3@example.com','password':'ValidPass123'})
+          assert status==200 and body.get('access_token') and body.get('user',{}).get('id'),status
+          uid=body['user']['id']
+          status,user=request('/user',token=body['access_token'])
+          assert status==200 and user.get('id')==uid,status
+          status,_=request('/user')
+          assert status in (401,403),status
+          refresh=body.get('refresh_token')
+          assert refresh
+          status,renewed=request('/token?grant_type=refresh_token',{'refresh_token':refresh})
+          assert status==200 and renewed.get('user',{}).get('id')==uid and renewed.get('access_token'),status
+          status,user=request('/user',token=renewed['access_token'])
+          assert status==200 and user.get('id')==uid,status
+          status,other=request('/signup',{'email':'fixture-other@example.com','password':'OtherPass123'})
+          assert status in (200,201),status
+          status,other=request('/token?grant_type=password',{'email':'fixture-other@example.com','password':'OtherPass123'})
+          assert status==200 and other['user']['id']!=uid,status
+          status,user=request('/user',token=other['access_token'])
+          assert status==200 and user['id']==other['user']['id'] and user['id']!=uid,status
+          print('Real password login, matching identity, wrong password and anonymous rejection passed')
+          print('Refresh session identity and independent account isolation passed')
+          status,_=request('/logout',{},renewed['access_token'])
+          assert status in (200,204),status
+          status,revoked=request('/token?grant_type=refresh_token',{'refresh_token':renewed['refresh_token']})
+          assert status in (400,401,403) and not revoked.get('access_token'),status
+          status,user=request('/user',token=other['access_token'])
+          assert status==200 and user['id']==other['user']['id'],status
+          print('Logout revokes refresh session without affecting separate account')
+          PY
+      - name: Verify persisted Auth identities in real PostgreSQL
+        run: |
+          docker exec -i ${{ job.services.postgres.id }} psql -v ON_ERROR_STOP=1 -U postgres -d authfixture <<'SQL'
+          DO $fixture$
+          BEGIN
+            IF (SELECT count(*) FROM auth.users WHERE email IN ('fixture3@example.com','fixture-other@example.com')) <> 2 THEN
+              RAISE EXCEPTION 'Expected two persisted independent identities';
+            END IF;
+            IF EXISTS (SELECT 1 FROM auth.users WHERE email IN ('fixture0@example.com','fixture1@example.com','fixture2@example.com')) THEN
+              RAISE EXCEPTION 'Weak signup persisted an identity';
+            END IF;
+          END $fixture$;
+          SQL
+      - name: Real PostgreSQL workspace and CV acceptance
+        env:
+          TEAMHUB_FIXTURE_DATABASE_URL: postgres://postgres:fixture-only-password@127.0.0.1:5432/authfixture?sslmode=disable
+        run: deno test --allow-env --allow-net=127.0.0.1:5432 --allow-read tests/personal-signup-real-postgres.test.ts
+      - name: Native PostgreSQL operational customer and sales isolation
+        env:
+          TEAMHUB_OPERATIONAL_DATABASE_URL: postgres://postgres:fixture-only-password@127.0.0.1:5432/operationalfixture?sslmode=disable
+        run: |
+          docker exec ${{ job.services.postgres.id }} createdb -U postgres operationalfixture
+          deno run --allow-env --allow-net=127.0.0.1:5432 --allow-read scripts/check-company-customer-catalog-postgres.mjs
+      - name: Native PostgreSQL report controls and customer associations
+        run: |
+          for suite in controls customers; do
+            docker exec ${{ job.services.postgres.id }} createdb -U postgres "report_${suite}"
+            TEAMHUB_OPERATIONAL_DATABASE_URL="postgres://postgres:fixture-only-password@127.0.0.1:5432/report_${suite}?sslmode=disable" deno run --allow-env --allow-net=127.0.0.1:5432 --allow-read "scripts/check-company-report-${suite}-postgres.mjs"
+          done
+      - name: Native attendance and leave tenant guards
+        env:
+          TEAMHUB_OPERATIONAL_DATABASE_URL: postgres://postgres:fixture-only-password@127.0.0.1:5432/attendancefixture?sslmode=disable
+        run: |
+          docker exec ${{ job.services.postgres.id }} createdb -U postgres attendancefixture
+          deno run --allow-env --allow-net=127.0.0.1:5432 --allow-read scripts/check-attendance-tenant-postgres.mjs
+      - name: Native company commission calculations
+        env:
+          TEAMHUB_OPERATIONAL_DATABASE_URL: postgres://postgres:fixture-only-password@127.0.0.1:5432/commissionfixture?sslmode=disable
+        run: |
+          docker exec ${{ job.services.postgres.id }} createdb -U postgres commissionfixture
+          deno run --allow-env --allow-net=127.0.0.1:5432 --allow-read scripts/check-company-commissions-postgres.mjs
+      - name: Cleanup
+        if: always()
+        run: docker rm -f fixture-auth || true
