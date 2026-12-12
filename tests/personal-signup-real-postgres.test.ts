@@ -82,6 +82,15 @@ Deno.test("verified signup preserves one identity and only a real invite inserts
     assert.deepEqual(await visibleCompanies(),[{id:north}]);
     assert.deepEqual(await cv(),saved);
     assert.deepEqual(await visibleCompanies(other),[]);
+    await query("update profiles set account_status='inactive' where id=$1",[person]);
+    assert.deepEqual(await visibleCompanies(),[]);
+    await query("update profiles set account_status='active' where id=$1",[person]);
+    assert.deepEqual(await visibleCompanies(),[{id:north}]);
+    const revokedToken="e".repeat(64);
+    await query("insert into company_invitations(id,token_hash,status,expires_at,email,company_id,invited_role) values ($1,$2,'revoked',now()+interval '1 hour',$3,$4,'member')",["00000000-0000-4000-8000-000000000006",revokedToken,"fixture3@example.com",south]);
+    await assert.rejects(query("select public.accept_company_invitation($1,$2,$3)",[revokedToken,person,"fixture3@example.com"]));
+    assert.deepEqual(await visibleCompanies(),[{id:north}]);
+    assert.deepEqual(await query("select user_id,company_id from company_memberships"),[{user_id:person,company_id:north}]);
     await query("update profiles set active=false where id=$1",[person]);
     assert.deepEqual(await visibleCompanies(),[]);
     await query("update profiles set active=true where id=$1",[person]);
