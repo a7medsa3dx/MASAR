@@ -164,8 +164,7 @@ mail. It uses the app's real personal signup/confirmation helpers and
 Supabase SDK, proves weak passwords and login without confirmation fail,
 and verifies that the callback exchanges a PKCE code after URL scrubbing.
 The fixture checks the resulting identity directly. It does not activate
-signup, cover deployed email delivery, create a company membership or test
-the whole CV/profile workflow against a hosted backend.
+signup, cover deployed email delivery, or test the workflow against a hosted backend.
 
 The same confirmation run now exercises the repository's identity and CV
 handlers with the confirmed session, real SDK and local PostgREST. An
@@ -173,4 +172,13 @@ existing verified Auth identity is provisioned once with no company
 membership or employee code. It starts with an empty private text CV,
 saves and reads the chosen text using the exact staged SQL, and verifies
 the public projection remains empty. Profile columns are a synthetic
-projection. This is not hosted signup or an image/PDF or invitation test.
+projection; no image or PDF is uploaded.
+
+Next, the actual company-invitations entry and staged SQL accept an
+already-issued synthetic invitation. The same confirmed account gains
+one active membership, can read only the invited company under the
+workspace RLS policies, and keeps its original identity and private text
+CV. The fixture also verifies that a disabled endpoint and an unsigned
+request cannot accept the invite, and that it cannot be used twice.
+Creation or delivery of an invitation, team assignment, and hosted
+activation are not part of this rehearsal.

@@ -7,17 +7,20 @@ import {setTimeout as delay} from "node:timers/promises";
 import {buildPersonalIdentityHandler} from "../supabase/functions/personal-identity/handler.mjs";
 import {buildPersonalCvHandler} from "../supabase/functions/personal-cv/handler.mjs";
 
+import {preparePersonalInvitation,checkPersonalInvitation} from "./check-personal-invitation-native-fixture.mjs";
+
 const draft=name=>readFile(new URL("../supabase/drafts/20261212_"+name+".sql.draft",import.meta.url),"utf8");
 const json64=value=>Buffer.from(JSON.stringify(value)).toString("base64url");
 
-export async function checkPersonalCvNative({db,dbPort,database,authOrigin,appOrigin,postgrestBinary,loopbackPort,createClient,session}){
+export async function checkPersonalCvNative({db,dbPort,database,authOrigin,appOrigin,postgrestBinary,loopbackPort,createClient,session,sdkModule}){
   assert.equal(database,"teamhub_auth_confirmation");
   const password=randomBytes(24).toString("hex"),secret=randomBytes(32).toString("hex");
   await db.query(`create schema private;
     create table public.profiles(id uuid primary key references auth.users(id),username text unique not null,
       full_name text,auth_email text unique,role text not null,employee_code text not null,
       active boolean,account_status text,discoverable boolean,profile_visibility text,connection_policy text);
-    create table public.company_memberships(company_id uuid not null,user_id uuid not null references public.profiles(id),role text);
+    create table public.company_memberships(company_id uuid not null,user_id uuid not null references public.profiles(id),
+       role text,status text,joined_at timestamptz,primary key(company_id,user_id));
     create table public.user_blocks(blocker_id uuid,blocked_id uuid);
     alter table public.profiles enable row level security;
     create policy fixture_service_identity_read on public.profiles for select to service_role using(true);
@@ -26,6 +29,7 @@ export async function checkPersonalCvNative({db,dbPort,database,authOrigin,appOr
     grant anon,service_role to fixture_cv_gateway;`);
   await db.query(await draft("personal_signup_provision"));
   await db.query(await draft("personal_cv"));
+  await preparePersonalInvitation(db);
   const port=await loopbackPort(),origin="http://127.0.0.1:"+port;
   const server=spawn(postgrestBinary,[],{env:{
     PGRST_DB_URI:"postgresql://fixture_cv_gateway:"+password+"@127.0.0.1:"+dbPort+"/"+database,
@@ -83,7 +87,14 @@ export async function checkPersonalCvNative({db,dbPort,database,authOrigin,appOr
       [{username:"fixture-personal",role:null,employee_code:null,discoverable:false}]);
     assert.deepEqual((await db.query("select fields,image_jpeg is null as no_photo from private.personal_cvs")).rows,[{fields,no_photo:true}]);
     assert.equal((await db.query("select count(*)::int n from public.company_memberships")).rows[0].n,0);
-    console.log("Real verified signup provisions one independent identity and saves a private text CV through PostgREST without company membership.");
+    await checkPersonalInvitation({db,session,sdkModule,authOrigin,origin,serviceToken});
+    assert.deepEqual(await call(cv,{action:"get"}),expected);
+    assert.deepEqual(await call(cv,{action:"public",profile_id:session.user.id}),[200,{success:true,profile:null}]);
+    assert.deepEqual(await call(identity,{}),verify);
+    assert.deepEqual((await db.query("select username,role,employee_code,discoverable from public.profiles where id=$1",
+      [session.user.id])).rows,[{username:"fixture-personal",role:null,employee_code:null,discoverable:false}]);
+    console.log("First company membership keeps the original personal identity and private text CV; the second company remains invisible.");
+    console.log("Real verified signup provisions one independent identity and saves a private text CV through PostgREST before joining a company.");
   }finally{
     if(server.exitCode===null&&server.signalCode===null&&!failure){const done=once(server,"exit");server.kill();await done;}
   }
