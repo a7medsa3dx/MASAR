@@ -117,3 +117,21 @@ inventory does not match this smaller synthetic schema. This does not
 certify the full deployed foreign-key inventory or provide a production
 rollback or backup. Compatibility defaults must be removed in a separately
 reviewed multi-company cutover after the old writers have been replaced.
+
+Before a multi-company cutover, the staging-only
+`supabase/checks/company_operational_cutover_preflight.sql` can show which
+tables still have a compatibility default or are missing the required
+company column, validated foreign key or exact restrictive tenant policy.
+Run it in a read-only transaction after setting session-local
+`teamhub.reviewed_legacy_company_id` and `teamhub.reviewed_legacy_slug` to
+the independently reviewed **staging** company identifiers. Use the normal
+`pg_catalog, public` search path; the check fails closed if the policy
+definition does not match. Only blocker categories and table names are
+returned, not identifiers, policy definitions, or business data.
+
+A passing metadata check is not approval to activate multiple companies:
+it does not validate service-role writers, the entire relationship
+inventory, existing data correctness, deployment or rollback readiness.
+The fixture demonstrates failure before the defaults are removed, success
+on a synthetic fully prepared schema, and detection of deliberate schema
+drift. The assessment itself removes no defaults.

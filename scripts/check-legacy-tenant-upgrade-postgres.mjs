@@ -8,6 +8,9 @@ const draft=name=>readFile(new URL("../supabase/drafts/"+name+".sql.draft",impor
 const foundation=await draft("20261205_workspace_membership_foundation");
 const backfill=await draft("20261206_operational_company_id_backfill");
 const links=await draft("20261206_tenant_composite_foreign_keys");
+const tenantRls=await draft("20261205_workspace_membership_rls");
+const operationalRls=await draft("20261206_operational_tenant_rls_guards");
+const preflight=await readFile(new URL("../supabase/checks/company_operational_cutover_preflight.sql",import.meta.url),"utf8");
 const tableList=backfill.match(/v_tables text\[\] := array\[([\s\S]*?)\];/)?.[1]??"";
 const tables=[...tableList.matchAll(/'([a-z_]+)'/g)].map(m=>m[1]);
 assert.equal(tables.length,52);
@@ -77,5 +80,38 @@ try{
   assert.deepEqual(await rows("select company_id from public.company_memberships where user_id=$1",[unmapped]),[]);
   assert.deepEqual(await rows("select column_default from information_schema.columns where table_name='attendance' and column_name='company_id'"),
     [{column_default:null}]);
+  const assess=async()=>{
+    await db.query("begin read only");
+    try{return (await rows(preflight))[0];}
+    finally{await db.query("rollback");}
+  };
+  const unverified=await assess();assert.equal(unverified.reviewed_legacy_matches,false);
+  assert.equal(unverified.expected_table_count,52);
+  assert.equal(unverified.company_defaults_present.length,51);
+  assert.equal(unverified.missing_tenant_guard.length,52);
+  await db.query("select set_config('teamhub.reviewed_legacy_company_id',$1,false),set_config('teamhub.reviewed_legacy_slug','other-fixture',false)",[second]);
+  assert.equal((await assess()).reviewed_legacy_matches,false);
+  await db.query("select set_config('teamhub.reviewed_legacy_company_id',$1,false),set_config('teamhub.reviewed_legacy_slug','fixture-legacy',false)",[legacy]);
+  assert.equal((await assess()).reviewed_legacy_matches,true);
+  assert.equal((await assess()).checked_metadata_pass,false);
+  await db.query(`create schema private;create schema auth;
+    create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;`);
+  await db.query(tenantRls.slice(tenantRls.indexOf("create or replace function private.has_active_company_membership"),
+    tenantRls.indexOf("drop policy if exists companies_select_active_members")));
+  for(const table of tables)await db.query(`alter table public.${table} enable row level security;
+    alter table public.${table} alter column company_id drop default`);
+  await db.query(operationalRls);
+  const good=await assess();
+  assert.equal(good.checked_metadata_pass,true);
+  assert.equal(good.writer_and_release_review_still_required,true);
+  await db.query("alter policy tenant_guard_attendance on public.attendance with check(true)");
+  await db.query("alter table public.work_schedules rename to fixture_missing_schedule");
+  await db.query("alter table public.daily_reports drop constraint daily_reports_company_id_fkey");
+  const bad=await assess();
+  assert.deepEqual(bad.missing_or_nonordinary_tables,["work_schedules"]);
+  assert.deepEqual(bad.missing_tenant_guard,["attendance","work_schedules"]);
+  assert.deepEqual(bad.missing_validated_company_fk,["daily_reports","work_schedules"]);
+  assert.equal(bad.checked_metadata_pass,false);
+  console.log("Read-only cutover preflight: independently reviewed legacy identity, exact policies and defaults, rejected drift without changing settings.");
   console.log("Native tenant upgrade: 52-table backfill, ambiguous mapping and missing-table rollback, preserved reviewed settings, and composite FK inventory failure closed.");
 }finally{await db.end();}
