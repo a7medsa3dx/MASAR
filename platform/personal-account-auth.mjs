@@ -52,7 +52,7 @@ export async function registerPersonalAccount({supabase, email, username, passwo
   let name;
   try { name = normalizeGlobalUsername(username); } catch { return "invalid"; }
   if (address.length > 320 || !EMAIL.test(address) ||
-    typeof password !== "string" || password.length < 8 || password.length > 128) return "invalid";
+    typeof password !== "string" || password.length < 8 || password.length > 128 || !/[A-Z]/.test(password) || !/[0-9]/.test(password)) return "invalid";
   const existing = await supabase.auth.getSession();
   if (existing.error || existing.data?.session) return "failed";
   const {data, error} = await supabase.auth.signUp({
