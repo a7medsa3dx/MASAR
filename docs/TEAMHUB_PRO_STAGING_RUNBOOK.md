@@ -947,3 +947,8 @@ expired, other-company or role/team invitation is unchanged; test an
 accept/cancel race; verify that a missing receipt triggers one list refresh
 and no repeated mutation. An opaque invitation row ID may appear only
 when cancellation is enabled. A reusable invitation token never appears.
+
+
+### Legacy identity compatibility baseline (2026-12-12)
+
+Read-only production catalog and aggregate checks confirmed six existing profiles, six distinct normalized Auth emails, and zero missing Auth email mappings. All six existing profiles have employee codes. The legacy `profiles.employee_code` and `profiles.role` columns are NOT NULL. The `companies`, `company_memberships`, and `company_workspace_settings` tables were absent from the public catalog. These checks establish prerequisites only, not migration acceptance. Before enabling independent registration, test the actual legacy constraints and profile creation path on an isolated schema, preserve existing Auth UUIDs and usernames, and verify independent accounts have no company membership or operational access. Do not relax production constraints or enable registration until the full staging acceptance and restore gates pass. No production writes were performed.
