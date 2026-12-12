@@ -74,3 +74,21 @@ test("the generated inline bootstrap refuses both a different origin and an exis
     }
   }
 });
+
+
+test("task completion opt-in is confined to a verified staging build",async()=>{
+  const dir=await mkdtemp(join(tmpdir(),"teamhub-task-preview-"));
+  try{
+    for(const enabled of [false,true]){
+      const outDir=join(dir,String(enabled));
+      await buildStagingPreview({outDir,...base,employeeTaskCompletionEnabled:enabled});
+      const html=await readFile(join(outDir,"index.html"),"utf8");
+      assert.equal(html.includes("window.TEAMHUB_EMPLOYEE_COMPANY_TASK_COMPLETION_ENABLED = true;"),enabled);
+      assert.equal(html.includes("const teamHubCompanyContextEnabled = true;"),enabled);
+      assert.ok(!html.includes(liveURL)&&!html.includes(liveKey));
+    }
+    assert.doesNotMatch(source,/window.TEAMHUB_EMPLOYEE_COMPANY_TASK_COMPLETION_ENABLED = true;/);
+    await assert.rejects(buildStagingPreview({outDir:join(dir,"live"),...base,appOrigin:"https://teamhub-pro.pages.dev",
+      employeeTaskCompletionEnabled:true}));
+  }finally{await rm(dir,{recursive:true,force:true});}
+});

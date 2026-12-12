@@ -6,6 +6,7 @@ const CONTEXT_EVENT = "teamhub:company-context-change";
 export function mountEmployeeCompanyNotebook({
   root, windowRef = globalThis.window, provider, supabase, employeeId,
   enabled = windowRef?.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED === true,
+  completionEnabled=windowRef?.TEAMHUB_EMPLOYEE_COMPANY_TASK_COMPLETION_ENABLED===true,
 } = {}) {
   if (enabled !== true || provider?.enabled !== true) return null;
   const doc = root?.ownerDocument;
@@ -56,7 +57,7 @@ export function mountEmployeeCompanyNotebook({
       const status = add(group, "p");
       status.setAttribute("role", "status");
       let retry = null;
-      let loading = false;
+      let loading = false, completing=false;
       const filterLabel = task ? add(group, "label", text("حالة المهمة ", "Task status ")) : null;
       const filter = filterLabel ? add(filterLabel, "select") : null;
       if (filter) {
@@ -96,6 +97,34 @@ export function mountEmployeeCompanyNotebook({
             : text("خاصة", "Private"));
           if (task) {
             add(item, "p", row.completed ? text("مكتملة", "Completed") : text("غير مكتملة", "Incomplete"));
+            if(result.canComplete?.(row.id)){
+              const mark=add(item,"button",text("علّم كمكتملة","Mark complete"));
+              mark.type="button";
+              mark.onclick=()=>{
+                if(!current()||loading||completing||taskResult!==result)return;
+                mark.remove();
+                const confirm=add(item,"button",text("أكّد إكمال المهمة","Confirm completion"));
+                confirm.type="button";
+                const cancel=add(item,"button",text("إلغاء","Cancel"));cancel.type="button";
+                cancel.onclick=()=>showRows(result);
+                confirm.onclick=async()=>{
+                  if(!current()||loading||completing||taskResult!==result)return;
+                  completing=true;entries.replaceChildren();if(filterLabel)filterLabel.hidden=true;
+                  status.textContent=text("بنحفظ حالة المهمة…","Saving task status…");
+                  let message;
+                  try{
+                    const reply=await result.completeTask(row.id,current);
+                    message=reply?.completed?text("المهمة بقت مكتملة.","Task marked complete."):
+                      reply?.conflict?text("المهمة اتغيّرت. راجع حالتها قبل ما تحاول تاني.","The task changed. Review it before trying again."):
+                      text("مقدرناش نأكد الحفظ. راجع حالة المهمة.","Could not confirm completion. Review the task status.");
+                  }catch{message=text("مقدرناش نأكد الحفظ. راجع حالة المهمة.","Could not confirm completion. Review the task status.");}
+                  finally{completing=false;}
+                  if(!current())return;
+                  taskResult=null;
+                  await refresh(message);
+                };
+              };
+            }
             if (row.dueAt) {
               const due = add(item, "p", text("الموعد ", "Due "));
               add(due, "time", dates.format(new Date(row.dueAt))).dateTime = row.dueAt;
@@ -104,21 +133,22 @@ export function mountEmployeeCompanyNotebook({
         }
       }
       filter?.addEventListener("change", () => {
-        if (taskResult && ["all", "open", "completed"].includes(filter.value)) showRows(taskResult);
+        if (!completing&&taskResult && ["all", "open", "completed"].includes(filter.value)) showRows(taskResult);
       });
 
-      async function refresh() {
-        if (loading || !current()) return;
+      async function refresh(message="") {
+        if (loading || completing || !current()) return;
         loading = true;
         if (retry) retry.disabled = true;
         status.textContent = text("جارٍ التحميل…", "Loading…");
         try {
-          const result = await load({supabase, provider, employeeId});
+          const result = await load({supabase, provider, employeeId,forCompletion:task===true&&completionEnabled===true});
           if (!current()) return;
           if (!result?.isCurrent() || result.companyId !== gate.companyId) throw new Error("Notebook context changed.");
           if (retry) { retry.remove(); retry = null; }
           if (task) taskResult = result;
           showRows(result);
+          if(message)status.textContent=message+" "+status.textContent;
         } catch {
           if (!current()) return;
           status.textContent = error;
@@ -163,7 +193,7 @@ export function mountEmployeeCompanyNotebook({
   });
 }
 
-/** Attach the read-only notebook to the tenant Today pane without reopening legacy writes. */
+/** Attach the notebook to Today without reopening legacy writes. */
 export function installEmployeeCompanyNotebook({windowRef=globalThis.window,provider,supabase,
   enabled=windowRef?.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED===true}={}){
   if(enabled!==true||provider?.enabled!==true)return null;

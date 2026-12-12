@@ -86,14 +86,21 @@ export function rewriteStagingEntry(source,rawConfig){
   return {html,config};
 }
 
-export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupEnabled=false,personalWorkspaceListEnabled=false,personalWorkspaceSaleTypesEnabled=false,personalCompanyCreateEnabled=false,personalWorkspaceModulesEnabled=false,publicCompanyDirectoryEnabled=false,personalWorkspacePublicEditorEnabled=false,personalWorkspaceInterestInboxEnabled=false,personalWorkspaceInterestSharedCvEnabled=false,personalCompanyInterestSendEnabled=false,personalCompanyInterestCvEnabled=false,...config}={}){
+export async function buildStagingPreview({outDir,sourceDir=ROOT,employeeTaskCompletionEnabled=false,personalSignupEnabled=false,personalWorkspaceListEnabled=false,personalWorkspaceSaleTypesEnabled=false,personalCompanyCreateEnabled=false,personalWorkspaceModulesEnabled=false,publicCompanyDirectoryEnabled=false,personalWorkspacePublicEditorEnabled=false,personalWorkspaceInterestInboxEnabled=false,personalWorkspaceInterestSharedCvEnabled=false,personalCompanyInterestSendEnabled=false,personalCompanyInterestCvEnabled=false,...config}={}){
   if(typeof outDir!=="string"||!outDir)throw new Error("An explicit new output directory is required");
   const source=await realpath(sourceDir);
   const target=resolve(outDir);
   const parent=await realpath(dirname(target));
   if(parent===source||parent.startsWith(source+"/"))throw new Error("Build outside the source checkout");
   const dest=join(parent,basename(target));
-  const {html,config:checks}=rewriteStagingEntry(await readFile(join(source,"index.html"),"utf8"),config);
+  let {html,config:checks}=rewriteStagingEntry(await readFile(join(source,"index.html"),"utf8"),config);
+  if(employeeTaskCompletionEnabled===true){
+    const marker=/const teamHubCompanyContextEnabled = false;/g;
+    unique(html,marker,"company context test flag");
+    html=html.replace(marker,"const teamHubCompanyContextEnabled = true;")
+      .replace(/<head>/i,head=>head+'\n<script>window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_TASK_COMPLETION_ENABLED = true;</script>');
+    verifyRuntime(html,checks,"employee task preview");
+  }
   let personal=null, personalIndex=html;
   if(personalSignupEnabled===true){
     const {appOrigin,backendOrigin,publishableKey}=validateStagingConfig(config);
@@ -171,6 +178,7 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
     const result=await buildStagingPreview({outDir:process.argv[2],appOrigin:process.env.TEAMHUB_PREVIEW_ORIGIN,
       backendOrigin:process.env.TEAMHUB_STAGING_SUPABASE_ORIGIN,publishableKey:process.env.TEAMHUB_STAGING_SUPABASE_PUBLISHABLE_KEY,
       verifiedStagingRef:process.env.TEAMHUB_VERIFIED_STAGING_SUPABASE_REF,
+      employeeTaskCompletionEnabled:process.env.TEAMHUB_EMPLOYEE_COMPANY_TASK_COMPLETION_ENABLED==="true",
       personalSignupEnabled:process.env.TEAMHUB_PERSONAL_SIGNUP_CV_ENABLED==="true",
       personalWorkspaceSaleTypesEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_SALE_TYPES_ENABLED==="true",
       personalWorkspaceListEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_LIST_ENABLED==="true",

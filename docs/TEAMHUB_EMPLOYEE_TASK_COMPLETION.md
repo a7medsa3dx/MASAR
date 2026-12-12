@@ -17,6 +17,9 @@ has its completion flag and timestamp changed together, and an unexpected
 row change rolls back the transaction. No note text, task sharing,
 reassignment, creation, reopening or project link is changed.
 
-This draft does not reopen the legacy notebook writer or add an employee
-button yet. Validate real notebook columns, policies and update hooks in an
-isolated environment before enabling any route.
+This draft does not reopen the legacy notebook writer or change production flags. The isolated preview builder can add the Today
+button with `TEAMHUB_EMPLOYEE_COMPANY_TASK_COMPLETION_ENABLED=true`. It is
+independent of the backend flag, requires an explicit company workspace,
+and uses an exact current session and a deliberate confirmation. The task
+list refreshes after a receipt or conflict. Verify real notebook columns,
+policies and update hooks in isolated staging before enabling a route.
