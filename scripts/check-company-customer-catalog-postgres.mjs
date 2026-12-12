@@ -10,7 +10,7 @@ await db.connect();
 const exec=sql=>db.query(sql);
 try {
   await exec(`
-    create role anon; create role authenticated;
+    do $roles$ begin if not exists (select 1 from pg_roles where rolname='anon') then create role anon; end if; if not exists (select 1 from pg_roles where rolname='authenticated') then create role authenticated; end if; end $roles$;
     create schema auth; create schema private;
     grant usage on schema auth,private to authenticated;
     create function auth.uid() returns uuid language sql stable as
