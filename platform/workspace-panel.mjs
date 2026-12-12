@@ -31,7 +31,7 @@ const types = {
   select: "قائمة",
   multi: "اختيار متعدد",
   boolean: "نعم / لا",
-  attachment: "معرّف مرفق معتمد",
+  attachment: "مرفق",
 };
 export function readValue(type, input) {
   if (type === "multi")
@@ -232,7 +232,8 @@ export function mountWorkspaces({
       if (m && systems[m]) {
         const scope = { company: c, system_key: m };
         const schema = await rpc("workspace_form", scope, current);
-        if (current()) renderForm(schema, scope, ctx.admin, save, systems[m]);
+        if (current())
+          renderForm(schema, scope, ctx.admin, save, systems[m], current);
         return;
       }
       for (const t of ctx.teams ?? [])
@@ -317,7 +318,7 @@ export function mountWorkspaces({
       if (current()) status.textContent = "تعذّر فتح المساحة. حدّث العضويات.";
     }
   }
-  function renderForm(schema, scope, admin, save, label) {
+  function renderForm(schema, scope, admin, save, label, current) {
     const fields = schema.fields ?? [],
       expected = schema.version;
     body.append(el("h3", label + " · النماذج المخصصة"));
@@ -429,9 +430,24 @@ export function mountWorkspaces({
           !item ? "submit" : item.state === "rejected" ? "resubmit" : "edit",
           item,
         );
-      const f = form(parent, item ? "إعادة الحفظ" : "تسجيل", () => {
+      const f = form(parent, item ? "إعادة الحفظ" : "تسجيل", async () => {
         const values = {};
         for (const [x, n] of nodes) {
+          if (x.type === "attachment") {
+            const file = n.files[0];
+            if (!file) continue;
+            const path = await rpc(
+              "workspace_upload",
+              { ...scope, field_key: x.key },
+              current,
+            );
+            const result = await supabase.storage
+              .from("workspace-forms")
+              .upload(path, file, { upsert: false });
+            if (result.error || !current()) throw Error();
+            values[x.key] = path.split("/")[1];
+            continue;
+          }
           const v = readValue(x.type, n);
           if (v !== undefined && (!Array.isArray(v) || v.length))
             values[x.key] = v;
@@ -448,8 +464,15 @@ export function mountWorkspaces({
         if (["select", "multi"].includes(type))
           type = Object.fromEntries(x.options.map((o) => [o, o]));
         if (type === "amount") type = "number";
-        if (type === "attachment") type = "text";
-        const n = input(f, x.label, type, v, x.required);
+        if (type === "attachment") type = "file";
+        const n = input(
+          f,
+          x.label,
+          type,
+          type === "file" ? "" : v,
+          x.required && !(type === "file" && v),
+        );
+        if (type === "file") n.accept = "application/pdf,image/jpeg,image/png";
         if (type === "number") n.step = x.type === "amount" ? "0.01" : "any";
         if (x.type === "multi") {
           n.multiple = true;
@@ -470,6 +493,21 @@ export function mountWorkspaces({
             (fields.find((x) => x.key === k)?.label ?? k) + " · " + (v ?? ""),
           ),
         );
+      for (const x of fields.filter(
+        (x) => x.type === "attachment" && item.values?.[x.key],
+      )) {
+        button(row, "تنزيل " + x.label, async () => {
+          const { data, error } = await supabase.storage
+            .from("workspace-forms")
+            .download(scope.company + "/" + item.values[x.key]);
+          if (error || !current()) throw Error();
+          const a = el("a");
+          a.href = URL.createObjectURL(data);
+          a.download = "attachment";
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+        });
+      }
       for (const e of item.history)
         row.append(el("p", [e.action, e.actor, e.at, e.reason].join(" ")));
       if (item.review) {
@@ -484,6 +522,7 @@ export function mountWorkspaces({
         item.version === expected &&
         schema.actions.includes("edit") &&
         (item.state === "pending" ||
+          (item.state === "approved" && !schema.steps.length) ||
           (item.state === "rejected" && schema.resubmit))
       )
         entry(row, item);

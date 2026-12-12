@@ -188,3 +188,70 @@ await assert.rejects(
   /400/,
 );
 console.log("Workspace integration passed");
+const direct = { company: sales, system_key: "sales" };
+const files = [
+  { ...field, type: "attachment", key: "receipt" },
+  { ...field, type: "amount", key: "amount", max: 200 },
+];
+await member.rpc("define_workspace_form", {
+  ...direct,
+  expected: 0,
+  steps: [],
+  resubmit: false,
+  fields: files,
+});
+const path = await member.rpc("workspace_upload", {
+  ...direct,
+  field_key: "receipt",
+});
+assert.match(path, /^[a-f0-9-]{36}\/[a-f0-9-]{36}$/);
+const receipt = path.split("/")[1];
+const submit = () =>
+  member.rpc("workspace_action", {
+    ...direct,
+    token: uuid(),
+    action: "submit",
+    expected: 1,
+    payload: { receipt, amount: 10.5 },
+  });
+await assert.rejects(submit(), /400/);
+const asUser = (user, q) =>
+  sql(
+    "set role authenticated;set request.jwt.claims='{" +
+      '"sub":"' +
+      user.id +
+      '"' +
+      "}';" +
+      q,
+  );
+asUser(
+  member,
+  "insert into storage.objects(bucket_id,name) values('workspace-forms','" +
+    path +
+    "')",
+);
+const row = await submit();
+const count = "select count(*) from storage.objects where name='" + path + "'";
+assert.equal(asUser(owner, count).split("\n").pop(), "0");
+assert.equal(asUser(member, count).split("\n").pop(), "1");
+await member.rpc("workspace_action", {
+  ...direct,
+  token: uuid(),
+  action: "edit",
+  item: row,
+  expected: 1,
+  payload: { amount: 20 },
+});
+assert.equal(
+  (await member.rpc("workspace_form", direct)).items[0].values.amount,
+  20,
+);
+await member.rpc("workspace_action", {
+  ...direct,
+  token: uuid(),
+  action: "delete",
+  item: row,
+  expected: 2,
+});
+assert.equal(asUser(member, count).split("\n").pop(), "0");
+console.log("Storage policy and direct entry passed");

@@ -1,0 +1,49 @@
+-- Optional isolated Supabase Storage adapter. No public URLs or overwrite rights.
+begin;
+insert into storage.buckets(id,name,public,file_size_limit,allowed_mime_types)
+values('workspace-forms','workspace-forms',false,5242880,array['image/png','image/jpeg','application/pdf']);
+
+alter table private.workspace_uploads add column field_key text not null;
+alter table private.workspace_uploads add constraint workspace_file_unique unique(object_id);
+
+create function public.workspace_upload(company uuid,system_key text,field_key text)
+returns text language plpgsql security definer set search_path='' as $$
+declare file_id uuid:=gen_random_uuid();
+begin
+ if not private.workspace_can(company,system_key,'read') or
+ not (private.workspace_can(company,system_key,'add') or private.workspace_can(company,system_key,'edit')) or
+ not exists(select from jsonb_array_elements(nullif(public.workspace_form(company,system_key)->'fields','null'::jsonb)) f
+ where f->>'key'=field_key and f->>'type'='attachment' and (f->>'editable')::boolean and (f->>'active')::boolean)
+ then raise insufficient_privilege; end if;
+ insert into private.workspace_uploads values(company,system_key,auth.uid(),file_id,field_key);
+ return company::text||'/'||file_id::text;
+end $$;
+
+create function private.workspace_object(path text,writing boolean) returns boolean
+language plpgsql stable security definer set search_path='' as $$
+declare u private.workspace_uploads;
+begin
+ select * into u from private.workspace_uploads where c::text||'/'||object_id::text=path;
+ if not found or not private.workspace_can(u.c,u.m,'read') then return false; end if;
+ if writing then
+  return u.owner_id=auth.uid() and (private.workspace_can(u.c,u.m,'add') or private.workspace_can(u.c,u.m,'edit'))
+   and exists(select from jsonb_array_elements(nullif(public.workspace_form(u.c,u.m)->'fields','null'::jsonb)) f
+     where f->>'key'=u.field_key and f->>'type'='attachment' and (f->>'editable')::boolean and (f->>'active')::boolean);
+ end if;
+ return exists(select from jsonb_array_elements(nullif(public.workspace_form(u.c,u.m)->'items','null'::jsonb)) i
+  where i->>'author'=u.owner_id::text and i->'values'->>u.field_key=u.object_id::text);
+end $$;
+
+create or replace function private.workspace_file_valid(cid uuid,mod text,k text,file_id uuid)
+returns boolean language sql stable security definer set search_path='' as $$
+ select exists(select from private.workspace_uploads u join storage.objects o
+ on o.bucket_id='workspace-forms' and o.name=cid::text||'/'||file_id::text
+ where u.c=cid and u.m=mod and u.owner_id=auth.uid() and u.object_id=file_id and u.field_key=k and o.owner_id=auth.uid()::text)
+$$;
+revoke all on function private.workspace_file_valid(uuid,text,text,uuid),private.workspace_object(text,boolean),public.workspace_upload(uuid,text,text) from public,anon,authenticated;
+grant execute on function private.workspace_object(text,boolean),public.workspace_upload(uuid,text,text) to authenticated;
+create policy workspace_form_put on storage.objects for insert to authenticated
+ with check(bucket_id='workspace-forms' and private.workspace_object(name,true));
+create policy workspace_form_get on storage.objects for select to authenticated
+ using(bucket_id='workspace-forms' and private.workspace_object(name,false));
+commit;

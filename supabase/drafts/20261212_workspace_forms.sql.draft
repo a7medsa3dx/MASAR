@@ -29,7 +29,7 @@ declare f jsonb; keys text[]:='{}'; prev int;
 begin
  if not private.workspace_admin(company) or not private.workspace_can(company,system_key,'read') then raise insufficient_privilege; end if;
  select coalesce(max(v),0) into prev from private.form_versions where c=company and m=system_key;
- if prev is distinct from expected or not (steps='{}' or steps=array['manager'] or steps=array['team_leader','manager'])
+ if fields is null or prev is distinct from expected or not (steps='{}' or steps=array['manager'] or steps=array['team_leader','manager'])
  or jsonb_array_length(fields)>100 or length(fields::text)>64000 then raise invalid_parameter_value; end if;
  for f in select jsonb_array_elements(fields) loop
   if not coalesce((f->>'key') ~ '^[a-z][a-z0-9_]{0,39}$' and not (f->>'key'=any(keys))
@@ -42,10 +42,15 @@ begin
     then raise invalid_parameter_value; end if;
   if f->>'type' in ('select','multi') and (coalesce(jsonb_array_length(f->'options'),0)=0 or exists(
     select from jsonb_array_elements(f->'options') x where jsonb_typeof(x)<>'string' or trim(x#>>'{}')='')) then raise invalid_parameter_value; end if;
+  if exists(select from private.form_versions h cross join lateral jsonb_array_elements(h.fields) prev_field where h.c=company and h.m=system_key and prev_field->>'key'=f->>'key' and prev_field->>'type'<>f->>'type') then raise invalid_parameter_value; end if;
   keys:=array_append(keys,f->>'key');
  end loop;
  insert into private.form_versions values(company,system_key,prev+1,fields,steps,resubmit);
 end $$;
+
+create function private.workspace_file_valid(cid uuid,mod text,k text,file_id uuid)
+returns boolean language sql stable set search_path='' as $$select false$$;
+revoke all on function private.workspace_file_valid(uuid,text,text,uuid) from public,anon,authenticated;
 
 create function private.valid_input(f jsonb,x jsonb,cid uuid,mod text) returns boolean
 language plpgsql stable set search_path='' as $$
@@ -60,7 +65,7 @@ begin
  elsif typ='date' then return s ~ '^\d{4}-\d{2}-\d{2}$' and s::date is not null;
  elsif typ='time' then return s ~ '^([01]\d|2[0-3]):[0-5]\d$';
  elsif typ='select' then return (f->'options') ? s;
- elsif typ='attachment' then return exists(select from private.workspace_uploads where c=cid and m=mod and owner_id=auth.uid() and object_id=s::uuid);
+ elsif typ='attachment' then return private.workspace_file_valid(cid,mod,f->>'key',s::uuid);
  else
   n:=length(s);
   if n>(case when typ='text' then 255 else 10000 end) then return false; end if;
@@ -89,10 +94,11 @@ declare
  d private.form_versions; r private.form_items; e private.form_events; f jsonb; k text; rest jsonb:=payload;
 begin
  if not private.workspace_can(company,system_key,'read') then raise insufficient_privilege; end if;
+ if action is null or token is null then raise invalid_parameter_value; end if;
  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text||token::text,0));
  select * into e from private.form_events z where z.c=company and z.actor=auth.uid() and z.token=workspace_action.token;
  if found then
-  if e.m<>system_key or e.action<>action or e.id is distinct from coalesce(item,e.id) then raise invalid_parameter_value; end if;
+  if e.m is distinct from system_key or e.action is distinct from action or (action<>'submit' and e.id is distinct from item) then raise invalid_parameter_value; end if;
   return e.id;
  end if;
  if action='submit' then
@@ -107,7 +113,7 @@ begin
  end if;
  if action in ('submit','edit','resubmit') then
   if action<>'submit' and (r.author<>auth.uid() or not private.workspace_can(company,system_key,'edit')
-    or not ((action='resubmit' and r.state='rejected' and d.resubmit) or (action='edit' and r.state='pending')))
+    or not ((action='resubmit' and r.state='rejected' and d.resubmit) or (action='edit' and (r.state='pending' or cardinality(d.steps)=0))))
     then raise insufficient_privilege; end if;
   if jsonb_typeof(payload) is distinct from 'object' or length(payload::text)>100000 then raise invalid_parameter_value; end if;
   if action<>'submit' and exists(select from private.form_versions where c=company and m=system_key and v>d.v) then raise exception 'Schema changed'; end if;
