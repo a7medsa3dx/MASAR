@@ -341,7 +341,23 @@ employee entry fixture verifies that an existing same-date row still permits
 check-in replay, breaks and checkout after the schedule is changed to an
 unsupported range. Its unverified cutoff produces no automatic reminder or
 early-checkout deduction. This does not close an open row from the previous
-date. Manager
-notifications and scheduled jobs are not enabled by these calendar changes.
+date. Manager notifications and scheduled jobs are not enabled by these calendar changes.
 Hosted Auth, RLS and Storage are still outside the local evidence. No
 production flags, data, or grants should be changed as part of this check.
+
+
+#### Read-only calendar cutover snapshot
+
+In isolated Staging only, prepare
+`supabase/checks/company_attendance_calendar_preflight.sql` as a parameterized
+query. In a read-only transaction with verified unfiltered table visibility,
+bind the reviewed company UUID, its exact configured timezone and a finite
+explicit cutover instant. The query excludes the legacy company and declines
+to produce counts if company identity, timezone or visibility is unverified.
+It reports only counts and reason categories for prior-day, same-day and
+unresolved open rows, invalid defaults and effective member schedule issues;
+closed rows do not count. It neither closes any shift nor changes a schedule.
+Reconcile blockers separately and rerun close to cutover when new writes are
+paused through the approved maintenance procedure; a passing snapshot does not
+authorize activation, verify app/host timezone parity, or prove overnight or
+DST transition behavior.

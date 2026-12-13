@@ -50,6 +50,7 @@ try {
   });
   const suites={
     attendance:"check-attendance-tenant-postgres.mjs",
+    attendance_calendar_cutover:"check-attendance-calendar-cutover-postgres.mjs",
     upgrade:"check-legacy-tenant-upgrade-postgres.mjs",
     report_controls:"check-company-report-controls-postgres.mjs",
     commission_summary:"check-company-commission-summary-postgres.mjs",
