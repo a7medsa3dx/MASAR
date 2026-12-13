@@ -147,6 +147,17 @@ The fixture demonstrates failure before the defaults are removed, success
 on a synthetic fully prepared schema, and detection of deliberate schema
 drift. The assessment itself removes no defaults.
 
+## Read-only first-wave catalog check
+
+Use `supabase/checks/workspace_first_wave_catalog_preflight.sql` in a read-only
+operator transaction before considering either workspace foundation or the
+operational backfill. It requires the expected legacy types, nullability and
+single-column keys, distinguishes unrelated column-scoped profile hooks from
+status-affecting hooks, reports relevant DDL event hooks, and rejects existing
+first-wave objects. A reported hook requires review even when its name is
+expected; the check never evaluates trigger bodies, reads business rows,
+verifies a backup, or approves application of the drafts.
+
 ## Optional cross-cluster logical restore
 
 Use trusted PostgreSQL 17 client binaries (the verified run used Debian
