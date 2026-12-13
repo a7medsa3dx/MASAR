@@ -184,3 +184,20 @@ and any strict legacy type requirements first. The isolated identity test
 left the legacy `sale_type` NOT NULL/check intact. It proves the new category
 **ID** is optional; it does not prove that a new company can submit without
 a legacy text label, and does not register or approve any sale.
+
+The private `20261213_submit_reviewed_company_pending_sale_request.sql.draft`
+rehearses pending-only insertion against a sealed isolated catalog. It
+installs **no seal, public RPC, or execute grants**. The fixture authorizes
+only its disposable catalog. Future review must attest the exact target
+catalog, grants and transitive dependencies separately, with DDL quiescent.
+It rejects strict legacy text and any unexpected enabled INSERT hook,
+including drift in the identity guard body; the deliberate exact guard is
+the only supported hook. A new request never uses an old type as a
+placeholder. The routine locks and validates the live-in-transaction test
+company's application allowlist and optional category, parses contacts
+conservatively without default country or commission policy, and binds
+retries to company, employee, client submission UUID and payload. It only
+records one pending request and the private receipt. No customer, sale,
+execution, approval, notification, or commission is created. It must stay
+off until the scoped lists support these UUID-bearing rows and the complete
+isolated app exercise passes.
