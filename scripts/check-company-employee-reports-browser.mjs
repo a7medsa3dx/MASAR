@@ -9,7 +9,11 @@ import {extname,join} from "node:path";
 import {pathToFileURL} from "node:url";
 import {buildStagingPreview} from "./build-staging-preview.mjs";
 
-const {chromium}=await import(pathToFileURL(process.env.TEAMHUB_PLAYWRIGHT_MODULE??"node_modules/playwright-core/index.mjs").href);
+const {chromium,webkit,devices}=await import(pathToFileURL(process.env.TEAMHUB_PLAYWRIGHT_MODULE??"node_modules/playwright-core/index.mjs").href);
+const deviceMode=process.env.TEAMHUB_TEST_DEVICE_PROFILE??"";
+const deviceLocale=process.env.TEAMHUB_TEST_DEVICE_LOCALE??"en";
+if(!["","android","iphone","desktop"].includes(deviceMode)||!["en","ar"].includes(deviceLocale))
+  throw new Error("Unknown synthetic device profile or locale");
 const sdk=await readFile(process.env.TEAMHUB_BROWSER_SUPABASE_SDK??"node_modules/@supabase/supabase-js/dist/umd/supabase.js");
 const root=await mkdtemp(join(tmpdir(),"teamhub-browser-employee-report-"));
 const artifact=join(root,"preview");
@@ -26,7 +30,7 @@ const staticPreview=async(req,res)=>{
   if(!/^(?:platform\/)?[a-zA-Z0-9_.-]+$/.test(name)){res.writeHead(404).end();return;}
   try{
     let file=await readFile(join(artifact,name));
-    if(name==="index.html"){
+    if(name==="index.html"&&!deviceMode){
       const marker="const teamHubCompanyContextEnabled = false;";
       const html=file.toString("utf8");
       if(html.split(marker).length!==2)throw new Error("Company bootstrap test anchor missing");
@@ -81,7 +85,7 @@ const firstReportCalls=[];let firstReportMode=false,submittedFirstReport=null,re
 const profile={id:employee,full_name:"Synthetic employee",username:"fixture",employee_code:"TEST001",
   role:"owner",job_title:"Test only",active:true,avatar_url:null};
 const user={id:employee,aud:"authenticated",role:"authenticated",email:"fixture@example.invalid",app_metadata:{},
-  user_metadata:{el_lithy_locale:"en"},created_at:"2026-01-01T00:00:00Z"};
+  user_metadata:{el_lithy_locale:deviceMode?deviceLocale:"en"},created_at:"2026-01-01T00:00:00Z"};
 const b64=value=>Buffer.from(JSON.stringify(value)).toString("base64url");
 const now=Math.floor(Date.now()/1000),parts=b64({alg:"HS256",typ:"JWT"})+"."+b64({sub:employee,
   aud:"authenticated",role:"authenticated",iat:now,exp:now+3600});
@@ -840,10 +844,19 @@ try{
     return reply(404,{message:"No loopback fixture for this route"});
   });
   await buildStagingPreview({outDir:artifact,appOrigin,backendOrigin,
-    publishableKey:"sb_publishable_local_employee_fixture_abcdefghijklmnopqrstuvwxyz"});
-  browser=await chromium.launch({headless:true,executablePath:process.env.TEAMHUB_CHROMIUM??"/usr/bin/chromium",
+    publishableKey:"sb_publishable_local_employee_fixture_abcdefghijklmnopqrstuvwxyz",
+    managerSaleReviewEnabled:Boolean(deviceMode),managerSaleApprovalEnabled:Boolean(deviceMode)});
+  browser=deviceMode==="iphone"?await webkit.launch({headless:true}):await chromium.launch({
+    headless:true,executablePath:process.env.TEAMHUB_CHROMIUM??"/usr/bin/chromium",
     args:["--no-sandbox","--disable-background-networking"]});
-  const context=await browser.newContext({serviceWorkers:"block",geolocation:{latitude:31.2,longitude:29.9,accuracy:7},permissions:["geolocation"]});
+  const deviceOptions=deviceMode==="iphone"?{...devices["iPhone 13"],viewport:{width:390,height:844}}:
+    deviceMode==="android"?{...devices["Pixel 7"],viewport:{width:360,height:800}}:
+    deviceMode==="desktop"?{viewport:{width:1440,height:900}}:{};
+  const context=await browser.newContext({...deviceOptions,serviceWorkers:"block",
+    ...(!deviceMode?{geolocation:{latitude:31.2,longitude:29.9,accuracy:7},permissions:["geolocation"]}:{})});
+  if(deviceMode)await context.addInitScript(locale=>{
+    try{localStorage.setItem("el_lithy_locale_guest",locale);}catch{}
+  },deviceLocale);
   await context.route("**/*",async route=>{
     const url=route.request().url();
     if(url==="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2")return route.fulfill({body:sdk,contentType:"text/javascript"});
@@ -860,6 +873,24 @@ try{
     await page.locator("#loginButton").click();
   };
   const message=page.locator("#message");
+  async function withinViewport(locator,label) {
+    const sizes=await locator.evaluate(node=>{
+      const bounds=node.getBoundingClientRect(), width=document.documentElement.clientWidth;
+      return {left:bounds.left,right:bounds.right,width,content:node.scrollWidth,client:node.clientWidth,
+        docScroll:document.documentElement.scrollWidth,visible:bounds.width>0&&bounds.height>0};
+    });
+    assert.ok(sizes.visible&&sizes.left>=-1&&sizes.right<=sizes.width+1&&
+      sizes.docScroll<=sizes.width+1&&sizes.content<=sizes.client+1,label+": "+JSON.stringify(sizes));
+  }
+  if(deviceMode){
+    await page.waitForFunction(locale=>document.documentElement.lang===locale,deviceLocale);
+    assert.equal(await page.evaluate(()=>window.innerWidth),deviceOptions.viewport.width);
+    assert.equal(await page.locator("html").getAttribute("dir"),deviceLocale==="ar"?"rtl":"ltr");
+    await page.locator("#loginButton").waitFor();
+    await withinViewport(login,"actual sign-in panel");
+    await withinViewport(page.locator("#loginButton"),"sign-in action");
+    if(deviceMode!=="desktop")assert.ok((await page.locator("#loginButton").boundingBox()).height>=44);
+  }
   await loginWith("WrongPassword");
   await message.getByText("Fixture login denied").waitFor();
   assert.equal(await dashboard.isHidden(),true);
@@ -875,12 +906,25 @@ try{
   assert.equal(await dashboard.isHidden(),true);
   assert.equal(reportCalls.filter(row=>row.table==="daily_reports").length,0);
   assert.equal(attendanceWrites.length,0);
+  if(deviceMode){
+    const heading=deviceLocale==="ar"?"اختار الشركة":"Choose your workspace";
+    await entry.getByRole("heading",{name:heading,exact:true}).waitFor();
+    await withinViewport(entry,"workspace chooser");
+    for(const button of await entry.getByRole("button").all()){
+      await withinViewport(button,"workspace action");
+      if(deviceMode!=="desktop")assert.ok((await button.boundingBox()).height>=44);
+    }
+  }
   await entry.getByRole("button",{name:companies[0].name,exact:true}).click();
   await dashboard.waitFor();
   assert.equal(await page.locator("#dashboardSection").isHidden(),true);
   assert.equal(await page.evaluate(()=>window.APP.isOwner),false);
   assert.equal(await page.evaluate(()=>window.APP.profile.role),"employee");
   assert.equal(await page.locator('[data-etab="chat"],[data-etab="sales"]').count(),0);
+  if(deviceMode){
+    assert.deepEqual(contextCalls.slice(0,2),[null,companies[0].id]);
+    console.log(`Synthetic device startup: ${deviceMode} ${deviceLocale} exact staged login, isolated Auth and company approval profile; correct company and no pre-selection dashboard.`);
+  }else{
   await page.waitForFunction(()=>window.APP?.profile?.username==="fixture");
   const employeeIdentity=()=>page.evaluate(()=>({
     title:document.querySelector("#staffJobTitle").textContent,
@@ -2330,6 +2374,7 @@ try{
   console.log("Manager staff navigation: real menu, gated roster, selected-company reads, empty after workspace change or leaving the page; legacy form stays closed.");
 
   console.log("Chromium employee report smoke: real login form/SDK, HTTP 409 and visible workspace buttons, two-company report/customer/private ratings reads, attendance UI success, mismatched confirmation and stale response isolation, upcoming leave per company, rejected login, pre-dashboard workspace choice and deduplicated focus-time revocation after a 503, and a scoped offsite shift from start to checkout"+(editReportFixture?", plus session-only count recovery, revision-conflict refresh and same-day edit":linkedReportFixture?", plus scoped linked report and refresh after unconfirmed":initialReportFixture?", plus a confirmed first daily report":"")+(directCustomerFixture?", plus direct registration, exact retry, conflict review and stale catalog isolation":"")+(assignmentReplyFixture?", plus assignment response, conflict refresh and stale company response isolation":"")+(employeeSalesFixture?", plus scoped employee sales, separate zero/missing/disabled states and old month isolation":"")+(inviteLinkFixture?", plus invite URL scrubbing, explicit acceptance, refreshed membership and expiry":"")+(firstInviteFixture?", plus isolated first-company Auth, MFA denial and no persisted session":"")+(notebookFixture?", plus read-only notebook scope and late-company response isolation":"")+(leadDashboardFixture?", plus isolated lead shell with two teams, company switch and role revocation"+(leadAttendanceFixture?", and date-bound read-only attendance counts":""):", plus team leader shell off by default")+(platformRegistryFixture?", plus separate platform registry authorization, MFA and revocation":", plus platform registry off by default")+". Account-bound device preferences and local employee sign-out/reload passed. All Auth/API responses are synthetic."+(leaveRequestFixture?" Leave-request refresh and isolation passed.":""));
+  }
 }finally{
   releaseSaleApps();releasePendingInvites();releaseManagerMonth();releaseManagerDetail();releaseStaffSwitch();releaseNorth();releaseAttendance();releaseLeave();releaseLeaveHistory();releaseDirect();releaseAssignmentReply();releaseSales();releaseNote();releaseLead();
   await browser?.close();

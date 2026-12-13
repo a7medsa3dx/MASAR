@@ -125,6 +125,24 @@ It serves a synthetic backend on loopback and blocks all external requests.
 The smoke proves browser request routing and origin/CSP guards; it does
 not verify real sign-in, RLS, Storage, Edge, Realtime, or hosted staging.
 
+For a narrow sign-in and company-choice compatibility check on the exact
+generated staging artifact, use the local browser dependencies above:
+
+```sh
+for profile in iphone android desktop; do
+  for locale in ar en; do
+    TEAMHUB_TEST_DEVICE_PROFILE="$profile" TEAMHUB_TEST_DEVICE_LOCALE="$locale" \
+      node scripts/check-company-employee-reports-browser.mjs
+  done
+done
+```
+
+The iPhone-style profile requires locally installed Playwright WebKit; the
+Android-style and desktop profiles use local Chromium. This checks saved
+language and direction, visible on-screen controls, mobile button size and
+choosing the authorized company using synthetic Auth on loopback. It is not a
+physical device test or hosted Staging proof.
+
 With the same local browser dependencies, run
 `node scripts/check-company-employee-reports-browser.mjs` to exercise the
 actual employee login form, Supabase SDK, company context provider and
