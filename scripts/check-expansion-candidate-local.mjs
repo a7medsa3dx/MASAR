@@ -74,6 +74,37 @@ const targetProof = Object.freeze({
   native_targets_only_and_no_legacy_writes: "Reviewed monthly targets: Targets-only company, exactly one concurrent update, stale and closed months denied, employee eligibility, no legacy or grants.",
 });
 
+// Parent exit codes are insufficient: require each isolated workflow's completed proof.
+const attendanceReportsProofs=Object.freeze({
+  "browser": {
+    "earlier_shift_ui": "Attendance earlier-shift UI: no GPS or start, late other-workspace notice discarded, same-day actions continue.",
+    "manager_open_shift_card": "Manager attendance open-shift review card: separate current date, capped and unresolved counts, two verified workspaces, expired reply and revoked access cleared."
+  },
+  "native": {
+    "attendance_start_schema": "Attendance start schema preflight: typed columns, generated ID, exact full tenant key, insert hook/ACL drift, no attendance changes and no rollout permission.",
+    "manager_open_shift_summary": "Open shift review summary: owner/admin exact company, earlier versus unresolved, bounded counts, legacy and revocation denied, no records or coordinates exposed or written.",
+    "employee_report_day": "Employee report day: same instant yields two company dates, legacy Cairo preserved, missing/drift/revocation denied and report history unchanged.",
+    "reports_cutover_preflight": "Reports cutover preflight: bounded two-day aggregates, duplicate candidates, campaign set and exceptions, hidden under filtered RLS, no writes or release approval.",
+    "earlier_shift_edge": "Company attendance earlier shift guard: exact company midnight, prior or unknown date blocks new starts, no automatic close, same-day replay/checkout and tenant scope preserved.",
+    "employee_report_calendar_gateway": "Employee report calendar through actual local Auth, SDK and PostgREST: exact server day and workspace, legacy Cairo, missing zone and revoked employee denied, report rows unchanged.",
+    "manager_open_shift_gateway": "Open shift review through actual local Auth, SDK and PostgREST: each approved company sees only counts, frontline/lead/revoked denied, no writes or sensitive data."
+  }
+});
+
+function exactFixtureProof(execution,line){
+  if(execution===null)return "not_requested";
+  const lines=(execution?.stdout??"").split(/\r?\n/);
+  return execution?.status===0&&lines.filter(item=>item===line).length===1?"pass":"not_confirmed";
+}
+
+export function attendanceReportsFixtureEvidence(staff,native=null) {
+  return Object.fromEntries([
+    ...Object.entries(attendanceReportsProofs.browser).map(([key,line])=>[key,exactFixtureProof(staff,line)]),
+    ...Object.entries(attendanceReportsProofs.native).map(([key,line])=>[key,exactFixtureProof(native,line)]),
+    ["scope","local_fixtures_only"],
+  ]);
+}
+
 export function targetFixtureEvidence(staff,native=null) {
   const prove=(execution,line)=>{
     if(execution===null)return "not_requested";
@@ -143,12 +174,15 @@ function run(base,candidate) {
     native_employee_edge:evidence.suites.native_auth_postgrest,
     scope:"local_fixtures_only",
   };
+  evidence.attendance_reports_workflow_evidence=attendanceReportsFixtureEvidence(staffExecution,nativeExecution);
+  const missingAttendanceReportsEvidence=Object.values(evidence.attendance_reports_workflow_evidence).includes("not_confirmed");
+  if(missingAttendanceReportsEvidence)console.error("Required local attendance or report workflow evidence was not confirmed.");
   evidence.monthly_target_evidence=targetFixtureEvidence(staffExecution,nativeExecution);
   const missingTargetEvidence=Object.values(evidence.monthly_target_evidence).includes("not_confirmed");
   if(missingTargetEvidence)console.error("Required fixture evidence for monthly targets was not confirmed.");
   assertLocalCandidate({cwd:root,base,candidate});
   console.log(JSON.stringify(evidence,null,2));
-  if(missingTargetEvidence||Object.values(evidence.suites).includes("fail"))process.exitCode=1;
+  if(missingTargetEvidence||missingAttendanceReportsEvidence||Object.values(evidence.suites).includes("fail"))process.exitCode=1;
 }
 
 if(process.argv[1]===fileURLToPath(import.meta.url)){

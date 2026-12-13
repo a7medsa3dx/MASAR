@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { assertLocalCandidate,localExpansionNativeEnv,targetFixtureEvidence } from "../scripts/check-expansion-candidate-local.mjs";
+import { assertLocalCandidate,localExpansionNativeEnv,targetFixtureEvidence,attendanceReportsFixtureEvidence } from "../scripts/check-expansion-candidate-local.mjs";
 
 function fixture(t) {
   const cwd=mkdtempSync(join(tmpdir(),"th-expansion-test-"));
@@ -67,4 +67,20 @@ test("target checkpoint requires the exact child proof, not a green parent alone
   assert.equal(mixed.native_private_audit_and_rollback,"pass");
   assert.equal(mixed.native_reviewed_save,"not_confirmed");
   assert.equal(targetFixtureEvidence({status:0,stdout:"SKIPPED: "+mobile}).mobile_review_and_confirmation,"not_confirmed");
+});
+
+test("local release record requires separate attendance and report proof without promoting it to hosted evidence",()=>{
+  const earlier="Attendance earlier-shift UI: no GPS or start, late other-workspace notice discarded, same-day actions continue.";
+  const report="Employee report day: same instant yields two company dates, legacy Cairo preserved, missing/drift/revocation denied and report history unchanged.";
+  const browser={status:0,stdout:earlier+"\r\n"};
+  const native={status:0,stdout:report+"\n"};
+  assert.equal(attendanceReportsFixtureEvidence(browser).earlier_shift_ui,"pass");
+  assert.equal(attendanceReportsFixtureEvidence(browser).reports_cutover_preflight,"not_requested");
+  assert.equal(attendanceReportsFixtureEvidence(browser,native).employee_report_day,"pass");
+  assert.equal(attendanceReportsFixtureEvidence(browser,native).employee_report_calendar_gateway,"not_confirmed");
+  assert.equal(attendanceReportsFixtureEvidence(browser,native).manager_open_shift_card,"not_confirmed");
+  assert.equal(attendanceReportsFixtureEvidence({...browser,status:1},native).earlier_shift_ui,"not_confirmed");
+  assert.equal(attendanceReportsFixtureEvidence({status:0,stdout:earlier+"\n"+earlier},native).earlier_shift_ui,"not_confirmed");
+  assert.equal(attendanceReportsFixtureEvidence(browser,{status:0,stdout:"Skipped: "+report}).employee_report_day,"not_confirmed");
+  assert.equal(attendanceReportsFixtureEvidence(browser,native).scope,"local_fixtures_only");
 });

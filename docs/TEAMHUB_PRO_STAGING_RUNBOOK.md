@@ -41,6 +41,13 @@ The staff and native suites cannot use a remote DB URL supplied in the
 environment. The JSON separately records hosted Auth/RLS/Storage and
 sale-writer schema/behavior as not verified.
 
+A green parent suite is not sufficient evidence. The candidate record requires
+the exact separate local proofs for employee and manager attendance, calendar
+read gateways, and read-only report and attendance preflights. A missing or
+duplicated required proof fails the requested rehearsal; unrequested native
+checks stay `not_requested`. These checks never approve a cutover or enable
+company-side password changes for independent personal accounts.
+
 The runner refuses mismatched or dirty checkouts, missing/diverged
 baselines, and incomplete Git history. It creates no Git refs and does not
 contact a Supabase project. The baseline must be verified separately; the
