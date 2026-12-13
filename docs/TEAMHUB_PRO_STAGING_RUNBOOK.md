@@ -569,6 +569,17 @@ selected company. Confirm the exact old and new state, then verify the
 save via readback. An ambiguous or stale save requires explicit refresh
 before re-review; never issue a second write automatically.
 
+The private `20261213_company_employee_report_day.sql.draft` is a
+read-only, ungranted resolver for an exact verified active employee.
+It uses that company's exact configured named timezone, retaining Cairo
+only for the known legacy company. This does not change any consumer.
+Before wiring it, reconcile first submission (including linked customers),
+same-day edit and preflight, campaign eligibility and statistics, report
+history, manager defaults, exemption/deferral dates, notifications and
+deductions. A future operational path must use a trusted server instant,
+not a date or zone suggested by the browser, and preserve all recorded
+historical dates without backfilling or reclassifying them.
+
 Do not use an exemption or an elapsed deadline as an inferred submission
 lock. The legacy UI describes those rules in terms of deductions; the
 deployed SQL trigger policy is not present in this checkout. Before wiring

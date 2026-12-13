@@ -58,6 +58,7 @@ try {
     upgrade:"check-legacy-tenant-upgrade-postgres.mjs",
     report_controls:"check-company-report-controls-postgres.mjs",
     reports_module_owner:"check-company-reports-module-owner-postgres.mjs",
+    report_day:"check-company-employee-report-day-postgres.mjs",
     commission_summary:"check-company-commission-summary-postgres.mjs",
     report_customers:"check-company-report-customers-postgres.mjs",
   };
