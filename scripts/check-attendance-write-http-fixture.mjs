@@ -18,7 +18,7 @@ export async function prepareAttendanceWriteFixture(db,pairs){
       add column check_out_lat numeric,add column check_out_lon numeric,add unique(company_id,employee_id,work_date);
     create table public.company_workspace_settings (
       company_id uuid primary key,latitude numeric,longitude numeric,work_start time,work_end time,grace_minutes integer,
-      late_check_in_enabled boolean,late_check_in_amount numeric,early_check_out_enabled boolean,early_check_out_amount numeric);
+      late_check_in_enabled boolean,late_check_in_amount numeric,early_check_out_enabled boolean,early_check_out_amount numeric,timezone text);
     grant select on public.companies,public.profiles,public.company_memberships,public.company_workspace_settings,
       public.employee_work_schedules,public.employee_days_off,public.employee_task_settings to service_role;
     grant select,insert,update on public.attendance to service_role;`);
@@ -30,7 +30,7 @@ export async function prepareAttendanceWriteFixture(db,pairs){
   for(const [n,[company,employee]] of pairs.entries()){
     await db.query("update public.companies set slug=$2 where id=$1",[company,"fixture-company-"+n]);
     await db.query("update public.profiles set full_name=$2 where id=$1",[employee,"Fixture employee "+n]);
-    await db.query("insert into public.company_workspace_settings values($1,10,15,'00:00','23:59',0,false,0,false,0)",[company]);
+    await db.query("insert into public.company_workspace_settings values($1,10,15,'00:00','23:59',0,false,0,false,0,null)",[company]);
   }
 }
 
@@ -44,10 +44,11 @@ export async function checkAttendanceThroughEntry({db,sdkModule,authOrigin,restO
   const hooks=registerHooks({resolve(specifier,context,next){
     return next(specifier==="npm:@supabase/supabase-js@2"?sdkUrl:specifier,context);
   }});
-  let entry,enforceModule=false;
+  let entry,enforceModule=false,companyCalendar=false;
   globalThis.Deno={serve(handler){entry=handler;},env:{get:key=>({
     SUPABASE_URL:restOrigin,SUPABASE_ANON_KEY:"fixture-anon-not-a-real-key",SUPABASE_SERVICE_ROLE_KEY:fixtureServiceToken,
     TENANT_EMPLOYEE_ATTENDANCE_MODULE_GATE_ENABLED:String(enforceModule),
+    TENANT_EMPLOYEE_ATTENDANCE_COMPANY_CALENDAR_ENABLED:String(companyCalendar),
   })[key]}};
   globalThis.fetch=(input,options)=>{
     const request=new Request(input,options),u=new URL(request.url);
@@ -101,6 +102,47 @@ export async function checkAttendanceThroughEntry({db,sdkModule,authOrigin,restO
     await moduleDenied("check_in",south,1);
     enforceModule=false;
     assert.equal((await call("status",south,1)).status,200); // Legacy rollout flag is unchanged.
+    companyCalendar=true;
+    assert.equal((await call("check_in",undefined,1)).status,400);
+    await moduleDenied("status",south,1); // Calendar alone still requires the module.
+    await db.query("update public.company_enabled_modules set enabled=true where company_id=$1 and module_key='attendance'",[south]);
+    const missingZone=await call("status",north,0);
+    assert.equal(missingZone.status,409);
+    assert.equal((await missingZone.json()).code,"COMPANY_ATTENDANCE_TIMEZONE_INVALID");
+    await db.query("update public.company_workspace_settings set timezone='Mars/Olympus' where company_id=$1",[north]);
+    const invalidWrite=await call("check_in",north,0);
+    assert.equal(invalidWrite.status,409);
+    assert.equal((await invalidWrite.json()).code,"COMPANY_ATTENDANCE_TIMEZONE_INVALID");
+    const zones=["Etc/GMT+12","Pacific/Kiritimati"];
+    const localDate=(iso,zone)=>new Intl.DateTimeFormat("sv-SE",{timeZone:zone,year:"numeric",month:"2-digit",day:"2-digit"}).format(iso);
+    const dates=[];
+    for(const [n,company] of [north,south].entries()){
+      await db.query("update public.company_workspace_settings set timezone=$2 where company_id=$1",[company,zones[n]]);
+      const before=new Date();
+      const result=await call("status",company,n);
+      assert.equal(result.status,200);
+      const after=new Date();
+      const payload=await result.json();
+      assert.equal(payload.company_id,company);
+      assert.ok([localDate(before,zones[n]),localDate(after,zones[n])].includes(payload.work_date));
+      dates.push(payload.work_date);
+    }
+    assert.ok(dates[0]<dates[1],"two companies use distinct local work dates");
+    const alternateWrite=await call("check_in",south,1);
+    assert.equal(alternateWrite.status,200);
+    const stored=(await db.query("select work_date::text,check_in from public.attendance where company_id=$1 and check_in is not null",[south])).rows;
+    assert.ok(stored.some(row=>row.work_date===localDate(row.check_in,zones[1])));
+    // Remove only a possible extra synthetic row before the baseline assertion.
+    await db.query("delete from public.attendance where company_id=$1 and check_in is not null and check_out is null",[south]);
+    await db.query("update public.companies set slug='el-lithy-group' where id=$1",[north]);
+    await db.query("update public.company_workspace_settings set timezone=null where company_id=$1",[north]);
+    const legacyBefore=new Date();
+    const legacyResult=await call("status",north,0);
+    assert.equal(legacyResult.status,200);
+    const legacyAfter=new Date();
+    assert.ok([localDate(legacyBefore,"Africa/Cairo"),localDate(legacyAfter,"Africa/Cairo")].includes((await legacyResult.json()).work_date));
+    await db.query("update public.companies set slug='fixture-company-0' where id=$1",[north]);
+    console.log("Company attendance calendar: real local entry uses two exact work dates, rejects missing/invalid zones and retains legacy Cairo.");
     await db.query("delete from public.company_enabled_modules where company_id in ($1,$2) and module_key='attendance'",[north,south]);
     const rows=(await db.query(`select company_id,employee_id,attendance_type,
       (check_in is not null and break_start is not null and break_end is not null and check_out is not null) as completed

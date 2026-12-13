@@ -272,3 +272,18 @@ it checks a subsequent request after disabling Attendance. The shipped
 draft grants no execution and the flag defaults off for compatibility.
 This is a request-entry check, not a claim that a previous request
 already executing when a module is disabled can be interrupted.
+
+The independent `TENANT_EMPLOYEE_ATTENDANCE_COMPANY_CALENDAR_ENABLED` switch is
+off by default. If enabled, the Edge route also enforces the Attendance module
+gate, requires an explicit selected company, and uses that company's configured
+named time zone for the local work date and work-time rules. A missing or
+invalid zone rejects the action before attendance writes. The existing legacy
+company still uses Cairo and its own Friday rules. The native fixture exercises
+two different company dates, a persisted timestamp/date pair, and rejection of
+missing or invalid settings. Unit checks cover midnight and DST.
+
+Do not enable this in a hosted environment yet. Employee/manager screens,
+attendance reminders and other attendance consumers still need reconciliation
+with the authoritative company work date, especially around midnight. This
+change does not reinterpret existing dated records, migrate active shifts, or
+change finance/reporting calendars.

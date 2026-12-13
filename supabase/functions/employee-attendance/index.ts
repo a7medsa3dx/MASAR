@@ -1,4 +1,5 @@
 
+import { attendanceWorkClock } from "./work-clock.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { readLimitedRequestBody } from "../_shared/read-limited-request-body.mjs";
 import { requireTenantRole, resolveTenantActor } from "../_shared/tenant-auth.ts";
@@ -15,26 +16,6 @@ const respond = (data: unknown, status = 200) =>
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-
-function cairoTime() {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Cairo",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date());
-
-  const get = (type: string) =>
-    parts.find(p => p.type === type)?.value || "";
-
-  return {
-    date: `${get("year")}-${get("month")}-${get("day")}`,
-    minutes: Number(get("hour")) * 60 + Number(get("minute")),
-  };
-}
 
 function timeMinutes(value: string) {
   const [hours, minutes] = value.split(":").map(Number);
@@ -222,7 +203,9 @@ Deno.serve(async (req) => {
     }
     const { action: rawAction, latitude, longitude, accuracy, company_id } = body;
     const action = typeof rawAction === "string" ? rawAction : "";
-    const enforceCompanyModule = Deno.env.get("TENANT_EMPLOYEE_ATTENDANCE_MODULE_GATE_ENABLED") === "true";
+    const tenantCalendarEnabled = Deno.env.get("TENANT_EMPLOYEE_ATTENDANCE_COMPANY_CALENDAR_ENABLED") === "true";
+    const enforceCompanyModule = tenantCalendarEnabled ||
+      Deno.env.get("TENANT_EMPLOYEE_ATTENDANCE_MODULE_GATE_ENABLED") === "true";
     if ((action === "status" || enforceCompanyModule) && typeof company_id !== "string") {
       return respond({ error: "اختيار الشركة مطلوب لعرض حالة الحضور" }, 400);
     }
@@ -296,10 +279,16 @@ Deno.serve(async (req) => {
       return respond({ error: "نوع العملية غير صحيح" }, 400);
     }
 
+    // Do not move the legacy company's existing dates or Friday rules.
+    const useCompanyCalendar = tenantCalendarEnabled && companyIdentity.slug !== "el-lithy-group";
+    const attendanceSettingsFields = useCompanyCalendar
+      ? "latitude, longitude, work_start, work_end, grace_minutes, late_check_in_enabled, late_check_in_amount, early_check_out_enabled, early_check_out_amount, timezone"
+      : "latitude, longitude, work_start, work_end, grace_minutes, late_check_in_enabled, late_check_in_amount, early_check_out_enabled, early_check_out_amount";
+
     // تحميل إعدادات الشركة
     const { data: settings, error: settingsError } = await admin
       .from("company_workspace_settings")
-      .select("latitude, longitude, work_start, work_end, grace_minutes, late_check_in_enabled, late_check_in_amount, early_check_out_enabled, early_check_out_amount")
+      .select(attendanceSettingsFields)
       .eq("company_id", actor.companyId)
       .maybeSingle();
 
@@ -311,7 +300,19 @@ Deno.serve(async (req) => {
       }, 500);
     }
 
-    const { date, minutes } = cairoTime();
+    const clockInstant = new Date();
+    const clock = attendanceWorkClock(
+      clockInstant,
+      useCompanyCalendar,
+      "timezone" in settings ? settings.timezone : undefined,
+    );
+    if (!clock) {
+      return respond({
+        code: "COMPANY_ATTENDANCE_TIMEZONE_INVALID",
+        error: "لم يتم ضبط المنطقة الزمنية للشركة بشكل صحيح",
+      }, 409);
+    }
+    const { date, minutes } = clock;
 
     // تحميل صلاحيات المهام التي يديرها المالك فقط
     const { data: taskSettings, error: taskSettingsError } = await admin
@@ -371,7 +372,7 @@ Deno.serve(async (req) => {
     const offsiteFallback = false;
     const offsiteAllowed = taskEnabled("offsite_mission_enabled", offsiteFallback);
 
-    // تحديد يوم الأسبوع حسب تاريخ القاهرة
+    // تحديد يوم الأسبوع حسب تاريخ العمل المحلي
     const [year, month, day] = date.split("-").map(Number);
 
     const dayOfWeek = new Date(
@@ -495,7 +496,7 @@ Deno.serve(async (req) => {
       });
     }
 
-    const now = new Date().toISOString();
+    const now = (useCompanyCalendar ? clockInstant : new Date()).toISOString();
 
     // ==========================================
     // تسجيل الحضور من المكتب
