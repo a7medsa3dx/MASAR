@@ -120,6 +120,70 @@ try{
   await db.query("reset role");
   const versions=(await db.query("select effective_month::text as month from public.company_commission_policies where company_id=$1 order by effective_month",[south])).rows;
   assert.deepEqual(versions,[{month:"2027-01-01"},{month:"2027-02-01"},{month:"2027-05-01"}]);
+  // Load the real target drafts into the same disposable cluster. Existing
+  // ungranted writer remains intact; this exercises the new private guard.
+  await db.query(`alter table public.companies add column slug text;
+    update public.companies set slug=case when id='${north}' then 'fixture-north' else 'fixture-south' end;
+    create table public.monthly_company_targets(company_id uuid not null,month_start date not null,
+      target_amount numeric not null,primary key(company_id,month_start));
+    create table public.monthly_employee_targets(company_id uuid not null,employee_id uuid not null,month_start date not null,
+      target_amount numeric not null,primary key(company_id,employee_id,month_start));`);
+  const viewSql=await draft("20261206_tenant_aware_views");
+  const helper=viewSql.slice(viewSql.indexOf("create or replace function public.get_company_employee_task_setting"),
+    viewSql.indexOf("create or replace view public.monthly_employee_sales_performance"));
+  assert.match(helper,/create or replace function public.get_company_employee_task_setting/);
+  await db.query(helper);
+  await db.query(await draft("20261211_company_monthly_target_mutations"));
+  await db.query(await draft("20261213_reviewed_company_monthly_target"));
+  const targetFn="private.save_reviewed_company_monthly_target(uuid,date,uuid,numeric,numeric)";
+  for(const role of ["anon","authenticated","service_role"]){
+    assert.equal((await db.query("select has_function_privilege($1,$2,'execute') allowed",[role,targetFn])).rows[0].allowed,false);
+  }
+  const target=(company,month,old,next,employee=null,conn=db)=>conn.query(
+    "select private.save_reviewed_company_monthly_target($1,$2,$3,$4,$5) changed",
+    [company,month,employee,old,next]).then(r=>r.rows[0].changed);
+  const targetActor=id=>db.query("select set_config('fixture.actor',$1,false)",[id??""]);
+  const targetMonth="2027-06-01";
+  await targetActor(member); // South owner, North employee.
+  await assert.rejects(target(south,targetMonth,null,"2000"),{code:"42501"});
+  await assert.rejects(target(north,targetMonth,null,"2000"),{code:"42501"});
+  await db.query("update public.company_enabled_modules set enabled=false where company_id=$1",[south]);
+  await db.query("update public.company_enabled_modules set enabled=true where company_id=$1 and module_key='targets'",[south]);
+  assert.equal(await target(south,targetMonth,null,"2000"),true); // Targets only.
+  assert.equal(await target(south,targetMonth,"2000","2000"),false);
+  await assert.rejects(target(south,targetMonth,null,"2200"),{code:"PT409"});
+  for(const amount of ["0","NaN","Infinity","1.123"])await assert.rejects(target(south,targetMonth,"2000",amount),{code:"22023"});
+  await assert.rejects(target(south,"2027-04-01",null,"2000"),{code:"PT409"}); // Closed, even while commissions now off.
+  await assert.rejects(target(south,targetMonth,null,"500",owner),{code:"42501"}); // North staff not eligible.
+  await db.query("insert into public.company_memberships values($1,$2,'member','active')",[south,owner]);
+  assert.equal(await target(south,targetMonth,null,"600.25",owner),true);
+  await db.query("update public.profiles set active=false where id=$1",[owner]);
+  await assert.rejects(target(south,targetMonth,"600.25","700",owner),{code:"42501"});
+  await db.query("update public.profiles set active=true where id=$1",[owner]);
+  await db.query("update public.company_memberships set status='suspended' where company_id=$1 and user_id=$2",[south,owner]);
+  await assert.rejects(target(south,targetMonth,"600.25","700",owner),{code:"42501"});
+  await targetActor(owner);
+  await db.query("insert into public.company_enabled_modules(company_id,module_key,enabled,changed_by) values($1,'targets',true,$2)",[north,owner]);
+  await assert.rejects(target(north,targetMonth,null,"2000"),{code:"PT409"}); // Explicit legacy policy.
+  // Independently check the legacy workspace marker with no recorded legacy policy.
+  await db.query("update public.companies set slug='el-lithy-group' where id=$1",[south]);
+  await targetActor(member);
+  await assert.rejects(target(south,targetMonth,"2000","2200"),{code:"PT409"});
+  await db.query("update public.companies set slug='fixture-south' where id=$1",[south]);
+  const targetConcurrent=new pg.Client({connectionString:url.href});
+  try {
+    await targetConcurrent.connect();
+    await targetConcurrent.query("select set_config('fixture.actor',$1,false)",[member]);
+    const attempts=await Promise.allSettled([
+      target(south,targetMonth,"2000","3000"),target(south,targetMonth,"2000","4000",null,targetConcurrent)
+    ]);
+    assert.equal(attempts.filter(row=>row.status==="fulfilled"&&row.value===true).length,1);
+    assert.equal(attempts.find(row=>row.status==="rejected")?.reason?.code,"PT409");
+  }finally{await targetConcurrent.end();}
+  const finalTargets=(await db.query("select company_id,target_amount::int as amount from public.monthly_company_targets")).rows;
+  assert.equal(finalTargets.length,1);assert.equal(finalTargets[0].company_id,south);
+  assert.ok([3000,4000].includes(finalTargets[0].amount));
+  console.log("Reviewed monthly targets: Targets-only company, exactly one concurrent update, stale and closed months denied, employee eligibility, no legacy or grants.");
   console.log("Reviewed commission policy writes: one winner for concurrent intent; no legacy, implicit targets, closed-month writes or API grants.");
   console.log("Commission policy summary: isolated owner/admin read; optional modules, versions and no legacy policy details.");
 }finally{await db.end();}

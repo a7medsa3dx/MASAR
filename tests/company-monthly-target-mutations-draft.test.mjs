@@ -18,3 +18,11 @@ test("target writes check actor, eligible active employee and the exact company-
   assert.match(sql,/on conflict \(company_id,month_start\) do update/);
   assert.match(sql,/on conflict \(company_id,employee_id,month_start\) do update/);
 });
+
+test("reviewed target depends on Targets only and fences stale or closed periods under the shared lock",()=>{
+  const draft=readFileSync(new URL("../supabase/drafts/20261213_reviewed_company_monthly_target.sql.draft",import.meta.url),"utf8");
+  assert.match(draft,/security invoker[\s\S]*set search_path=''/);
+  assert.match(draft,/pg_advisory_xact_lock[\s\S]*teamhub-commission-period:[\s\S]*module_key='targets'[\s\S]*company_commission_periods[\s\S]*current_amount is distinct from p_expected_amount/);
+  assert.doesNotMatch(draft,/module_key\s*=\s*'(sales|commissions)'|grant execute|security definer/i);
+  assert.match(draft,/revoke all on function private\.save_reviewed_company_monthly_target[\s\S]*from public,anon,authenticated,service_role/);
+});
