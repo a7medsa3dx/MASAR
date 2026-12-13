@@ -14,7 +14,7 @@ export async function startPersonalAccount({
   const link=consumePersonalAccountLink(windowRef);
   const [{createClient},{mountPersonalCv}]=await Promise.all([loadSdk(),loadProfile()]);
   const supabase=createPersonalAccountClient(createClient,config.backendOrigin,config.publishableKey);
-  const [list,create,editor,inbox,interest,saleTypes,commissionSummary]=await Promise.all([
+  const [list,create,editor,inbox,interest,saleTypes,commissionSummary,commissionReview]=await Promise.all([
     config.workspaceListEnabled===true?import("./personal-workspace-list.mjs"):null,
     config.workspaceListEnabled===true&&config.workspaceCreateEnabled===true?import("./personal-company-create.mjs"):null,
     config.workspaceListEnabled===true&&config.workspacePublicEditorEnabled===true?import("./personal-company-public-page.mjs"):null,
@@ -22,10 +22,12 @@ export async function startPersonalAccount({
     config.companyInterestSendEnabled===true?import("./personal-company-interest-send.mjs"):null,
     config.workspaceListEnabled===true&&config.workspaceSaleTypesEnabled===true?import("./personal-company-sale-types.mjs"):null,
     config.workspaceListEnabled===true&&config.workspaceCommissionSummaryEnabled===true?import("./personal-company-commission-summary.mjs"):null,
+    config.workspaceListEnabled===true&&config.workspaceCommissionSummaryEnabled===true&&config.workspaceCommissionReviewEnabled===true?
+      import("./personal-company-commission-review.mjs"):null,
   ]);
   const interestSlug=interest?.personalInterestSlug(interestUrl);
   return mountPersonalAccountShell({root,windowRef,supabase,enabled:true,link,mountProfile:mountPersonalCv,
-    mountInterestSend:interestSlug?args=>interest.mountPersonalCompanyInterestSend({...args,config,slug:interestSlug}):null,mountInterestInbox:inbox?args=>inbox.mountPersonalCompanyInterestInbox({...args,showSharedCv:config.workspaceInterestSharedCvEnabled===true}):null,mountPublicPageEditor:editor?.mountPersonalCompanyPublicPage,mountSaleTypes:saleTypes?.mountPersonalCompanySaleTypes,mountCommissionSummary:commissionSummary?.mountPersonalCompanyCommissionSummary,showWorkspaceModules:config.workspaceModulesEnabled===true,mountWorkspaceList:list?.mountPersonalWorkspaceList,mountCompanyCreate:create?.mountPersonalCompanyCreate});
+    mountInterestSend:interestSlug?args=>interest.mountPersonalCompanyInterestSend({...args,config,slug:interestSlug}):null,mountInterestInbox:inbox?args=>inbox.mountPersonalCompanyInterestInbox({...args,showSharedCv:config.workspaceInterestSharedCvEnabled===true}):null,mountPublicPageEditor:editor?.mountPersonalCompanyPublicPage,mountSaleTypes:saleTypes?.mountPersonalCompanySaleTypes,mountCommissionSummary:commissionSummary?args=>commissionSummary.mountPersonalCompanyCommissionSummary({...args,mountReview:commissionReview?.mountCommissionReview}):null,showWorkspaceModules:config.workspaceModulesEnabled===true,mountWorkspaceList:list?.mountPersonalWorkspaceList,mountCompanyCreate:create?.mountPersonalCompanyCreate});
 }
 
 const configElement=globalThis.document?.getElementById("personal-account-config");

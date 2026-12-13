@@ -10,7 +10,7 @@ const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIG
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
 const settings={appOrigin,backendOrigin,publishableKey:"sb_publishable_synthetic_personal_browser_fixture"};
-const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withCommission=join(artifacts,"commission"),withEditor=join(artifacts,"editor"),withSaleTypes=join(artifacts,"sale-types"),withInbox=join(artifacts,"inbox"),withSharedCv=join(artifacts,"sharedcv"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
+const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withCommission=join(artifacts,"commission"),withCommissionReview=join(artifacts,"commission-review"),withEditor=join(artifacts,"editor"),withSaleTypes=join(artifacts,"sale-types"),withInbox=join(artifacts,"inbox"),withSharedCv=join(artifacts,"sharedcv"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
 const sdkUrl="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 const sdk=`
 export function createClient(url,key,{auth}){
@@ -44,7 +44,14 @@ export function createClient(url,key,{auth}){
       return {data:{session}};
     },
     async signOut(){sessionStorage.removeItem("fixture-session");session=null;subscribed("SIGNED_OUT",null);return {};},
-  }, async rpc(name,{p_company,p_month}){
+  }, async rpc(name,args){
+    const {p_company,p_month}=args;
+    if(name==="append_reviewed_company_commission_policy"){
+      if(!session)throw Error("Unexpected signed-out commission change");
+      fixtureCalls.push(["commission-write",args]);
+      if(window.fixtureCommissionConflict)return {error:{code:"PT409"}};
+      return {data:{company_id:p_company,effective_month:p_month,policy:args.p_mode}};
+    }
     if(name!=="read_company_commission_policy_summary"||!session)throw Error("Unexpected commission request");
     fixtureCalls.push(["commission-summary",p_company,p_month]);
     const north=p_company.endsWith("002");
@@ -52,7 +59,7 @@ export function createClient(url,key,{auth}){
     if(window.fixtureCommissionDenied)return {error:{code:"42501"}};
     const enabled=north;
     return {data:{company_id:p_company,month:p_month,sales_enabled:true,targets_enabled:false,commissions_enabled:enabled,
-      ...(enabled?{policy:"flat",effective_month:p_month,rate:p_month==="2027-01-01"?1.5:2.5}:{policy:"disabled"})}};
+      ...(enabled?{policy:"flat",effective_month:p_month==="2027-02-01"?"2027-01-01":p_month,rate:p_month==="2027-01-01"?1.5:2.5}:{policy:"disabled"})}};
   }, from(table){
     if(table!=="company_memberships")throw new Error("Unexpected table: "+table);
     const filters=[];let projection,roles;
@@ -225,6 +232,8 @@ try{
     personalCompanyCreateEnabled:true,personalWorkspaceModulesEnabled:true,...settings});
   await buildStagingPreview({outDir:withCommission,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceCommissionSummaryEnabled:true,...settings});
+  await buildStagingPreview({outDir:withCommissionReview,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
+    personalWorkspaceCommissionSummaryEnabled:true,personalWorkspaceCommissionReviewEnabled:true,...settings});
   await buildStagingPreview({outDir:withEditor,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceModulesEnabled:true,personalWorkspacePublicEditorEnabled:true,...settings});
   await buildStagingPreview({outDir:withSaleTypes,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
@@ -414,6 +423,47 @@ try{
   await page.getByRole("button",{name:"حدّث إعدادات العمولات",exact:true}).click();
   await page.getByText("إعدادات العمولات مش متاحة.",{exact:false}).waitFor();
   assert.equal(await page.getByText("النسبة: 1.5%",{exact:true}).count(),0);
+  assert.equal(await page.getByRole("button",{name:"راجع السياسة",exact:true}).count(),0);
+  artifact=withCommissionReview;
+  await page.reload();
+  await northCommission.click();
+  await page.getByText("السياسة: نسبة ثابتة",{exact:true}).waitFor();
+  await commissionMonth.fill("2027-02");
+  const policyType=page.getByLabel("نوع السياسة الجديدة",{exact:true});
+  const reviewPolicy=page.getByRole("button",{name:"راجع السياسة",exact:true});
+  const savePolicy=page.getByRole("button",{name:"أكّد وحفّظ السياسة",exact:true});
+  await policyType.selectOption("flat");
+  const flatRate=page.getByLabel("النسبة المئوية",{exact:true});
+  await flatRate.fill("1.25");
+  await reviewPolicy.click();
+  assert.equal(await page.evaluate(()=>fixtureCalls.filter(([k])=>k==="commission-write").length),0);
+  await savePolicy.waitFor();
+  await flatRate.fill("1.5");
+  await savePolicy.waitFor({state:"hidden"});
+  await reviewPolicy.click();
+  await savePolicy.click();
+  await page.getByText("تم حفظ السياسة الجديدة.",{exact:false}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>fixtureCalls.filter(([k])=>k==="commission-write").map(x=>x[1])),[{
+    p_company:"00000000-0000-4000-8000-000000000002",p_month:"2027-02-01",p_expected_effective_month:"2027-01-01",
+    p_mode:"flat",p_rate:1.5,p_tiers:null,
+  }]);
+  await page.getByRole("button",{name:"حدّث إعدادات العمولات",exact:true}).click();
+  await policyType.selectOption("none");
+  await reviewPolicy.click();
+  await southCommission.click();
+  await page.getByText("العمولات غير مفعّلة",{exact:true}).waitFor();
+  assert.equal(await savePolicy.count(),0);
+  assert.equal(await page.evaluate(()=>fixtureCalls.filter(([k])=>k==="commission-write").length),1);
+  await northCommission.click();
+  await commissionMonth.fill("2027-02");
+  await policyType.selectOption("none");
+  await reviewPolicy.click();
+  await page.evaluate(()=>{window.fixtureCommissionConflict=true;});
+  await savePolicy.click();
+  await page.getByText("السياسة اتغيّرت أو الشهر مقفول.",{exact:false}).waitFor();
+  await savePolicy.waitFor({state:"hidden"});
+  assert.equal(await reviewPolicy.isDisabled(),true);
+  assert.equal(await page.evaluate(()=>fixtureCalls.filter(([k])=>k==="commission-write").length),2);
   artifact=withEditor;
   await page.reload();
   const northEdit=page.getByRole("button",{name:"إدارة الصفحة: Fixture company 2",exact:true});
@@ -646,7 +696,7 @@ try{
   assert.equal(await page.getByRole("heading",{name:"إنشاء شركة",exact:true}).count(),0);
   assert.equal(await page.getByText("Fixture company 3",{exact:true}).count(),0);
   assert.ok(requests>0);
-  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, read-only company modules and commission settings, owner sale type settings, explicit public publication, owner-only interest inbox, confirmed interest send, and explicit CV re-consent passed in isolated Chromium.");
+  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, read-only company modules, commission settings and opt-in commission policy review, owner sale type settings, explicit public publication, owner-only interest inbox, confirmed interest send, and explicit CV re-consent passed in isolated Chromium.");
 }finally{
   await browser?.close();
   await rm(artifacts,{force:true,recursive:true});

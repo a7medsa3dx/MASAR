@@ -37,7 +37,7 @@ export function projectCommissionSummary(data,companyId,month){
   return view;
 }
 
-export function mountPersonalCompanyCommissionSummary({root,supabase,company,locale,isCurrent,sessionToken}){
+export function mountPersonalCompanyCommissionSummary({root,supabase,company,locale,isCurrent,sessionToken,mountReview}){
   const doc=root.ownerDocument,t=(ar,en)=>locale==="en"?en:ar;
   const heading=doc.createElement("h3"),label=doc.createElement("label"),month=doc.createElement("input");
   const status=doc.createElement("p"),rows=doc.createElement("ul"),retry=doc.createElement("button");
@@ -49,9 +49,10 @@ export function mountPersonalCompanyCommissionSummary({root,supabase,company,loc
   month.value=now.year+"-"+now.month;
   label.append(month);status.setAttribute("role","status");
   retry.type="button";retry.textContent=t("حدّث إعدادات العمولات","Refresh commission settings");
-  root.replaceChildren(heading,label,retry,status,rows);
+  const editor=doc.createElement("section");
+  root.replaceChildren(heading,label,retry,status,rows,...(mountReview?[editor]:[]));
   let generation=0,closed=false,pinnedToken=null;
-  const clear=()=>{++generation;rows.replaceChildren();};
+  const clear=()=>{++generation;rows.replaceChildren();editor.replaceChildren();};
   const unavailable=()=>{status.textContent=t("إعدادات العمولات مش متاحة. جرّب تاني.","Commission settings are unavailable. Try again.");};
   async function read(){
     clear();
@@ -82,6 +83,10 @@ export function mountPersonalCompanyCommissionSummary({root,supabase,company,loc
     if(data.effectiveMonth)li(t("سارية من: ","Effective from: ")+data.effectiveMonth);
     if(data.policy==="flat")li(t("النسبة: ","Rate: ")+data.rate+"%");
     if(data.policy==="tiered")for(const tier of data.tiers)li(t("من تحقيق ","From achievement ")+tier.minimum_percent+"%: "+tier.rate+"%");
+    if(mountReview&&data.flags[0]&&data.flags[2]&&data.policy!=="legacy_managed"&&data.effectiveMonth!==value){
+      mountReview({root:editor,supabase,company,date,baseline:data.effectiveMonth?data.effectiveMonth+"-01":null,
+        locale,isCurrent:current,sessionToken,pinnedToken});
+    }
   }
   const subscription=supabase.auth.onAuthStateChange?.((event,session)=>{
     if(event==="INITIAL_SESSION"||closed||!isCurrent())return;
