@@ -51,11 +51,12 @@ export async function checkAttendanceThroughEntry({db,sdkModule,authOrigin,restO
   const hooks=registerHooks({resolve(specifier,context,next){
     return next(specifier==="npm:@supabase/supabase-js@2"?sdkUrl:specifier,context);
   }});
-  let entry,enforceModule=false,companyCalendar=false,settingsEnabled=false;
+  let entry,enforceModule=false,companyCalendar=false,settingsEnabled=false,scheduleReview=false;
   globalThis.Deno={serve(handler){entry=handler;},env:{get:key=>({
     SUPABASE_URL:restOrigin,SUPABASE_ANON_KEY:"fixture-anon-not-a-real-key",SUPABASE_SERVICE_ROLE_KEY:fixtureServiceToken,
     TENANT_EMPLOYEE_ATTENDANCE_MODULE_GATE_ENABLED:String(enforceModule),
     TENANT_COMPANY_SETTINGS_ENABLED:String(settingsEnabled),
+    TENANT_COMPANY_WORK_SCHEDULE_REVIEW_ENABLED:String(scheduleReview),
     TENANT_EMPLOYEE_ATTENDANCE_COMPANY_CALENDAR_ENABLED:String(companyCalendar),
   })[key]}};
   globalThis.fetch=(input,options)=>{
@@ -244,6 +245,31 @@ export async function checkAttendanceThroughEntry({db,sdkModule,authOrigin,restO
     assert.deepEqual(await readPair(north),beforeLegacy);
     assert.equal((await save(2,{company_id:north,work_start:"09:00"})).status,200);
     await db.query("update public.companies set slug='fixture-company-0' where id=$1",[north]);
+    // A second opt-in makes the previously reviewed hours and zone mandatory.
+    const exact=async(company)=>(await db.query("select work_start::text,work_end::text,timezone from public.company_workspace_settings where company_id=$1",[company])).rows[0];
+    const reviewed=await exact(south);
+    const reviewPatch=(start,end,expected=reviewed)=>({company_id:south,work_start:start,work_end:end,expected_work_schedule:expected});
+    assert.equal((await save(3,reviewPatch("08:00","24:00"))).status,403);
+    scheduleReview=true;
+    assert.equal((await save(3,paired)).status,400);
+    assert.equal((await save(3,{...reviewPatch("08:00","24:00"),break_minutes:45})).status,400);
+    assert.equal((await save(3,{...reviewPatch("08:00","24:00"),company_id:north})).status,403);
+    assert.equal((await save(3,reviewPatch("08:00","24:00",{...reviewed,timezone:"UTC"}))).status,409);
+    assert.deepEqual(await exact(south),reviewed);
+    const swaps=await Promise.all([save(3,reviewPatch("08:00","24:00")),save(3,reviewPatch("14:00","21:00"))]);
+    assert.deepEqual(swaps.map(r=>r.status).sort(),[200,409]);
+    const winner=await swaps.find(r=>r.status===200).json();
+    const rejected=await swaps.find(r=>r.status===409).json();
+    assert.deepEqual(winner,{success:true,work_schedule:{company_id:south,...await exact(south)}});
+    assert.equal(rejected.code,"COMPANY_WORK_SCHEDULE_STALE");
+    assert.equal((await save(3,reviewPatch("06:00","19:00"))).status,409); // Lost reply is not retried blindly.
+    await db.query("update public.company_workspace_settings set work_start=null,work_end=null,timezone=null where company_id=$1",[south]);
+    const nullable=await exact(south);
+    assert.deepEqual(nullable,{work_start:null,work_end:null,timezone:null});
+    assert.equal((await save(3,reviewPatch("10:00","19:00",nullable))).status,200);
+    assert.equal((await save(3,reviewPatch("10:00","19:00",await exact(south)))).status,400);
+    assert.equal((await save(3,{company_id:south,break_minutes:42})).status,200);
+    console.log("Reviewed working-hours Edge: one concurrent confirmation, stale pair or timezone denied, nullable previous values exact, no wider settings in receipt.");
     console.log("Owner settings Edge: opt-in same-day hours saved as one pair, exact company/role required, blocked changes leave rows unchanged, unrelated and legacy edits preserved.");
     console.log("Company attendance calendar: real local entry uses two exact work dates, rejects missing/invalid zones and retains legacy Cairo.");
     await db.query("delete from public.company_enabled_modules where company_id in ($1,$2) and module_key='attendance'",[north,south]);

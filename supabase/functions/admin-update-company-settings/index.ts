@@ -32,6 +32,20 @@ function validTime(value: unknown) {
   return value === null || (typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value));
 }
 
+const priorTime = (value: unknown): value is string | null =>
+  value === null || (typeof value === "string" && /^(?:(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?|24:00(?::00(?:\.0{1,6})?)?)$/.test(value));
+function reviewedSchedule(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const { work_start, work_end, timezone } = value as Record<string, unknown>;
+  if (Object.keys(value).length !== 3 || !priorTime(work_start) || !priorTime(work_end) ||
+      !(timezone === null || (typeof timezone === "string" && /^[a-zA-Z0-9_+./-]{1,128}$/.test(timezone)))) return null;
+  return { work_start, work_end, timezone };
+}
+
+const wholeMinuteMatches = (stored: string | null, proposed: unknown) =>
+  typeof proposed === "string" && (stored === proposed ||
+    (typeof stored === "string" && stored.slice(0, 5) === proposed && /^:00(?:\.0{1,6})?$/.test(stored.slice(5))));
+
 function validTimezone(value: unknown) {
   if (typeof value !== "string" || !value.trim() || value.length > 64) return false;
   try {
@@ -99,9 +113,10 @@ Deno.serve(async (req) => {
         !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(companyId))
     ) return respond({ error: "Invalid company selection." }, 400);
 
+    const hasScheduleReview = Object.hasOwn(body, "expected_work_schedule");
     const updates: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(body ?? {})) {
-      if (key === "company_id") continue;
+      if (key === "company_id" || key === "expected_work_schedule") continue;
       if (!ALLOWED_FIELDS.has(key)) return respond({ error: "Unsupported company setting." }, 400);
       updates[key] = value;
     }
@@ -205,6 +220,34 @@ Deno.serve(async (req) => {
       }
     } else if (updates.work_end === "24:00") {
       return respond({ error: "Working hours must use HH:MM or be empty." }, 400);
+    }
+
+    const reviewRequired = useCompanyCalendar && Deno.env.get("TENANT_COMPANY_WORK_SCHEDULE_REVIEW_ENABLED") === "true";
+    if (hasScheduleReview && !reviewRequired) {
+      return respond({ code: "COMPANY_WORK_SCHEDULE_REVIEW_NOT_ENABLED", error: "Reviewed hours are not enabled for this workspace." }, 403);
+    }
+    if (reviewRequired) {
+      const expected = reviewedSchedule(body.expected_work_schedule);
+      if (!expected || Object.keys(updates).length !== 2) {
+        return respond({ code: "COMPANY_WORK_SCHEDULE_REVIEW_REQUIRED",
+          error: "Review this company's working hours and confirm only the new hours." }, 400);
+      }
+      if (wholeMinuteMatches(expected.work_start, updates.work_start) && wholeMinuteMatches(expected.work_end, updates.work_end)) {
+        return respond({ code: "COMPANY_WORK_SCHEDULE_UNCHANGED", error: "Working hours have not changed." }, 400);
+      }
+      let guarded = admin.from("company_workspace_settings")
+        .update({ work_start: updates.work_start, work_end: updates.work_end, updated_at: new Date().toISOString() })
+        .eq("company_id", resolution.actor.companyId);
+      for (const [key, value] of Object.entries(expected)) {
+        guarded = value === null ? guarded.is(key, null) : guarded.eq(key, value);
+      }
+      const { data: saved, error } = await guarded.select("company_id,work_start,work_end,timezone").maybeSingle();
+      if (error || (saved && (saved.company_id !== resolution.actor.companyId || saved.timezone !== expected.timezone ||
+          !wholeMinuteMatches(saved.work_start, updates.work_start) || !wholeMinuteMatches(saved.work_end, updates.work_end)))) {
+        return respond({ code: "COMPANY_WORK_SCHEDULE_SAVE_UNCONFIRMED", error: "Save could not be confirmed. Reload the schedule before retrying." }, 500);
+      }
+      if (!saved) return respond({ code: "COMPANY_WORK_SCHEDULE_STALE", error: "Working hours or timezone changed. Review the current schedule." }, 409);
+      return respond({ success: true, work_schedule: saved });
     }
 
     const { data: currentSettings, error: currentSettingsError } = await admin
