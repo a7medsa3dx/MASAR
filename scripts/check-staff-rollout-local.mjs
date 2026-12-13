@@ -31,11 +31,12 @@ const checks=[
   ["Employee notes, tasks and workspace-switch recovery (Chromium)","scripts/check-company-employee-notebook-browser.mjs"],
   ["Sign-in restoration and exact company selection (Chromium)","scripts/check-company-session-startup-browser.mjs"],
   ["Accepted invitation and dashboard recovery (Chromium)","scripts/check-company-invite-handoff-browser.mjs"],
+  ["Personal onboarding, finance settings and company interest (Chromium)","tests/personal-account-browser.mjs"],
   ["Tenant SQL rules (synthetic local databases)","scripts/check-teamhub-sql-local.mjs"],
 ];
 
 export function localStaffFixtureEnv(env={}){
-  const safe={PATH:env.PATH??"",TEAMHUB_TEST_EMPLOYEE_LEAVE_REQUESTS:"1",TEAMHUB_TEST_EMPLOYEE_LINKED_REPORT:"1",TEAMHUB_TEST_EMPLOYEE_REPORT_EDIT:"1",TEAMHUB_TEST_EMPLOYEE_DIRECT_CUSTOMER:"1",TEAMHUB_TEST_EMPLOYEE_ASSIGNMENT_RESPONSE:"1",TEAMHUB_TEST_EMPLOYEE_MONTHLY_SALES:"1",TEAMHUB_TEST_EMPLOYEE_SALE_APPLICATIONS:"1",TEAMHUB_TEST_EMPLOYEE_INVITE_LINK:"1",TEAMHUB_TEST_EMPLOYEE_FIRST_INVITE:"1",TEAMHUB_TEST_EMPLOYEE_NOTEBOOK:"1",TEAMHUB_TEST_TEAM_LEADER_DASHBOARD:"1",TEAMHUB_TEST_PLATFORM_REGISTRY:"1"};
+  const safe={PATH:env.PATH??"",TEAMHUB_TEST_EMPLOYEE_LEAVE_REQUESTS:"1",TEAMHUB_TEST_EMPLOYEE_LINKED_REPORT:"1",TEAMHUB_TEST_EMPLOYEE_REPORT_EDIT:"1",TEAMHUB_TEST_EMPLOYEE_DIRECT_CUSTOMER:"1",TEAMHUB_TEST_EMPLOYEE_ASSIGNMENT_RESPONSE:"1",TEAMHUB_TEST_EMPLOYEE_MONTHLY_SALES:"1",TEAMHUB_TEST_EMPLOYEE_SALE_APPLICATIONS:"1",TEAMHUB_TEST_EMPLOYEE_SALE_TERMS:"1",TEAMHUB_TEST_EMPLOYEE_SALE_CATEGORIES:"1",TEAMHUB_TEST_EMPLOYEE_INVITE_LINK:"1",TEAMHUB_TEST_EMPLOYEE_FIRST_INVITE:"1",TEAMHUB_TEST_EMPLOYEE_NOTEBOOK:"1",TEAMHUB_TEST_TEAM_LEADER_DASHBOARD:"1",TEAMHUB_TEST_TEAM_LEADER_ATTENDANCE:"1",TEAMHUB_TEST_PLATFORM_REGISTRY:"1"};
   for(const [key,mode] of Object.entries(localPaths)){
     const value=env[key];
     if(typeof value!=="string"||!isAbsolute(value))throw new Error(key+" must point to an absolute local file.");

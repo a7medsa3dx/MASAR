@@ -24,7 +24,24 @@ node scripts/check-expansion-candidate-local.mjs BASE_SHA CANDIDATE_SHA > /tmp/t
 ```
 
 This runs inline, preview, all checked-in Node suites and the synthetic staff
-rollout suite. It refuses mismatched or dirty checkouts, missing/diverged
+rollout suite. Staff rehearsals include the opt-in employee sale
+preflight, team-leader attendance, and the separate personal-account
+browser journey (onboarding, finance previews and company interest).
+These browser flows use synthetic backend responses.
+
+Set `TEAMHUB_TEST_EXPANSION_NATIVE=1` to require the disposable
+PostgreSQL/Auth/PostgREST suite in the same pinned run. Set the absolute
+local paths for embedded PostgreSQL, pg, PostgREST, GoTrue, the Supabase
+SDK and jpeg-js from
+[the native fixture guide](TEAMHUB_NATIVE_OPERATIONAL_ACCEPTANCE.md).
+The native suite makes real local Auth and database calls for signup,
+CV, invitations, finance, employee operations and team-leader access.
+Without that option, native status is `not_requested`, never a pass.
+The staff and native suites cannot use a remote DB URL supplied in the
+environment. The JSON separately records hosted Auth/RLS/Storage and
+sale-writer schema/behavior as not verified.
+
+The runner refuses mismatched or dirty checkouts, missing/diverged
 baselines, and incomplete Git history. It creates no Git refs and does not
 contact a Supabase project. The baseline must be verified separately; the
 runner performs no fetch. Its JSON is only local evidence, never approval

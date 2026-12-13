@@ -42,6 +42,8 @@ try {
     await q("insert into public.profiles (id,active,role,auth_email) values ($1,true,'member',$2)",[person,mail]);
     await q("insert into auth.users (id,email,email_confirmed_at) values ($1,$2,case when $3::boolean then now() end)",[person,mail,person!==unverified]);
   }
+  await q(`insert into public.company_settings(id,company_name,allowed_radius_m,grace_minutes,break_minutes,timezone)
+    values(true,'Fixture Legacy Workspace',100,0,0,'UTC')`);
   await draft("20261205_workspace_membership_foundation");
   await draft("20261207_company_workspace_settings");
   await draft("20261208_platform_admins");
@@ -64,10 +66,13 @@ try {
   await q("update "+table+" set issued_at=now()-interval '2 hours',expires_at=now()-interval '1 hour' where id=$1",[expired]);
   await assert.rejects(accept(expired),{code:"42501"});
 
+  const baselineCompanies=await q("select * from public.companies order by id");
+  const baselineMemberships=await q("select * from public.company_memberships order by company_id,user_id");
+  assert.equal(baselineCompanies.length,1);
   const offer = await issue();
   const duplicate = await issue();
-  assert.deepEqual(await q("select * from public.companies"),[]);
-  assert.deepEqual(await q("select * from public.company_memberships"),[]);
+  assert.deepEqual(await q("select * from public.companies order by id"),baselineCompanies);
+  assert.deepEqual(await q("select * from public.company_memberships order by company_id,user_id"),baselineMemberships);
   await assert.rejects(accept(offer,other),{code:"42501"});
   await assert.rejects(accept(offer,creator),{code:"42501"});
   await q("update auth.users set email='different@example.invalid' where id=$1",[owner]);
@@ -78,23 +83,25 @@ try {
   await q("update public.platform_admins set status='active' where user_id=$1",[creator]);
 
   // Force failure on initial settings; no company or membership may survive it.
-  await db.exec("alter table public.company_workspace_settings add constraint fixture_settings_reject check (false)");
+  await db.exec("alter table public.company_workspace_settings add constraint fixture_settings_reject check (false) not valid");
   await assert.rejects(accept(offer),{code:"23514"});
-  assert.deepEqual(await q("select * from public.companies"),[]);
-  assert.deepEqual(await q("select * from public.company_memberships"),[]);
+  assert.deepEqual(await q("select * from public.companies order by id"),baselineCompanies);
+  assert.deepEqual(await q("select * from public.company_memberships order by company_id,user_id"),baselineMemberships);
   assert.deepEqual(await q("select accepted_at from "+table+" where id=$1",[offer]),[{accepted_at:null}]);
   await db.exec("alter table public.company_workspace_settings drop constraint fixture_settings_reject");
 
   const company = await accept(offer);
   await assert.rejects(accept(offer),{code:"42501"});
   await assert.rejects(accept(duplicate),{code:"23505"});
-  assert.deepEqual(await q("select id,created_by from public.companies"),[{id:company,created_by:creator}]);
-  assert.deepEqual(await q("select company_id,user_id,role,status from public.company_memberships"),[
+  assert.deepEqual(await q("select id,created_by from public.companies where id=$1",[company]),[{id:company,created_by:creator}]);
+  assert.deepEqual(await q("select company_id,user_id,role,status from public.company_memberships where company_id=$1",[company]),[
     {company_id:company,user_id:owner,role:"owner",status:"active"}
   ]);
-  assert.deepEqual(await q("select company_id,late_check_in_enabled,daily_report_deduction_enabled from public.company_workspace_settings"),[
+  assert.deepEqual(await q("select company_id,late_check_in_enabled,daily_report_deduction_enabled from public.company_workspace_settings where company_id=$1",[company]),[
     {company_id:company,late_check_in_enabled:false,daily_report_deduction_enabled:false}
   ]);
+  assert.deepEqual(await q("select * from public.companies where id<>$1 order by id",[company]),baselineCompanies);
+  assert.deepEqual(await q("select * from public.company_memberships where company_id<>$1 order by company_id,user_id",[company]),baselineMemberships);
   const [receipt] = await q("select accepted_company_id,accepted_at is not null as accepted from "+table+" where id=$1",[offer]);
   assert.deepEqual(receipt,{accepted_company_id:company,accepted:true});
   console.log("Platform owner handoff: exact verified consent, no creator membership, expiry, replay refusal, safe defaults and atomic rollback passed.");

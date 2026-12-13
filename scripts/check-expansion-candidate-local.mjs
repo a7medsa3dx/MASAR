@@ -1,6 +1,7 @@
 /** Pin a clean release candidate and record evidence from local checks only. */
 import {spawnSync} from "node:child_process";
-import {readdirSync} from "node:fs";
+import {accessSync,constants,readdirSync,statSync} from "node:fs";
+import {isAbsolute} from "node:path";
 import {fileURLToPath} from "node:url";
 
 const SHA = /^[0-9a-f]{40}$/;
@@ -13,6 +14,28 @@ const checks = [
 ];
 const fixturePaths = ["TEAMHUB_CHROMIUM", "TEAMHUB_PLAYWRIGHT_MODULE",
   "TEAMHUB_BROWSER_SUPABASE_SDK", "TEAMHUB_PGLITE_MODULE"];
+
+const nativePaths=Object.freeze({
+  TEAMHUB_TEST_EMBEDDED_POSTGRES_MODULE:constants.R_OK,
+  TEAMHUB_TEST_PG_MODULE:constants.R_OK,
+  TEAMHUB_TEST_POSTGREST_BINARY:constants.X_OK,
+  TEAMHUB_TEST_GOTRUE_BINARY:constants.X_OK,
+  TEAMHUB_TEST_SUPABASE_SDK_MODULE:constants.R_OK,
+  TEAMHUB_TEST_JPEG_JS_MODULE:constants.R_OK,
+});
+
+export function localExpansionNativeEnv(source={}){
+  if(source.TEAMHUB_TEST_EXPANSION_NATIVE!=="1")return null;
+  const env={PATH:source.PATH??"",TEAMHUB_TEST_PERSONAL_CONFIRMATION:"1"};
+  for(const [key,mode] of Object.entries(nativePaths)){
+    const path=source[key];
+    if(typeof path!=="string"||!isAbsolute(path))throw Error(key+" must be an absolute local file for native acceptance.");
+    try{if(!statSync(path).isFile())throw Error("Not a file");accessSync(path,mode);}
+    catch{throw Error(key+" is missing or not usable for native acceptance.");}
+    env[key]=path;
+  }
+  return Object.freeze(env);
+}
 
 function git(cwd,args) {
   return spawnSync("git",args,{
@@ -51,15 +74,30 @@ function run(base,candidate) {
   if(!tests.length)throw new Error("No checked-in Node test files were found.");
   const env={PATH:process.env.PATH,HOME:process.env.HOME,TMPDIR:process.env.TMPDIR};
   for(const key of fixturePaths) if(process.env[key])env[key]=process.env[key];
-  const evidence={...pinned,kind:"local_synthetic_only",
-    suites:{}, isolated_staging:"not_verified", merge_or_release_ready:false};
+  const nativeEnv=localExpansionNativeEnv(process.env);
+  const evidence={...pinned,kind:"local_synthetic_only",suites:{},
+    isolated_staging:"not_verified",
+    release_gates:{
+      hosted_auth_rls_storage:"not_verified",
+      employee_sale_writer_matching_schema_and_behavior:"not_verified",
+      production_rollout:"not_attempted",
+    },
+    merge_or_release_ready:false};
+
   for(const [key,args] of checks){
     console.error("\nLocal candidate check: "+key);
     const execution=spawnSync(process.execPath,key==="node"?[...args,...tests]:args,{
-      cwd:root,env,stdio:["ignore",2,2],timeout:key==="staff"?300000:120000,killSignal:"SIGKILL",
+      cwd:root,env,stdio:["ignore",2,2],timeout:key==="staff"?600000:120000,killSignal:"SIGKILL",
     });
     evidence.suites[key]=execution.status===0?"pass":"fail";
   }
+  if(nativeEnv){
+    console.error("\nLocal candidate check: native disposable Auth + PostgREST");
+    const execution=spawnSync(process.execPath,["scripts/check-operational-postgres-isolated.mjs"],{
+      cwd:root,env:nativeEnv,stdio:["ignore",2,2],timeout:180000,killSignal:"SIGKILL",
+    });
+    evidence.suites.native_auth_postgrest=execution.status===0?"pass":"fail";
+  }else evidence.suites.native_auth_postgrest="not_requested";
   assertLocalCandidate({cwd:root,base,candidate});
   console.log(JSON.stringify(evidence,null,2));
   if(Object.values(evidence.suites).includes("fail"))process.exitCode=1;

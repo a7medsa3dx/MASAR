@@ -33,6 +33,7 @@ try {
     create table public.company_settings(id boolean primary key, company_name text);
   `);
   await q("insert into public.profiles (id,active,role) values ($1,true,'member'),($2,true,'owner'),($3,true,'member')",[member,owner,outsider]);
+  await q("insert into public.company_settings(id,company_name) values(true,'Fixture Legacy Workspace')");
   await draft("20261205_workspace_membership_foundation");
   await draft("20261207_company_teams_foundation");
   await draft("20261211_company_projects_foundation");

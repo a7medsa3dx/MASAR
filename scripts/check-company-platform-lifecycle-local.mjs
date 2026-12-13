@@ -31,6 +31,7 @@ try {
   `);
   await query("insert into public.profiles (id,active,role) values ($1,true,'member'),($2,true,'owner'),($3,true,'member'),($4,false,'member')",
     [admin, owner, suspended, inactive]);
+  await query("insert into public.company_settings(id,company_name) values(true,'Fixture Legacy Workspace')");
   await draft("20261205_workspace_membership_foundation");
   await draft("20261208_platform_admins");
   await query("insert into public.companies (id,name,slug,status) values ($1,'North','north','active'),($2,'South','south','active'),($3,'Archived','archive','archived')", [north, south, archived]);
