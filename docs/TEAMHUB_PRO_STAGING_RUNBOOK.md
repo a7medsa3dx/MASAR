@@ -588,6 +588,17 @@ company, and returns just the company/date/timezone. It is not wired to
 the report form or any writer. Leave hosted grants and
 `TENANT_EMPLOYEE_REPORT_CALENDAR_ENABLED` off pending separate verification.
 
+Before a coordinated Reports timezone handoff, use
+`supabase/checks/company_report_calendar_preflight.sql` only in isolated
+Staging. Start a read-only transaction with independently verified
+unfiltered visibility and bind the company ID, its exact configured zone,
+and the intended as-of instant. The snapshot compares Cairo and local date,
+lists aggregate overlap/duplicate counts, compares eligible campaigns, and
+counts exemptions and deferrals on either day. It omits employee and customer
+details and excludes the legacy company. A clear snapshot only means those
+limited checks did not find a conflict at that instant. It does not validate
+live data, all consumers, schedules, or permission to switch.
+
 Do not use an exemption or an elapsed deadline as an inferred submission
 lock. The legacy UI describes those rules in terms of deductions; the
 deployed SQL trigger policy is not present in this checkout. Before wiring
