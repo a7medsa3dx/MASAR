@@ -1,0 +1,22 @@
+-- DRAFT ONLY. Requires isolated staging approval rehearsal and deploy review.
+-- No EXECUTE grants: never expose the actor-parameter adapter to browsers.
+begin;
+create function public.approve_existing_customer_sale_request_after_review(
+ p_actor uuid,p_company uuid,p_request uuid,p_expected_updated_at timestamptz
+)
+returns jsonb language plpgsql security definer
+set search_path='' set row_security=off set timezone='UTC' as $fn$
+declare
+ result jsonb;
+begin
+ result:=private.approve_reviewed_existing_customer_sale(p_actor,p_company,p_request,p_expected_updated_at);
+ if result->>'status' is distinct from 'recorded' or result->>'updated_at' is null then
+   raise sqlstate 'PT409' using message='Sale approval was not confirmed';
+ end if;
+ return pg_catalog.jsonb_build_object('company_id',p_company,'request_id',p_request,
+   'status','recorded','updated_at',result->>'updated_at');
+end;
+$fn$;
+revoke all on function public.approve_existing_customer_sale_request_after_review(uuid,uuid,uuid,timestamptz)
+ from public,anon,authenticated,service_role;
+commit;

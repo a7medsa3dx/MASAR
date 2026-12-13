@@ -4,6 +4,7 @@ import {readFile,mkdtemp,rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {pathToFileURL} from "node:url";
+import {buildCompanySaleRequestReview} from "../supabase/functions/company-sale-request-review/handler.mjs";
 const load=p=>import(pathToFileURL(p).href);
 const pglite=process.env.TEAMHUB_PGLITE_MODULE;
 const native=process.env.TEAMHUB_APPROVAL_NATIVE_MODULE;
@@ -65,7 +66,7 @@ async function setup(db){
  ('${id(33)}','${id(1)}','${id(6)}','${id(10)}',null,80,'2026-12-13','${at}','pending','+15555550199',null);
  `);
  for(const f of ["submit_reviewed_company_pending_sale_request","reviewed_pending_sale_customer_match","reviewed_company_sale_receipt",
-   "reviewed_company_sale_downstream_shape","approve_reviewed_existing_customer_sale"]) await apply(db,f);
+   "reviewed_company_sale_downstream_shape","approve_reviewed_existing_customer_sale","reviewed_existing_customer_sale_gateway"]) await apply(db,f);
 }
 const run=async(db,a=4,c=1,r=30,t=at)=>(await db.query(
   "select private.approve_reviewed_existing_customer_sale($1,$2,$3,$4) approval",[id(a),id(c),id(r),t])).rows[0].approval;
@@ -99,6 +100,56 @@ test("existing-customer approval writes one sale and one execution, replays exac
  assert.deepEqual(result,[20,21].map(n=>({master_customer_id:id(n),sale_type:null,application_type_id:id(10)})));
  assert.deepEqual(await counts(db),{sales:2,executions:2,customers:2,legacy_rate:"0.005"});
  assert.equal((await db.query("select has_function_privilege('authenticated','private.approve_reviewed_existing_customer_sale(uuid,uuid,uuid,timestamp with time zone)','EXECUTE') ok")).rows[0].ok,false);
+ }finally{await client.close();}
+});
+test("manager gateway approves against the actual synthetic writer only with verified identity, consent and matching company", {skip:!pglite},async()=>{
+ const {PGlite}=await load(pglite),client=new PGlite();
+ const db={query:(sql,params)=>params||/^select\b/i.test(sql.trim())?client.query(sql,params):client.exec(sql)};
+ try{
+ await setup(db);
+ let enabled=false,authCalls=0,rpcCalls=0,aal="aal1",actor=id(4),verifiedEmail=at,subject=actor;
+ const origin="https://teamhub-stage.pages.dev";
+ const handler=buildCompanySaleRequestReview({origin,enabled:()=>true,approvalEnabled:()=>enabled,
+  getAuth:()=>({
+   getUser:async()=>{authCalls++;return {data:{user:{id:actor,is_anonymous:false,email_confirmed_at:verifiedEmail,
+      factors:[{status:"verified"}]}}};},
+   getClaims:async()=>({data:{claims:{sub:subject,aal}}})
+  }),
+  getService:()=>({rpc:async(name,p)=>{
+   rpcCalls++;
+   assert.equal(name,"approve_existing_customer_sale_request_after_review");
+   assert.equal(p.p_actor,actor);
+   try {return {data:(await db.query(
+     "select public.approve_existing_customer_sale_request_after_review($1,$2,$3,$4) result",
+     [p.p_actor,p.p_company,p.p_request,p.p_expected_updated_at])).rows[0].result};}
+   catch(error){return {error};}
+  }})
+ });
+ const send=(extra={},requestOrigin=origin)=>handler(new Request("https://test.invalid/review",{
+    method:"POST",headers:{Origin:requestOrigin,Authorization:"Bearer fake-session","Content-Type":"application/json"},
+    body:JSON.stringify({action:"approve",company_id:id(1),request_id:id(30),expected_updated_at:at,confirmed:true,...extra})
+ }));
+ assert.equal((await send()).status,403);assert.equal(authCalls,0);
+ enabled=true;
+ assert.equal((await send({confirmed:false})).status,400);
+ assert.equal((await send({p_actor:id(4)})).status,400);
+ assert.equal((await send({},"https://example.invalid")).status,403);
+ assert.equal((await send()).status,403);
+ aal="aal2";subject=id(5);
+ assert.equal((await send()).status,403);
+ subject=actor;verifiedEmail=null;
+ assert.equal((await send()).status,401);assert.equal(rpcCalls,0);
+ verifiedEmail=at;
+ assert.equal((await send({company_id:id(2)})).status,403);
+ assert.equal((await send({expected_updated_at:at.replace("123456","123455")})).status,409);
+ const result=await send();
+ assert.equal(result.status,200);
+ const receipt=await result.json();
+ assert.deepEqual(Object.keys(receipt).sort(),["company_id","request_id","status","updated_at"]);
+ assert.equal(receipt.status,"recorded");
+ assert.deepEqual(await (await send()).json(),receipt);
+ assert.deepEqual(await counts(db),{sales:1,executions:1,customers:2,legacy_rate:"0.005"});
+ assert.equal((await db.query("select has_function_privilege('service_role','public.approve_existing_customer_sale_request_after_review(uuid,uuid,uuid,timestamp with time zone)','EXECUTE') ok")).rows[0].ok,false);
  }finally{await client.close();}
 });
 test("two native PostgreSQL sessions reviewing the same original revision get one identical receipt",{skip:!native,timeout:30000},async()=>{
