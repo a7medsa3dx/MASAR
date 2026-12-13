@@ -238,3 +238,11 @@ an archived team, another company, an ordinary employee and company
 owner, and removal of both assignment and company access. Its database
 changes are synthetic setup only; the read route grants nothing in the
 shipping drafts.
+
+The staged leader attendance summary is a separate read-only route. It
+uses the chosen date already stored as `work_date` in the attendance
+ledger, not a new timezone rule. It returns only counts for active
+assigned-team members: checked in, on break, checked out, or no recorded
+check-in. The last count is not a finding of absence or a leave status.
+The real local fixture verifies date and team separation, the Attendance
+switch, and revocation. The draft does not grant execution.

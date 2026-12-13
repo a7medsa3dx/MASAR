@@ -1,0 +1,53 @@
+-- DRAFT ONLY. Requires active company modules, team roster and scoped attendance.
+-- No grants, history export, names, timestamps, location or leave information.
+begin;
+
+create function public.read_company_team_leader_attendance_summary(
+  p_company_id uuid,p_team_id uuid,p_work_date date
+) returns jsonb
+language plpgsql stable security definer
+set search_path='' set row_security=off as $fn$
+declare
+  actor uuid:=private.active_company_team_leader(p_company_id);
+  result jsonb;
+begin
+  if not private.company_module_enabled(p_company_id,'attendance') or not exists(
+    select 1 from public.company_team_memberships l
+    join public.company_teams t on t.company_id=l.company_id and t.id=l.team_id and t.status='active'
+    where l.company_id=p_company_id and l.team_id=p_team_id and l.user_id=actor
+      and l.company_role='team_leader' and l.team_role='team_leader' and l.status='active'
+  ) then raise insufficient_privilege using message='Team attendance is unavailable'; end if;
+  if p_work_date is null or not pg_catalog.isfinite(p_work_date)
+      or p_work_date not between date '2000-01-01' and date '2100-12-31' then
+    raise invalid_parameter_value using message='Choose a valid work date';
+  end if;
+
+  with members as (
+    select m.user_id
+    from public.company_team_memberships a
+    join public.company_memberships m on m.company_id=a.company_id and m.user_id=a.user_id
+      and m.role='member' and m.status='active'
+    join public.profiles p on p.id=m.user_id and p.active is true and p.account_status='active'
+    where a.company_id=p_company_id and a.team_id=p_team_id and a.company_role='member'
+      and a.team_role='member' and a.status='active'
+  ), statuses as (
+    select case when s.has_checkout then 'checked_out' when s.has_break then 'on_break'
+      when s.has_checkin then 'checked_in' else 'no_recorded_checkin' end as status
+    from members m cross join lateral (
+      select count(*)>0 as has_checkin,pg_catalog.bool_or(a.check_out is not null) as has_checkout,
+        pg_catalog.bool_or(a.break_start is not null and a.break_end is null) as has_break
+      from public.attendance a where a.company_id=p_company_id and a.employee_id=m.user_id
+        and a.work_date=p_work_date and a.check_in is not null
+    ) s
+  )
+  select pg_catalog.jsonb_build_object('company_id',p_company_id,'team_id',p_team_id,'work_date',p_work_date,
+    'members',count(*),'checked_in',count(*) filter(where status='checked_in'),
+    'on_break',count(*) filter(where status='on_break'),'checked_out',count(*) filter(where status='checked_out'),
+    'no_recorded_checkin',count(*) filter(where status='no_recorded_checkin')) into result
+  from statuses;
+  return result;
+end;
+$fn$;
+revoke all on function public.read_company_team_leader_attendance_summary(uuid,uuid,date)
+  from public,anon,authenticated,service_role;
+commit;
