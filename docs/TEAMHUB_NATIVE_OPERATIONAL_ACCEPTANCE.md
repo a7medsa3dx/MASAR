@@ -158,6 +158,17 @@ first-wave objects. A reported hook requires review even when its name is
 expected; the check never evaluates trigger bodies, reads business rows,
 verifies a backup, or approves application of the drafts.
 
+## Atomic first-wave rehearsal
+
+On a disposable loopback database only, the native suite checks the exact
+workspace foundation and operational company-ID drafts in one transaction.
+It holds a read lock on the last operational table, then separately simulates
+a missing late prerequisite: both failures must revert the foundation as
+well as backfill. A positive case preserves legacy rows, defaults, settings
+and enabled ordinary UPDATE hooks, including inactive profile status. The
+short lock wait is a test setting, not a production lock window or an apply
+procedure. The checked-in SQL remains draft-only.
+
 ## Optional cross-cluster logical restore
 
 Use trusted PostgreSQL 17 client binaries (the verified run used Debian

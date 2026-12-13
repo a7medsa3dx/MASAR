@@ -59,6 +59,7 @@ try {
     employment_terms_draft:"check-employment-terms-draft-postgres.mjs",
     upgrade:"check-legacy-tenant-upgrade-postgres.mjs",
     first_wave_catalog:"check-workspace-first-wave-catalog-postgres.mjs",
+    first_wave_atomic:"check-workspace-first-wave-atomic-postgres.mjs",
     report_controls:"check-company-report-controls-postgres.mjs",
     reports_module_owner:"check-company-reports-module-owner-postgres.mjs",
     report_day:"check-company-employee-report-day-postgres.mjs",
