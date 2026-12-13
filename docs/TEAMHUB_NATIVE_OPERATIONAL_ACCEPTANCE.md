@@ -388,3 +388,16 @@ precede it, and deductions follow it. The locally rehearsed identity/default
 shape does not establish the production table or trigger definitions. No
 serialized writer is installed, and no payroll, leave, checkout or legacy
 path is changed by this check.
+
+#### Open shift review counts
+
+The unapplied `20261213_company_open_shift_review_summary.sql.draft`
+provides only a read-only count for an active owner/admin with Attendance
+enabled in the exact selected non-legacy company. A future gateway must
+supply the verified actor and current server instant. Missing or invalid
+company timezone is not interpreted as Cairo. Prior-date open rows and
+unresolved open dates/timestamps are counted separately; normal current-day
+open and all closed shifts are not counted. Each category reports up to
+500 and an explicit capped indicator, so a capped value is not an exact
+total. No IDs, people, times, coordinates or payroll values are returned.
+This does not authorize a writer, close any shift or activate a new UI.

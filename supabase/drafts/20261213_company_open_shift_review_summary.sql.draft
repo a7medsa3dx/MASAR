@@ -1,0 +1,61 @@
+-- DRAFT ONLY. Read-only owner/admin aggregate for a reviewed current company.
+-- A future service must bind the verified actor and server instant itself.
+begin;
+create function private.read_company_open_shift_review_summary(
+  p_actor uuid,p_company uuid,p_instant timestamptz
+)
+returns jsonb
+language plpgsql stable security invoker
+set search_path='' set row_security=off as $fn$
+declare
+  company_zone text;
+  company_day date;
+  earlier_count integer;
+  unresolved_count integer;
+begin
+  if p_actor is null or p_company is null then
+    raise insufficient_privilege using message='Company shift review unavailable';
+  end if;
+  if p_instant is null or not pg_catalog.isfinite(p_instant) then
+    raise invalid_parameter_value using message='A verified work instant is required';
+  end if;
+  begin
+    select s.timezone into strict company_zone
+    from public.company_memberships m join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    left join public.company_workspace_settings s on s.company_id=c.id
+    join public.company_enabled_modules cfg on cfg.company_id=c.id and cfg.module_key='attendance' and cfg.enabled is true
+    where m.company_id=p_company and m.user_id=p_actor and m.status='active' and m.role in ('owner','admin')
+      and c.status='active' and nullif(pg_catalog.btrim(c.slug),'') is not null and c.slug<>'el-lithy-group'
+      and p.active is true and p.account_status='active';
+  exception when no_data_found or too_many_rows then
+    raise insufficient_privilege using message='Company shift review unavailable';
+  end;
+  if company_zone is null or pg_catalog.char_length(company_zone)>128
+    or company_zone !~ '^(UTC|[A-Za-z_]+(/[A-Za-z0-9_+.-]+)+)$'
+    or not exists(select 1 from pg_catalog.pg_timezone_names z where z.name=company_zone) then
+    raise exception using errcode='PT409',message='Company attendance timezone is not confirmed';
+  end if;
+  company_day:=(p_instant at time zone company_zone)::date;
+  -- Bound each category independently; don't disclose people, times, IDs,
+  -- notes, coordinates or payroll information. A stored work date is never rewritten.
+  select count(*)::int into earlier_count from (
+    select 1 from public.attendance a where a.company_id=p_company and a.check_in is not null and a.check_out is null
+      and a.work_date<company_day and pg_catalog.isfinite(a.work_date)
+      and pg_catalog.isfinite(a.check_in) and a.check_in<=p_instant
+    limit 501
+  ) previous;
+  select count(*)::int into unresolved_count from (
+    select 1 from public.attendance a where a.company_id=p_company and a.check_in is not null and a.check_out is null
+      and (a.work_date is null or not pg_catalog.isfinite(a.work_date) or a.work_date>company_day
+           or not pg_catalog.isfinite(a.check_in) or a.check_in>p_instant)
+    limit 501
+  ) unresolved;
+  return pg_catalog.jsonb_build_object('company_id',p_company,'work_date',company_day,
+    'earlier_open',least(earlier_count,500),'unresolved_open',least(unresolved_count,500),
+    'earlier_capped',earlier_count>500,'unresolved_capped',unresolved_count>500);
+end;
+$fn$;
+revoke all on function private.read_company_open_shift_review_summary(uuid,uuid,timestamptz)
+  from public,anon,authenticated,service_role;
+commit;

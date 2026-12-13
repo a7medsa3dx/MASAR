@@ -52,6 +52,7 @@ try {
     attendance:"check-attendance-tenant-postgres.mjs",
     attendance_calendar_cutover:"check-attendance-calendar-cutover-postgres.mjs",
     attendance_start_schema:"check-company-attendance-start-schema-postgres.mjs",
+    open_shift_review:"check-company-open-shift-review-summary-postgres.mjs",
     campaign_archive:"check-company-campaign-archive-postgres.mjs",
     employee_private_note:"check-company-private-note-create-postgres.mjs",
     department_schema:"check-company-department-schema-postgres.mjs",
