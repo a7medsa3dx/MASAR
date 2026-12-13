@@ -1,0 +1,12 @@
+-- DRAFT ONLY. Read-only service adapter; never accept a caller-supplied instant.
+-- Verify the actor server-side. No role grants ship with this draft.
+begin;
+create function public.read_company_manager_open_shift_review(p_actor uuid,p_company uuid)
+returns jsonb
+language sql stable security definer
+set search_path='' set row_security=off as $fn$
+  select private.read_company_open_shift_review_summary(p_actor,p_company,pg_catalog.statement_timestamp())
+$fn$;
+revoke all on function public.read_company_manager_open_shift_review(uuid,uuid)
+  from public,anon,authenticated,service_role;
+commit;

@@ -401,3 +401,12 @@ open and all closed shifts are not counted. Each category reports up to
 500 and an explicit capped indicator, so a capped value is not an exact
 total. No IDs, people, times, coordinates or payroll values are returned.
 This does not authorize a writer, close any shift or activate a new UI.
+
+The paired staging-only `company-manager-open-shift-review` gateway
+requires both company calendar mode and
+`TENANT_COMPANY_OPEN_SHIFT_REVIEW_ENABLED`. Its only accepted request field
+is the selected company ID. It requires a confirmed identity, enforces
+existing MFA when enrolled, and the ungranted service adapter uses the
+database statement instant and checks the owner/admin role again. It
+returns the exact company, date and bounded counts only. No new browser
+or service grant ships, and it has no close or adjustment operation.
