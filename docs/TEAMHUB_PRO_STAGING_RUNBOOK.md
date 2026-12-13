@@ -544,6 +544,16 @@ through the transaction. The separately authorized existing-report read still
 works, and only the exact legacy workspace retains previous behavior. This
 does not grant API permissions, enable flags, or change a company setting.
 
+The separate `20261213_reviewed_company_reports_module.sql.draft` reuses
+the existing Reports row. It disables the earlier generic setter only for
+Reports, adds a private reviewed transaction and records each real state
+change in a private audit table. Missing and explicitly disabled are distinct
+review states. Compare the exact timestamp without dropping microseconds; a
+stale review needs a new read. This is not an API and grants no execution.
+Verify the exact deployed writer and table hooks before exposing any paired
+gateway. Do not use the older Reports setter or enable either employee flag
+as part of testing the owner setting.
+
 Do not use an exemption or an elapsed deadline as an inferred submission
 lock. The legacy UI describes those rules in terms of deductions; the
 deployed SQL trigger policy is not present in this checkout. Before wiring

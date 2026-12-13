@@ -1,0 +1,106 @@
+-- DRAFT ONLY. Requires existing company_enabled_modules and workspace identity.
+-- Reuse the canonical Reports row. Nothing is enabled and no API access is granted.
+begin;
+
+create table private.company_reports_module_changes (
+  company_id uuid not null references public.companies(id) on delete restrict,
+  changed_at timestamptz not null check (pg_catalog.isfinite(changed_at)),
+  changed_by uuid not null references public.profiles(id) on delete restrict,
+  previous_enabled boolean,
+  previous_changed_at timestamptz,
+  enabled boolean not null,
+  primary key(company_id,changed_at),
+  check ((previous_enabled is null)=(previous_changed_at is null)),
+  check (previous_changed_at is null or previous_changed_at<changed_at),
+  check (coalesce(previous_enabled,false)<>enabled)
+);
+alter table private.company_reports_module_changes enable row level security;
+revoke all on private.company_reports_module_changes from public,anon,authenticated,service_role;
+
+-- The caller must have verified the actor server-side before passing it.
+-- Never grant this private transaction or a p_actor adapter to browser roles.
+create function private.save_reviewed_company_reports_module(
+  p_actor uuid,p_company uuid,p_expected_enabled boolean,p_expected_changed_at timestamptz,p_enabled boolean
+) returns jsonb language plpgsql security invoker
+set search_path='' set row_security=off as $fn$
+declare
+  prior_enabled boolean;
+  prior_at timestamptz;
+  saved_at timestamptz;
+  saved_enabled boolean;
+  observed_at timestamptz;
+  saved_actor uuid;
+begin
+  if p_actor is null or p_company is null or p_enabled is null
+    or ((p_expected_enabled is null)<>(p_expected_changed_at is null))
+    or (p_expected_changed_at is not null and not pg_catalog.isfinite(p_expected_changed_at)) then
+    raise invalid_parameter_value using message='A reviewed Reports setting is required';
+  end if;
+
+  perform 1 from public.company_memberships m join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company and m.user_id=p_actor and m.status='active' and m.role in ('owner','admin')
+      and c.status='active' and nullif(pg_catalog.btrim(c.slug),'') is not null and c.slug<>'el-lithy-group'
+      and p.active is true and p.account_status='active' for share of m,c,p;
+  if not found then raise insufficient_privilege using message='Company Reports administration required'; end if;
+
+  -- Serialize the missing-row case without taking a broad company write lock.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('teamhub-reviewed-reports-module:'||p_company::text,0));
+  select m.enabled,m.changed_at into prior_enabled,prior_at
+    from public.company_enabled_modules m where m.company_id=p_company and m.module_key='reports' for update;
+  if (prior_enabled,prior_at) is distinct from (p_expected_enabled,p_expected_changed_at) then
+    raise exception using errcode='PT409',message='Reports setting changed; review it again';
+  end if;
+  if coalesce(prior_enabled,false)=p_enabled then
+    return pg_catalog.jsonb_build_object('company_id',p_company,'module_key','reports',
+      'enabled',p_enabled,'changed_at',prior_at,'changed',false);
+  end if;
+
+  -- Do not silently inherit unreviewed side effects from the destination.
+  if exists(select 1 from pg_catalog.pg_trigger t where t.tgrelid='public.company_enabled_modules'::regclass
+      and not t.tgisinternal and t.tgenabled<>'D' and (t.tgtype::integer & 20)<>0)
+    or exists(select 1 from pg_catalog.pg_rewrite r where r.ev_class='public.company_enabled_modules'::regclass
+      and r.ev_type in ('2','3') and r.ev_enabled<>'D') then
+    raise exception using errcode='PT409',message='Reports settings storage must be reviewed';
+  end if;
+  saved_at:=greatest(pg_catalog.clock_timestamp(),prior_at+interval '1 microsecond');
+  if prior_at is null then
+    insert into public.company_enabled_modules(company_id,module_key,enabled,changed_at,changed_by)
+      values (p_company,'reports',p_enabled,saved_at,p_actor)
+      on conflict (company_id,module_key) do nothing
+      returning enabled,changed_at,changed_by into saved_enabled,observed_at,saved_actor;
+  else
+    update public.company_enabled_modules set enabled=p_enabled,changed_at=saved_at,changed_by=p_actor
+      where company_id=p_company and module_key='reports' and changed_at=prior_at and enabled=prior_enabled
+      returning enabled,changed_at,changed_by into saved_enabled,observed_at,saved_actor;
+  end if;
+  if not found or (saved_enabled,observed_at,saved_actor) is distinct from (p_enabled,saved_at,p_actor) then
+    raise exception using errcode='PT409',message='Reports setting changed; review it again';
+  end if;
+  insert into private.company_reports_module_changes
+    (company_id,changed_at,changed_by,previous_enabled,previous_changed_at,enabled)
+    values (p_company,saved_at,p_actor,prior_enabled,prior_at,p_enabled);
+  return pg_catalog.jsonb_build_object('company_id',p_company,'module_key','reports',
+    'enabled',p_enabled,'changed_at',saved_at,'changed',true);
+end;
+$fn$;
+revoke all on function private.save_reviewed_company_reports_module(uuid,uuid,boolean,timestamptz,boolean)
+  from public,anon,authenticated,service_role;
+
+-- Keep the earlier RPC and its existing permissions for every other module.
+-- Reports may not bypass the verified review path after this draft.
+create or replace function public.set_company_module(p_company_id uuid,p_module text,p_enabled boolean)
+returns void language plpgsql security definer set search_path='' as $fn$
+begin
+  if not private.has_company_role(p_company_id,array['owner','admin']::text[]) then
+    raise insufficient_privilege using message='Company administration required';
+  end if;
+  if p_module='reports' then
+    raise insufficient_privilege using message='Use the reviewed Reports setting';
+  end if;
+  insert into public.company_enabled_modules(company_id,module_key,enabled,changed_by)
+    values(p_company_id,p_module,p_enabled,auth.uid())
+    on conflict(company_id,module_key) do update set enabled=excluded.enabled,changed_by=excluded.changed_by,changed_at=now();
+end;
+$fn$;
+commit;
