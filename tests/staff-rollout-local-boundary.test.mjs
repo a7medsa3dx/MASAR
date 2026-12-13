@@ -23,8 +23,8 @@ test("only the opt-in attendance browser fixture receives the work date switch",
 });
 
 
-test("schedule and campaign review flags exist only in the predeclared isolated child",()=>{
+test("employee note, schedule and campaign write flags exist only in the predeclared isolated child",()=>{
   assert.deepEqual(stagedOwnerControlsPreviewEnv,{...attendanceCalendarPreviewEnv,
-    TEAMHUB_TEST_SCHEDULE_EDITOR:"1",TEAMHUB_TEST_CAMPAIGN_ARCHIVE:"1"});
+    TEAMHUB_TEST_SCHEDULE_EDITOR:"1",TEAMHUB_TEST_CAMPAIGN_ARCHIVE:"1",TEAMHUB_TEST_EMPLOYEE_PRIVATE_NOTE:"1"});
   assert.ok(Object.isFrozen(stagedOwnerControlsPreviewEnv));
 });

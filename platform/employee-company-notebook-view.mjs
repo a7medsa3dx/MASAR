@@ -1,4 +1,5 @@
 import {EMPLOYEE_NOTEBOOK_LIMIT, loadCompanyEmployeeNotes, loadCompanyEmployeeTasks} from "./company-employee-notebook-client.mjs";
+import {mountEmployeePrivateNoteComposer} from "./company-employee-private-note-composer.mjs";
 
 const CONTEXT_EVENT = "teamhub:company-context-change";
 
@@ -69,6 +70,9 @@ export function mountEmployeeCompanyNotebook({
         filter.value = "all";
         filterLabel.hidden = true;
       }
+      const composer = !task && windowRef.TEAMHUB_EMPLOYEE_PRIVATE_NOTE_CREATE_ENABLED === true
+        ? add(group, "div") : null;
+      let composerMounted = false;
       const entries = add(group, "ul");
       let taskResult = null;
 
@@ -148,6 +152,11 @@ export function mountEmployeeCompanyNotebook({
           if (retry) { retry.remove(); retry = null; }
           if (task) taskResult = result;
           showRows(result);
+          if(composer&&!composerMounted){
+            composerMounted=true;
+            mountEmployeePrivateNoteComposer({host:composer,provider,supabase,employeeId,windowRef,isCurrent:current,text,
+              onSaved:()=>{void refresh();}});
+          }
           if(message)status.textContent=message+" "+status.textContent;
         } catch {
           if (!current()) return;

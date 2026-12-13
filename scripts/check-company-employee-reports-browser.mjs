@@ -32,7 +32,7 @@ const staticPreview=async(req,res)=>{
       if(html.split(marker).length!==2)throw new Error("Company bootstrap test anchor missing");
       // Enable only in this temporary, loopback-served browser fixture.
       file=html.replace(marker,
-        (campaignArchiveFixture?"window.TEAMHUB_COMPANY_CAMPAIGN_ARCHIVE_UI_ENABLED = true; ":"")+(scheduleEditorFixture?"window.TEAMHUB_COMPANY_WORK_SCHEDULE_EDITOR_ENABLED = true; ":"")+"window.TEAMHUB_COMPANY_OFFSITE_ATTENDANCE_ENABLED = true; window.TEAMHUB_EMPLOYEE_REPORT_COMPANY_SELECTOR_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_CUSTOMERS_ENABLED = true; window.TEAMHUB_EMPLOYEE_PENDING_ASSIGNMENTS_ENABLED = true; window.TEAMHUB_PRIVATE_EMPLOYEE_RATINGS_ENABLED = true; "+(attendanceWorkDateFixture?"window.TEAMHUB_COMPANY_ATTENDANCE_WORK_DATE_ENABLED = true; ":"")+(platformRegistryFixture?"window.TEAMHUB_PLATFORM_REGISTRY_ENABLED = true; ":"")+(leadDashboardFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED = true; ":"")+(leadAttendanceFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_ATTENDANCE_ENABLED = true; ":"")+(notebookFixture?"window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; ":"")+(firstInviteFixture?"window.TEAMHUB_FIRST_COMPANY_INVITE_SIGNIN_ENABLED = true; ":"")+(inviteLinkFixture?"window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED = true; ":"")+(saleAppsFixture?"window.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED = true; ":"")+(saleTermsFixture?"window.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED = true; ":"")+(saleCategoryFixture?"window.TEAMHUB_EMPLOYEE_SALE_CATEGORIES_ENABLED = true; ":"")+(employeeSalesFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_MONTHLY_SALES_ENABLED = true; ":"")+(assignmentReplyFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_ASSIGNMENT_RESPONSE_ENABLED = true; ":"")+(directCustomerFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_DIRECT_CUSTOMER_ENABLED = true; ":"")+(editReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_SAME_DAY_EDIT_ENABLED = true; ":"")+(linkedReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_LINKED_REPORT_ENABLED = true; ":"")+(initialReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_INITIAL_REPORT_ENABLED = true; ":"")+(badgeFixture?"window.TEAMHUB_EMPLOYEE_RATING_BADGE_PUBLICATION_ENABLED = true; ":"")+(leaveRequestFixture?"window.TEAMHUB_EMPLOYEE_LEAVE_REQUESTS_ENABLED = true; ":"")+marker.replace("false","true"));
+        (campaignArchiveFixture?"window.TEAMHUB_COMPANY_CAMPAIGN_ARCHIVE_UI_ENABLED = true; ":"")+(scheduleEditorFixture?"window.TEAMHUB_COMPANY_WORK_SCHEDULE_EDITOR_ENABLED = true; ":"")+"window.TEAMHUB_COMPANY_OFFSITE_ATTENDANCE_ENABLED = true; window.TEAMHUB_EMPLOYEE_REPORT_COMPANY_SELECTOR_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_CUSTOMERS_ENABLED = true; window.TEAMHUB_EMPLOYEE_PENDING_ASSIGNMENTS_ENABLED = true; window.TEAMHUB_PRIVATE_EMPLOYEE_RATINGS_ENABLED = true; "+(attendanceWorkDateFixture?"window.TEAMHUB_COMPANY_ATTENDANCE_WORK_DATE_ENABLED = true; ":"")+(platformRegistryFixture?"window.TEAMHUB_PLATFORM_REGISTRY_ENABLED = true; ":"")+(leadDashboardFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED = true; ":"")+(leadAttendanceFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_ATTENDANCE_ENABLED = true; ":"")+(notebookFixture?"window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; ":"")+(privateNoteFixture?"window.TEAMHUB_EMPLOYEE_PRIVATE_NOTE_CREATE_ENABLED = true; ":"")+(firstInviteFixture?"window.TEAMHUB_FIRST_COMPANY_INVITE_SIGNIN_ENABLED = true; ":"")+(inviteLinkFixture?"window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED = true; ":"")+(saleAppsFixture?"window.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED = true; ":"")+(saleTermsFixture?"window.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED = true; ":"")+(saleCategoryFixture?"window.TEAMHUB_EMPLOYEE_SALE_CATEGORIES_ENABLED = true; ":"")+(employeeSalesFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_MONTHLY_SALES_ENABLED = true; ":"")+(assignmentReplyFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_ASSIGNMENT_RESPONSE_ENABLED = true; ":"")+(directCustomerFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_DIRECT_CUSTOMER_ENABLED = true; ":"")+(editReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_SAME_DAY_EDIT_ENABLED = true; ":"")+(linkedReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_LINKED_REPORT_ENABLED = true; ":"")+(initialReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_INITIAL_REPORT_ENABLED = true; ":"")+(badgeFixture?"window.TEAMHUB_EMPLOYEE_RATING_BADGE_PUBLICATION_ENABLED = true; ":"")+(leaveRequestFixture?"window.TEAMHUB_EMPLOYEE_LEAVE_REQUESTS_ENABLED = true; ":"")+marker.replace("false","true"));
     }
     const mime={".mjs":"text/javascript",".html":"text/html; charset=utf-8",".png":"image/png",".ico":"image/x-icon"};
     res.writeHead(200,{"Content-Type":mime[extname(name)]??"application/octet-stream","Cache-Control":"no-store"}).end(file);
@@ -50,6 +50,8 @@ const leadAttendanceFixture=process.env.TEAMHUB_TEST_TEAM_LEADER_ATTENDANCE==="1
 const attendanceLeadCalls=[];let holdLeaderCounts=false,releaseLeaderCounts,leaderCountsHeld;
 const leadDashboardFixture=process.env.TEAMHUB_TEST_TEAM_LEADER_DASHBOARD==="1";
 const notebookFixture=process.env.TEAMHUB_TEST_EMPLOYEE_NOTEBOOK==="1";
+const privateNoteFixture=notebookFixture&&process.env.TEAMHUB_TEST_EMPLOYEE_PRIVATE_NOTE==="1";
+const privateNoteCalls=[],privateNoteStore=new Map();
 const firstInviteFixture=process.env.TEAMHUB_TEST_EMPLOYEE_FIRST_INVITE==="1";
 const inviteLinkFixture=firstInviteFixture||process.env.TEAMHUB_TEST_EMPLOYEE_INVITE_LINK==="1";
 const saleTermsFixture=process.env.TEAMHUB_TEST_EMPLOYEE_SALE_TERMS==="1";
@@ -453,6 +455,24 @@ try{
         {work_start:"09:15:00",work_end:"18:45:00",timezone:"Africa/Cairo",grace_minutes:0,break_minutes:45,address:"Private North address"}:
         {work_start:"11:30:00",work_end:"20:00:00",timezone:"Europe/Paris",grace_minutes:15,break_minutes:0,address:"Private South address"}):{},available_companies:available});
     }
+    if(url.pathname==="/functions/v1/company-employee-private-note"){
+      const parts=[];for await(const chunk of req)parts.push(chunk);
+      const body=JSON.parse(Buffer.concat(parts).toString());
+      assert.ok(privateNoteFixture&&!staffScenario);
+      assert.equal(auth,"Bearer "+token);
+      assert.equal(body.company_id,companies[1].id);
+      assert.match(body.request_id,/^[0-9a-f-]{14}4[0-9a-f-]{21}$/i);
+      privateNoteCalls.push(body);
+      const saved=privateNoteStore.get(body.request_id);
+      if(!saved){
+        privateNoteStore.set(body.request_id,{id:body.request_id,company_id:body.company_id,employee_id:employee,
+          kind:"note",title:body.title,body:body.body,share_all:false,share_scope:"none",is_shared:false,
+          created_at:"2026-12-11T12:00:00Z",updated_at:"2026-12-11T12:00:00Z"});
+        return reply(503,{code:"PRIVATE_NOTE_UNCONFIRMED"});
+      }
+      assert.equal(saved.title,body.title);assert.equal(saved.body,body.body);
+      return reply(200,{company_id:body.company_id,note_id:body.request_id,visibility:"private"});
+    }
     if(url.pathname==="/functions/v1/company-campaign-archive"){
       const parts=[];for await(const chunk of req)parts.push(chunk);
       const body=JSON.parse(Buffer.concat(parts).toString());
@@ -775,7 +795,7 @@ try{
         const record={id:company.id,company_id:scope,employee_id:employee,kind,title,body:"Synthetic "+kind,
           created_at:"2026-12-11T12:00:00Z",updated_at:null,
           ...(kind==="note"?{share_all:true,share_scope:"all",is_shared:false}:{due_at:null,is_completed:false})};
-        return rows(kind==="note"?[record]:[record,{...record,id:scope.replace(/.$/,"e"),
+        return rows(kind==="note"?[...privateNoteStore.values()].filter(n=>n.company_id===scope).concat(record):[record,{...record,id:scope.replace(/.$/,"e"),
           title:company.name+" completed task",is_completed:true}]);
       }
       if(table==="employee_customers"||table==="customer_assignments"){
@@ -1143,10 +1163,37 @@ try{
     releaseNote();await old;
     assert.doesNotMatch(await notebook.textContent(),/Old North notebook response|Fixture North/);
     assert.ok(notebookReads.every(r=>r.method==="GET"&&r.member==="eq."+employee));
+    const composer=notebook.locator("[data-employee-private-note-composer]");
+    const noteTitle="مذكرة شخصية للاختبار";
+    const noteBody="أفكاري لليوم 🦉";
+    if(privateNoteFixture){
+      await composer.getByLabel("Title (optional)").fill(noteTitle);
+      await composer.getByLabel("Note text").fill(noteBody);
+      await composer.getByRole("button",{name:"Save private note",exact:true}).click();
+      await composer.getByText(/Save not confirmed/).waitFor();
+      assert.equal(await composer.getByLabel("Note text").isDisabled(),true);
+      assert.equal(privateNoteCalls.length,1);
+      await composer.getByRole("button",{name:"Retry same save",exact:true}).click();
+      await composer.getByText("Private note saved.",{exact:true}).waitFor();
+      await notebook.getByText(noteTitle,{exact:true}).waitFor();
+      await notebook.getByText(noteBody,{exact:true}).waitFor();
+      assert.equal(await notebook.getByText(noteTitle,{exact:true}).count(),1);
+      assert.deepEqual(privateNoteCalls,[privateNoteCalls[0],privateNoteCalls[0]]);
+      assert.equal(await composer.getByLabel("Note text").inputValue(),"");
+    }else assert.equal(await composer.count(),0);
     await page.locator('[data-etab="customers"]').click();
     await customerSelector.getByRole("button",{name:companies[0].name,exact:true}).click();
     await customers.getByText(/Fixture North customer/).waitFor();
     assert.ok(!(await notebook.textContent()).includes("Fixture South"));
+    if(privateNoteFixture){
+      await today.click();await notebook.locator("summary").click();
+      await notebook.getByText("Fixture North note",{exact:true}).waitFor();
+      assert.equal(await notebook.getByText(noteTitle,{exact:true}).count(),0);
+      assert.equal(await composer.getByLabel("Note text").inputValue(),"");
+      assert.equal(privateNoteCalls.length,2);
+      console.log("Employee private note browser: Arabic and emoji, explicit same request after lost receipt, re-read list and clear across companies.");
+      await notebook.locator("summary").click();
+    }
   }
   const accountNav=page.locator('[data-etab="account"]');
   const customersNav=page.locator('[data-etab="customers"]');

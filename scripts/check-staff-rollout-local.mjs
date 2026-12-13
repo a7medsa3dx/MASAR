@@ -13,7 +13,7 @@ const localPaths=Object.freeze({
 });
 export const attendanceCalendarPreviewEnv=Object.freeze({TEAMHUB_TEST_ATTENDANCE_WORK_DATE:"1"});
 export const stagedOwnerControlsPreviewEnv=Object.freeze({...attendanceCalendarPreviewEnv,
-  TEAMHUB_TEST_SCHEDULE_EDITOR:"1",TEAMHUB_TEST_CAMPAIGN_ARCHIVE:"1"});
+  TEAMHUB_TEST_SCHEDULE_EDITOR:"1",TEAMHUB_TEST_CAMPAIGN_ARCHIVE:"1",TEAMHUB_TEST_EMPLOYEE_PRIVATE_NOTE:"1"});
 const checks=[
   ["Preview production guard","--test","tests/build-staging-preview.test.mjs"],
   ["Preview isolation (Chromium)","scripts/check-staging-preview-browser.mjs"],
