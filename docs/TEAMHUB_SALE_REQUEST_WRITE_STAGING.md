@@ -104,3 +104,30 @@ behavior for the isolated rollout candidate. Before adding a writer,
 obtain a matching schema-only definition and verify the hooks/dependencies
 on that isolated candidate. Do not infer any missing default or use the
 live employee database for this rehearsal.
+
+## Reconciled Codex decision drafts
+
+- `df85e5a` / `831d37b` add an isolated pending submission receipt;
+  `ff424c8` also persists the exact approved application ID. Do not
+  cherry-pick their complete writers onto this branch: the current
+  development path already uses `private.lock_company_pending_sale_terms`
+  for the current app and optional company category. The Codex writer
+  still accepts only legacy Plus/Triple Zero labels and does not repeat
+  the current sales/module and optional company-category contract. Before
+  adapting any pending writer, verify the exact isolated table shape,
+  stable request/category columns, defaults, and installed hooks.
+- `b2bac71` / `bddab38` contributed the company-scoped row-lock approach
+  for rejection. `20261213_reviewed_company_sale_request_rejection.sql.draft`
+  adapts that approach to a private, ungranted helper for active
+  owner/admin and enabled Sales in a non-legacy company. It requires
+  the reviewed version of an undecided pending request and does not send
+  notifications. An already-decided or uncertain request requires fresh
+  review rather than a blind retry. The isolated test rejects unexpected
+  UPDATE triggers/rules and foreign-key cascades affecting decision fields.
+  It does not attest to the live catalog. A future read must show the
+  exact revision; before a caller or grants, verify the target catalog
+  and review domains, checks, computed fields, index expressions and their
+  dependencies for write side effects.
+- `770ca8f` is not included. Approval, matching customers, sales/execution
+  writes and commissions remain separate, disabled work. The old
+  company's commission rules do not become defaults for anyone else.
