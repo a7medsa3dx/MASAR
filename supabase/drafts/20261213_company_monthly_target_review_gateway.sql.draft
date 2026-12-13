@@ -1,0 +1,21 @@
+-- DRAFT ONLY. Exact, read-only gateway for a separately gated staged adapter.
+-- No API or service role is allowed; the previous write path remains private.
+begin;
+create function public.read_reviewed_company_monthly_target(p_company uuid,p_month date,p_employee uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path=''
+as $review_gateway$
+begin
+  if (select auth.uid()) is null then
+    raise insufficient_privilege using message='Verified account required';
+  end if;
+  -- The private read re-verifies auth.uid(), exact scope and Targets eligibility.
+  return private.read_company_monthly_target_review(p_company,p_month,p_employee);
+end;
+$review_gateway$;
+revoke all on function public.read_reviewed_company_monthly_target(uuid,date,uuid)
+  from public,anon,authenticated,service_role;
+commit;

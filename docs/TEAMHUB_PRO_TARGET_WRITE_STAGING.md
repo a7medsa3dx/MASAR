@@ -32,3 +32,12 @@ ineligible employee scopes return `unavailable` without an amount; a closed
 month returns `closed` without its snapshot. The reviewed transaction must
 still check the current amount and permissions when saving. Neither helper
 has an API role grant or an application caller.
+
+The read-only Edge adapter is separately off by default
+(`TENANT_COMPANY_MONTHLY_TARGET_REVIEW_ENABLED`). It requires the paired
+staging origin and a verified user bearer, forwards only an explicit
+company/month/employee scope, and uses that same bearer, not a service
+credential. The fixed SQL gateway delegates to the scoped review and ships
+without any API execution grant. The local Auth/PostgREST rehearsal grants
+execution to the authenticated role only in its disposable database. No
+route can write targets or fetch legacy financial rules.
