@@ -24,7 +24,12 @@ which optional modules a selected company enabled and which commission
 policy version applies to a given month. It grants read execution only in
 the fixture, confirms owner/admin scope and revocation, and never returns
 company legacy rate or contract details. This is a settings summary, not
-a calculation or a closed-month report.
+a calculation or a closed-month report. The same fixture tests the staged
+append-only policy writer using two PostgreSQL sessions: only one
+simultaneous change reviewed against the same predecessor can be saved.
+Only the fixture enables execution, and it checks that the older direct
+setters cannot bypass the new contract. Changes cannot use the legacy
+policy, change a closed period, or enable targets implicitly.
 The attendance rehearsal rolls back a transaction, then
 restores an earlier snapshot into another database in the same disposable
 cluster. It verifies both the restored rows and the restored policy's results

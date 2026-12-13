@@ -74,5 +74,52 @@ try{
   await db.query("update public.company_memberships set status='suspended' where user_id=$1 and company_id=$2",[admin,north]);
   await as(admin);
   await assert.rejects(get(),{code:"42501"});
+  await db.query("reset role");
+  await db.query(await draft("20261213_company_commission_policy_change"));
+  const writeFn="public.append_reviewed_company_commission_policy(uuid,date,date,text,numeric,jsonb)";
+  for(const role of ["anon","authenticated","service_role"]){
+    for(const signature of [writeFn,"public.set_company_commission_policy(uuid,date,text,numeric)","public.set_company_commission_tiers(uuid,date,jsonb)"]){
+      assert.equal((await db.query("select has_function_privilege($1,$2,'execute') as granted",[role,signature])).rows[0].granted,false);
+    }
+  }
+  await db.query(`grant execute on function ${writeFn} to authenticated`);
+  const append=(target,m,observed,mode,rate=null,tiers=null,conn=db)=>conn.query(
+    "select public.append_reviewed_company_commission_policy($1,$2,$3,$4,$5,$6) as saved",
+    [target,m,observed,mode,rate,tiers===null?null:JSON.stringify(tiers)]).then(r=>r.rows[0].saved);
+  await as(owner);
+  await assert.rejects(append(south,"2027-01-01",null,"flat",1),{code:"42501"});
+  await assert.rejects(append(north,"2027-05-01","2027-04-01","none"),{code:"PT409"});
+  await as(member);
+  await assert.rejects(append(south,"2027-01-01",null,"flat",1),{code:"42501"});
+  await db.query("select public.set_company_module($1,'commissions',true)",[south]);
+  await db.query("select public.set_company_module($1,'targets',false)",[south]);
+  await assert.rejects(append(south,"2027-01-01",null,"legacy"),{code:"22023"});
+  await assert.rejects(append(south,"2027-01-01",null,"flat",1.12345),{code:"22023"});
+  assert.deepEqual(await append(south,"2027-01-01",null,"flat",1.25),
+    {company_id:south,effective_month:"2027-01-01",policy:"flat"});
+  await assert.rejects(append(south,"2027-02-01",null,"none"),{code:"PT409"});
+  const concurrent=new pg.Client({connectionString:url.href});
+  try{
+    await concurrent.connect();
+    await concurrent.query("select set_config('fixture.actor',$1,false)",[member]);
+    await concurrent.query("set role authenticated");
+    const attempts=await Promise.allSettled([
+      append(south,"2027-02-01","2027-01-01","tiered",null,tiers),
+      append(south,"2027-02-01","2027-01-01","none",null,null,concurrent),
+    ]);
+    assert.equal(attempts.filter(item=>item.status==="fulfilled").length,1);
+    assert.equal(attempts.find(item=>item.status==="rejected").reason.code,"PT409");
+  }finally{await concurrent.end();}
+  assert.equal((await get(south,"2027-02-01")).targets_enabled,false);
+  await db.query("reset role");
+  await db.query("insert into private.company_commission_periods(company_id,month_start,closed_by,report_rows) values($1,'2027-04-01',$2,'[]')",[south,member]);
+  await as(member);
+  await assert.rejects(append(south,"2027-03-01","2027-02-01","none"),{code:"PT409"});
+  assert.deepEqual(await append(south,"2027-05-01","2027-02-01","none"),
+    {company_id:south,effective_month:"2027-05-01",policy:"none"});
+  await db.query("reset role");
+  const versions=(await db.query("select effective_month::text as month from public.company_commission_policies where company_id=$1 order by effective_month",[south])).rows;
+  assert.deepEqual(versions,[{month:"2027-01-01"},{month:"2027-02-01"},{month:"2027-05-01"}]);
+  console.log("Reviewed commission policy writes: one winner for concurrent intent; no legacy, implicit targets, closed-month writes or API grants.");
   console.log("Commission policy summary: isolated owner/admin read; optional modules, versions and no legacy policy details.");
 }finally{await db.end();}
