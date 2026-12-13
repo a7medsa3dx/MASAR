@@ -1,6 +1,6 @@
 import {captureEmployeeSaleRequestHistoryScope} from "./company-employee-sale-request-history-client.mjs";
 
-import {loadEmployeeSaleTerms} from "./company-employee-sale-terms-client.mjs";
+import {loadEmployeeSaleCategories,loadEmployeeSaleTerms} from "./company-employee-sale-terms-client.mjs";
 
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const KEY = /^[A-Za-z0-9_-]{1,40}$/;
@@ -37,7 +37,8 @@ export async function loadEmployeeSaleApplications({supabase,scope,current=()=>t
 
 export function installEmployeeSaleApplicationCatalog({windowRef=globalThis.window,provider,supabase,
   enabled=windowRef?.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED===true,
-  termsEnabled=windowRef?.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED===true}={}){
+  termsEnabled=windowRef?.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED===true,
+  categoriesEnabled=windowRef?.TEAMHUB_EMPLOYEE_SALE_CATEGORIES_ENABLED===true}={}){
   if(enabled!==true||provider?.enabled!==true||!supabase?.auth?.getSession||typeof supabase.rpc!=="function")return null;
   const doc=windowRef.document,section=doc?.getElementById("employeeDashboardSection"),
     tab=section?.querySelector('.emp-tab[data-tab="today"]');
@@ -51,6 +52,11 @@ export function installEmployeeSaleApplicationCatalog({windowRef=globalThis.wind
   const showTerms=termsEnabled===true&&typeof supabase.functions?.invoke==="function";
   const check=el("button"),terms=el("p");
   check.type="button";check.className="btn sec";terms.setAttribute("role","status");
+  const showCategories=showTerms&&categoriesEnabled===true;
+  const categoryLabel=el("label"),category=el("select"),categoryStatus=el("p");
+  category.id="employeeSaleCategoryChoice";categoryLabel.htmlFor=category.id;
+  categoryStatus.setAttribute("role","status");
+  if(showCategories)panel.append(categoryLabel,category,categoryStatus);
   if(showTerms)panel.append(check,terms);
   let scope=null,revision=0,termRevision=0,disposed=false,locale;
   const language=()=>doc.documentElement.lang==="en"?"en":"ar";
@@ -65,14 +71,14 @@ export function installEmployeeSaleApplicationCatalog({windowRef=globalThis.wind
   async function verifyTerms(){
     clearTerms();
     if(!panel.open||!eligible()||check.disabled)return;
-    const ticket=termRevision,captured=scope,applicationId=picker.value;
-    const current=()=>!disposed&&termRevision===ticket&&scope===captured&&panel.open&&eligible()&&picker.value===applicationId;
+    const ticket=termRevision,captured=scope,applicationId=picker.value,saleTypeId=showCategories?category.value||null:null;
+    const current=()=>!disposed&&termRevision===ticket&&scope===captured&&panel.open&&eligible()&&picker.value===applicationId&&(!showCategories||(category.value||null)===saleTypeId);
     check.disabled=true;terms.textContent=tr("جارٍ التحقق من التطبيق…","Checking the application…");
     try{
-      const result=await loadEmployeeSaleTerms({supabase,scope:captured,applicationId,current});
+      const result=await loadEmployeeSaleTerms({supabase,scope:captured,applicationId,saleTypeId,current});
       if(!current())return;
       if(!result)throw Error("Session changed");
-      terms.textContent=tr("التطبيق ما زال معتمد: ","Application is still approved: ")+result.label+
+      terms.textContent=tr("التطبيق ما زال معتمد: ","Application is still approved: ")+result.label+(result.saleTypeLabel?" · "+result.saleTypeLabel:"")+
         tr("، لم يتم إرسال أي طلب بيع.","; no sale request was sent.");
     }catch{if(current())terms.textContent=tr("التطبيق مش متاح دلوقتي. حدّث القائمة.","The application is unavailable. Refresh the list.");}
     finally{if(current())check.disabled=false;}
@@ -83,6 +89,8 @@ export function installEmployeeSaleApplicationCatalog({windowRef=globalThis.wind
     picker.replaceChildren(option("",tr("اختار تطبيق","Choose an application")));
     status.textContent="";
     retry.disabled=false;clearTerms();
+    category.disabled=true;category.replaceChildren(option("",tr("بدون فئة","No category")));
+    categoryStatus.textContent="";
   }
   async function load(){
     clear();
@@ -98,6 +106,17 @@ export function installEmployeeSaleApplicationCatalog({windowRef=globalThis.wind
       status.textContent=applications.length?tr("معاينة فقط. إرسال طلب بيع مش متاح هنا.",
         "Preview only. A sale request cannot be submitted here."):
         tr("مفيش تطبيقات معتمدة لشركتك لطلب البيع.","There are no approved sale applications for this workspace.");
+      if(showCategories&&applications.length){
+        try{
+          const items=await loadEmployeeSaleCategories({supabase,scope:captured,current});
+          if(!current())return;
+          if(!items)throw Error("Category session changed");
+          category.append(...items.map(({id,label})=>option(id,label)));category.disabled=items.length===0;
+        }catch{
+          if(current())categoryStatus.textContent=tr("فئات الشركة مش متاحة. تقدر تتحقق من التطبيق لوحده.",
+            "Company categories are unavailable. You can check the application on its own.");
+        }
+      }
     }catch{
       if(current())status.textContent=tr("تعذر تحميل تطبيقات الشركة. حاول تاني.","Company applications could not load. Try again.");
     }finally{
@@ -116,6 +135,7 @@ export function installEmployeeSaleApplicationCatalog({windowRef=globalThis.wind
     if(next!==locale){
       locale=next;title.textContent=tr("التطبيقات المعتمدة لطلب البيع","Approved sale applications");
       label.textContent=tr("التطبيق","Application");retry.textContent=tr("حدّث التطبيقات","Refresh applications");
+      categoryLabel.textContent=tr("فئة البيع (اختياري)","Sale category (optional)");
       check.textContent=tr("تحقّق من التطبيق","Check application");
       if(panel.open&&show)void load();
       else clear();
@@ -124,8 +144,11 @@ export function installEmployeeSaleApplicationCatalog({windowRef=globalThis.wind
   panel.addEventListener("toggle",()=>panel.open?void load():clear());
   retry.addEventListener("click",()=>{if(!retry.disabled)void load();});
   if(showTerms){picker.addEventListener("change",clearTerms);check.addEventListener("click",()=>{if(!check.disabled)void verifyTerms();});}
+  if(showCategories)category.addEventListener("change",clearTerms);
   const authListener=showTerms?supabase.auth.onAuthStateChange?.(event=>{
-    if(event!=="INITIAL_SESSION")clearTerms();
+    if(event!=="INITIAL_SESSION"){
+      if(showCategories)clear();else clearTerms();
+    }
   }):null;
   const observer=typeof windowRef.MutationObserver==="function"?new windowRef.MutationObserver(sync):null;
   observer?.observe(section,{attributes:true,attributeFilter:["hidden","class"]});

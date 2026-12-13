@@ -32,7 +32,7 @@ test("pending sale selection uses exact company, approved app and optional activ
   try{
     await db.exec(`create role anon;create role authenticated;create role service_role;
       create schema private;create schema auth;
-      create function auth.uid() returns uuid language sql as $$ select null::uuid $$;
+      create function auth.uid() returns uuid language sql as $$ select nullif(current_setting('fixture.actor',true),'')::uuid $$;
       create function auth.jwt() returns jsonb language sql as $$ select '{}'::jsonb $$;
       create table public.companies(id uuid primary key,status text);
       create table public.profiles(id uuid primary key,active boolean,account_status text);
@@ -50,10 +50,31 @@ test("pending sale selection uses exact company, approved app and optional activ
     await db.exec(await draft("20261211_company_sale_pending_catalog"));
     await db.exec(await draft("20261213_company_sale_type_identity"));
     await db.exec(await draft("20261213_company_pending_sale_terms"));
+    // Reuse the exact workspace role helper, and mirror only the module lookup table fixture.
+    const roles=await draft("20261205_workspace_membership_rls");
+    await db.exec(roles.slice(roles.indexOf("create or replace function private.has_company_role"),
+      roles.indexOf("revoke all on function private.has_active_company_membership")));
+    const modules=await draft("20261212_company_enabled_modules");
+    await db.exec(modules.slice(modules.indexOf("create function private.company_module_enabled"),
+      modules.indexOf("create function public.set_company_module")));
+    await db.exec(await draft("20261213_company_employee_sale_categories"));
+    const readTypes=async(actor,company)=>{
+      await db.query("select set_config('fixture.actor',$1,false)",[actor]);
+      await db.exec("set role authenticated");
+      try{return (await db.query("select public.read_company_employee_sale_categories($1) as catalog",[company])).rows[0].catalog;}
+      finally{await db.exec("reset role");}
+    };
+    await assert.rejects(readTypes(employee,north),{code:"42501"});
+    await db.exec("grant execute on function public.read_company_employee_sale_categories(uuid) to authenticated");
+    assert.deepEqual(await readTypes(employee,north),{company_id:north,categories:[]});
     await db.query("insert into private.company_sale_pending_application_allowlist values($1,$3,'North App'),($2,$4,'South App')",
       [north,south,northApp,southApp]);
     await db.query(`insert into private.company_sale_types(company_id,id,code,label)
       values($1,$2,'regular','Retail'),($3,$4,'regular','Direct')`,[north,northType,south,southType]);
+    assert.deepEqual(await readTypes(employee,north),{company_id:north,categories:[{id:northType,label:"Retail"}]});
+    assert.deepEqual(await readTypes(other,south),{company_id:south,categories:[{id:southType,label:"Direct"}]});
+    await assert.rejects(readTypes(employee,south),{code:"42501"});
+    await assert.rejects(readTypes(owner,north),{code:"42501"});
     const first={company_id:north,application_id:northApp,sale_type_id:null};
     assert.equal((await call(first))[0],403);
     enabled=true;
@@ -67,10 +88,12 @@ test("pending sale selection uses exact company, approved app and optional activ
     assert.equal((await call({...first,sale_type_id:southType}))[0],403);
     assert.equal((await call({...first,amount:100}))[0],400);
     await db.query("update private.company_sale_types set active=false where id=$1",[northType]);
+    assert.deepEqual(await readTypes(employee,north),{company_id:north,categories:[]});
     assert.equal((await call({...first,sale_type_id:northType}))[0],403);
     await db.query("update public.application_types set name='Renamed outside allowlist' where id=$1",[northApp]);
     assert.equal((await call(first))[0],403);
     await db.query("update public.company_enabled_modules set enabled=false where company_id=$1",[south]);
+    await assert.rejects(readTypes(other,south),{code:"42501"});
     assert.equal((await call({company_id:south,application_id:southApp,sale_type_id:null},other))[0],403);
     assert.deepEqual((await db.query("select (select count(*)::int from public.employee_sale_requests) requests,(select count(*)::int from public.sales_transactions) sales")).rows,
       [{requests:0,sales:0}]);

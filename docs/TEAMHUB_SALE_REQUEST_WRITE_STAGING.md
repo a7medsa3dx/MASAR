@@ -79,7 +79,9 @@ The separately gated Today-screen preflight
 (`TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED` plus the approved application
 catalog flag) asks the employee to check the selected UUID explicitly.
 It discards previous confirmations on selection or workspace changes and
-shows only the currently approved application's label. Until an employee
-category catalog is separately scoped, the optional sale type is always
-omitted, not inferred. This controls no amount, customer, request or
+shows only the currently approved application's label. With the separate
+`TEAMHUB_EMPLOYEE_SALE_CATEGORIES_ENABLED` flag and a fixture-only RPC
+grant, the catalog lists only the current company's active categories.
+The choice stays optional and is never inferred. The staged SQL does not
+grant app access by default. This controls no amount, customer, request or
 approval data, and does not enable submission.

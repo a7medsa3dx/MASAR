@@ -32,7 +32,7 @@ const staticPreview=async(req,res)=>{
       if(html.split(marker).length!==2)throw new Error("Company bootstrap test anchor missing");
       // Enable only in this temporary, loopback-served browser fixture.
       file=html.replace(marker,
-        "window.TEAMHUB_COMPANY_OFFSITE_ATTENDANCE_ENABLED = true; window.TEAMHUB_EMPLOYEE_REPORT_COMPANY_SELECTOR_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_CUSTOMERS_ENABLED = true; window.TEAMHUB_EMPLOYEE_PENDING_ASSIGNMENTS_ENABLED = true; window.TEAMHUB_PRIVATE_EMPLOYEE_RATINGS_ENABLED = true; "+(platformRegistryFixture?"window.TEAMHUB_PLATFORM_REGISTRY_ENABLED = true; ":"")+(leadDashboardFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED = true; ":"")+(notebookFixture?"window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; ":"")+(firstInviteFixture?"window.TEAMHUB_FIRST_COMPANY_INVITE_SIGNIN_ENABLED = true; ":"")+(inviteLinkFixture?"window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED = true; ":"")+(saleAppsFixture?"window.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED = true; ":"")+(saleTermsFixture?"window.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED = true; ":"")+(employeeSalesFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_MONTHLY_SALES_ENABLED = true; ":"")+(assignmentReplyFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_ASSIGNMENT_RESPONSE_ENABLED = true; ":"")+(directCustomerFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_DIRECT_CUSTOMER_ENABLED = true; ":"")+(editReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_SAME_DAY_EDIT_ENABLED = true; ":"")+(linkedReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_LINKED_REPORT_ENABLED = true; ":"")+(initialReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_INITIAL_REPORT_ENABLED = true; ":"")+(badgeFixture?"window.TEAMHUB_EMPLOYEE_RATING_BADGE_PUBLICATION_ENABLED = true; ":"")+(leaveRequestFixture?"window.TEAMHUB_EMPLOYEE_LEAVE_REQUESTS_ENABLED = true; ":"")+marker.replace("false","true"));
+        "window.TEAMHUB_COMPANY_OFFSITE_ATTENDANCE_ENABLED = true; window.TEAMHUB_EMPLOYEE_REPORT_COMPANY_SELECTOR_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_CUSTOMERS_ENABLED = true; window.TEAMHUB_EMPLOYEE_PENDING_ASSIGNMENTS_ENABLED = true; window.TEAMHUB_PRIVATE_EMPLOYEE_RATINGS_ENABLED = true; "+(platformRegistryFixture?"window.TEAMHUB_PLATFORM_REGISTRY_ENABLED = true; ":"")+(leadDashboardFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED = true; ":"")+(notebookFixture?"window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; ":"")+(firstInviteFixture?"window.TEAMHUB_FIRST_COMPANY_INVITE_SIGNIN_ENABLED = true; ":"")+(inviteLinkFixture?"window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED = true; ":"")+(saleAppsFixture?"window.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED = true; ":"")+(saleTermsFixture?"window.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED = true; ":"")+(saleCategoryFixture?"window.TEAMHUB_EMPLOYEE_SALE_CATEGORIES_ENABLED = true; ":"")+(employeeSalesFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_MONTHLY_SALES_ENABLED = true; ":"")+(assignmentReplyFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_ASSIGNMENT_RESPONSE_ENABLED = true; ":"")+(directCustomerFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_DIRECT_CUSTOMER_ENABLED = true; ":"")+(editReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_SAME_DAY_EDIT_ENABLED = true; ":"")+(linkedReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_LINKED_REPORT_ENABLED = true; ":"")+(initialReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_INITIAL_REPORT_ENABLED = true; ":"")+(badgeFixture?"window.TEAMHUB_EMPLOYEE_RATING_BADGE_PUBLICATION_ENABLED = true; ":"")+(leaveRequestFixture?"window.TEAMHUB_EMPLOYEE_LEAVE_REQUESTS_ENABLED = true; ":"")+marker.replace("false","true"));
     }
     const mime={".mjs":"text/javascript",".html":"text/html; charset=utf-8",".png":"image/png",".ico":"image/x-icon"};
     res.writeHead(200,{"Content-Type":mime[extname(name)]??"application/octet-stream","Cache-Control":"no-store"}).end(file);
@@ -45,6 +45,8 @@ const firstInviteFixture=process.env.TEAMHUB_TEST_EMPLOYEE_FIRST_INVITE==="1";
 const inviteLinkFixture=firstInviteFixture||process.env.TEAMHUB_TEST_EMPLOYEE_INVITE_LINK==="1";
 const saleTermsFixture=process.env.TEAMHUB_TEST_EMPLOYEE_SALE_TERMS==="1";
 const appId=index=>saleTermsFixture?"12345678-0000-4000-8000-00000000000"+(index+1):["12","35"][index];
+const saleCategoryFixture=process.env.TEAMHUB_TEST_EMPLOYEE_SALE_CATEGORIES==="1";
+const categoryId=index=>"22345678-0000-4000-8000-00000000000"+(index+1);
 const termCalls=[];let denyTerms=false;
 const saleAppsFixture=process.env.TEAMHUB_TEST_EMPLOYEE_SALE_APPLICATIONS==="1";
 const employeeSalesFixture=process.env.TEAMHUB_TEST_EMPLOYEE_MONTHLY_SALES==="1";
@@ -486,14 +488,21 @@ try{
       }
       return reply(200,{success:true,company_id:body.company_id,assignment_id:body.assignment_id,result:body.result});
     }
+    if(url.pathname==="/rest/v1/rpc/read_company_employee_sale_categories"){
+      const chunks=[];for await(const chunk of req)chunks.push(chunk);
+      const body=JSON.parse(Buffer.concat(chunks).toString()),index=companies.findIndex(x=>x.id===body.p_company);
+      if(!saleCategoryFixture||method!=="POST"||auth!=="Bearer "+token||index<0||Object.keys(body).length!==1)
+        return reply(403,{code:"SELECTION_UNAVAILABLE"});
+      return reply(200,{company_id:body.p_company,categories:[{id:categoryId(index),label:index?"Direct":"Retail"}]});
+    }
     if(url.pathname==="/functions/v1/company-pending-sale-terms"){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       const body=JSON.parse(Buffer.concat(chunks).toString()),index=companies.findIndex(x=>x.id===body.company_id);
       if(!saleTermsFixture||method!=="POST"||auth!=="Bearer "+token||index<0||body.application_id!==appId(index)||
-        body.sale_type_id!==null||Object.keys(body).length!==3)return reply(403,{code:"SELECTION_UNAVAILABLE"});
+        (body.sale_type_id!==null&&(!saleCategoryFixture||body.sale_type_id!==categoryId(index)))||Object.keys(body).length!==3)return reply(403,{code:"SELECTION_UNAVAILABLE"});
       termCalls.push(body);
       if(denyTerms)return reply(403,{code:"SELECTION_UNAVAILABLE"});
-      return reply(200,{company_id:body.company_id,application:{id:body.application_id,label:companies[index].name+" approved sale app"},sale_type:null});
+      return reply(200,{company_id:body.company_id,application:{id:body.application_id,label:companies[index].name+" approved sale app"},sale_type:body.sale_type_id?{id:body.sale_type_id,label:index?"Direct":"Retail"}:null});
     }
     if(url.pathname==="/rest/v1/rpc/get_company_employee_sale_pending_catalog"){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
@@ -992,6 +1001,12 @@ try{
       await saleApps.getByText("The application is unavailable. Refresh the list.",{exact:true}).waitFor();
       assert.equal(await saleApps.getByText(/is still approved/).count(),0);
       denyTerms=false;
+      if(saleCategoryFixture){
+        const categories=saleApps.getByLabel("Sale category (optional)",{exact:true});
+        await categories.selectOption(categoryId(0));
+        await preflight.click();
+        await saleApps.getByText("Application is still approved: Fixture North approved sale app · Retail; no sale request was sent.",{exact:true}).waitFor();
+      }
     }
     holdSaleApps=true;
     const heldApps=new Promise(resolve=>{onSaleAppsHeld=resolve;});
@@ -1022,9 +1037,15 @@ try{
       assert.equal(await preflight.isDisabled(),true);
       assert.equal(await saleApps.getByText(/is still approved/).count(),0);
       await control.selectOption(appId(1));
+      if(saleCategoryFixture){
+        const categories=saleApps.getByLabel("Sale category (optional)",{exact:true});
+        await categories.locator('option[value="'+categoryId(1)+'"]').waitFor({state:"attached"});
+        assert.deepEqual(await categories.locator("option").allTextContents(),["No category","Direct"]);
+        assert.equal(await categories.inputValue(),"");
+      }
       await preflight.click();
       await saleApps.getByText("Application is still approved: Fixture South approved sale app; no sale request was sent.",{exact:true}).waitFor();
-      assert.deepEqual(termCalls.map(x=>x.company_id),[companies[0].id,companies[0].id,companies[1].id]);
+      assert.deepEqual(termCalls.map(x=>x.company_id),saleCategoryFixture?[companies[0].id,companies[0].id,companies[0].id,companies[1].id]:[companies[0].id,companies[0].id,companies[1].id]);
     }
     assert.equal(await saleApps.locator("form,button[type=submit]").count(),0);
     assert.deepEqual(saleAppReads,[companies[0].id,companies[0].id,companies[1].id,companies[1].id,companies[1].id]);

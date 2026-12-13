@@ -1,0 +1,28 @@
+-- DRAFT ONLY. Requires company sale type identity and independently enabled modules.
+-- Employee-facing preview: no direct table read/writes, no default or commission data.
+begin;
+
+create function public.read_company_employee_sale_categories(p_company uuid)
+returns jsonb language plpgsql stable security definer set search_path='' set row_security=off as $fn$
+declare
+  actor uuid:=auth.uid();
+  categories jsonb;
+begin
+  if actor is null or not private.has_company_role(p_company,array['member']::text[])
+      or not private.company_module_enabled(p_company,'sales') then
+    raise insufficient_privilege using message='Sale categories unavailable';
+  end if;
+  select coalesce(pg_catalog.jsonb_agg(pg_catalog.to_jsonb(t) order by t.label collate "C",t.id),'[]'::jsonb)
+    into categories from (
+      select category.id,category.label from private.company_sale_types category
+      where category.company_id=p_company and category.active is true
+      order by category.label collate "C",category.id limit 101
+    ) t;
+  if pg_catalog.jsonb_array_length(categories)>100 then
+    raise exception using errcode='PT409',message='Sale category list exceeds the preview limit';
+  end if;
+  return pg_catalog.jsonb_build_object('company_id',p_company,'categories',categories);
+end;
+$fn$;
+revoke all on function public.read_company_employee_sale_categories(uuid) from public,anon,authenticated,service_role;
+commit;
