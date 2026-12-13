@@ -74,7 +74,18 @@ as $fn$
    union all
    select 'write_hook:'||r.name from expected_rel r
     where exists(select 1 from pg_catalog.pg_trigger g where g.tgrelid=r.oid and not g.tgisinternal and g.tgenabled<>'D'
-      and (g.tgtype::integer & 20)<>0)
+      and (g.tgtype::integer & 20)<>0 and not (
+        r.name='sales_transactions' and g.tgname='company_sale_type_assignment_guard' and g.tgenabled='O'
+        and g.tgtype::integer=23 and g.tgqual is null and g.tgnargs=0 and g.tgconstraint=0
+        and not g.tgdeferrable and g.tgoldtable is null and g.tgnewtable is null
+        and array(select a.attname::text from pg_catalog.unnest(g.tgattr::smallint[]) with ordinality x(num,i)
+             join pg_catalog.pg_attribute a on a.attrelid=r.oid and a.attnum=x.num order by x.i)
+             =array['company_id','company_sale_type_id']
+        and exists(select 1 from pg_catalog.pg_proc f join pg_catalog.pg_namespace n on n.oid=f.pronamespace
+             where f.oid=g.tgfoid and n.nspname='private' and f.proname='guard_company_sale_type_assignment'
+               and f.pronargs=0 and not f.prosecdef and f.prorettype='pg_catalog.trigger'::regtype
+               and f.proconfig=array['search_path=""']::text[] and pg_catalog.md5(f.prosrc)='4fccef21fb28767c68ca7d27518aab97')
+      ))
       or exists(select 1 from pg_catalog.pg_rewrite w where w.ev_class=r.oid and w.ev_type in ('2','3') and w.ev_enabled<>'D')
  )
  select coalesce(array_agg(reason order by reason),array[]::text[]) from problems;

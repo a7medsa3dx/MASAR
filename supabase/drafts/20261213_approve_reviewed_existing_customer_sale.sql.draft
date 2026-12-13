@@ -1,0 +1,134 @@
+-- DRAFT ONLY. Isolated approval rehearsal, not an API or applied migration.
+-- Apply after the request identity, downstream shape, candidate and receipt helpers.
+-- Only a trusted internal owner can invoke the function. It never creates a
+-- customer, chooses a legacy classification, calculates a commission or sends mail.
+begin;
+create table private.reviewed_sale_approval_receipts(
+ request_id uuid primary key,
+ company_id uuid not null,
+ reviewer_id uuid not null,
+ original_revision timestamptz not null,
+ recorded_revision timestamptz not null,
+ sale_id uuid not null unique,
+ execution_id uuid not null unique
+);
+alter table private.reviewed_sale_approval_receipts enable row level security;
+revoke all on private.reviewed_sale_approval_receipts from public,anon,authenticated,service_role;
+
+create function private.approve_reviewed_existing_customer_sale(
+ p_actor uuid,p_company uuid,p_request uuid,p_expected_updated_at timestamptz
+) returns jsonb language plpgsql volatile security invoker
+set search_path='' set row_security=off set timezone='UTC' as $fn$
+declare
+ r public.employee_sale_requests%rowtype;
+ saved private.reviewed_sale_approval_receipts%rowtype;
+ linkage jsonb;
+ candidate jsonb;
+ target_customer uuid;
+ sale uuid;
+ execution uuid;
+ revision timestamptz;
+ changed bigint;
+ request_table regclass:='public.employee_sale_requests'::regclass;
+begin
+ if p_actor is null or p_company is null or p_request is null or p_expected_updated_at is null
+    or not pg_catalog.isfinite(p_expected_updated_at)
+    or pg_catalog.current_setting('transaction_isolation')<>'read committed'
+    or pg_catalog.current_setting('session_replication_role')<>'origin' then
+   raise invalid_parameter_value using message='Invalid sale approval context';
+ end if;
+ perform 1 from public.company_memberships m
+  join public.companies c on c.id=m.company_id and c.status='active'
+  join public.profiles p on p.id=m.user_id and p.active is true and p.account_status='active'
+  join public.company_enabled_modules cfg on cfg.company_id=c.id and cfg.module_key='sales' and cfg.enabled
+  where c.id=p_company and nullif(pg_catalog.btrim(c.slug),'') is not null and c.slug<>'el-lithy-group'
+    and m.user_id=p_actor and m.role in ('owner','admin') and m.status='active'
+  for share of c,m,p,cfg;
+ if not found then raise insufficient_privilege using message='Company sale review unavailable'; end if;
+
+ lock table only public.employee_sale_requests,only public.sales_transactions,only public.customer_sale_executions in row exclusive mode;
+ -- Prevent index DDL racing the contact lookup; this blocks customer writes
+ -- during the short rehearsal. Evaluate lock impact before any real rollout.
+ lock table only public.master_customers in share mode;
+ if private.review_pending_sale_request_writer_catalog() is null
+   or cardinality(private.review_company_sale_downstream_shape())<>0
+   or exists(select 1 from pg_catalog.pg_trigger t where t.tgrelid=request_table and not t.tgisinternal
+     and t.tgenabled<>'D' and (t.tgtype::int&16)<>0 and t.tgname<>'pending_sale_request_identity_guard')
+   or exists(select 1 from pg_catalog.pg_rewrite w where w.ev_class=request_table and w.ev_type='2' and w.ev_enabled<>'D')
+   or exists(select 1 from pg_catalog.pg_constraint fk join pg_catalog.pg_attribute a
+       on a.attrelid=fk.confrelid and a.attnum=any(fk.confkey)
+       where fk.confrelid=request_table and fk.contype='f' and fk.confupdtype in ('c','n','d')
+       and a.attname in ('status','reviewed_by','reviewed_at','updated_at'))
+ then raise sqlstate 'PT409' using message='Sale approval schema needs a reviewed match'; end if;
+
+ select * into r from only public.employee_sale_requests q where q.id=p_request and q.company_id=p_company for update;
+ if not found then raise insufficient_privilege using message='Company sale review unavailable'; end if;
+ if r.status='recorded' then
+   select * into saved from private.reviewed_sale_approval_receipts x where x.request_id=p_request;
+   if not found or saved.company_id is distinct from p_company or saved.reviewer_id is distinct from p_actor
+      or saved.original_revision is distinct from p_expected_updated_at
+      or saved.recorded_revision is distinct from r.updated_at or r.reviewed_by is distinct from p_actor then
+     raise sqlstate 'PT409' using message='Sale approval replay needs reconciliation';
+   end if;
+   linkage:=private.review_company_sale_receipt(p_actor,p_company,p_request,r.updated_at);
+   if (linkage->>'sales_transaction_id')::uuid is distinct from saved.sale_id
+      or (linkage->>'execution_id')::uuid is distinct from saved.execution_id
+      or not exists(select 1 from public.customer_sale_executions e
+           where e.id=saved.execution_id and e.application_type_id=r.application_type_id) then
+     raise sqlstate 'PT409' using message='Sale approval replay needs reconciliation';
+   end if;
+   return pg_catalog.jsonb_build_object('status','recorded','sale_id',saved.sale_id,
+     'execution_id',saved.execution_id,'updated_at',saved.recorded_revision);
+ end if;
+ if r.status is distinct from 'pending' or r.updated_at is distinct from p_expected_updated_at
+     or r.amount is null or r.amount<=0 or r.amount::text in ('NaN','Infinity','-Infinity') then
+   raise sqlstate 'PT409' using message='Review the latest sale request before approval';
+ end if;
+ linkage:=private.review_company_sale_receipt(p_actor,p_company,p_request,p_expected_updated_at);
+ if linkage->>'state' is distinct from 'pending_no_receipt' then
+   raise sqlstate 'PT409' using message='Sale linkage requires reconciliation';
+ end if;
+ perform 1 from public.company_memberships employee join public.profiles p on p.id=employee.user_id
+    and p.active is true and p.account_status='active'
+    where employee.company_id=p_company and employee.user_id=r.employee_id
+      and employee.role='member' and employee.status='active' for share of employee,p;
+ if not found then raise insufficient_privilege using message='Company sale review unavailable'; end if;
+ perform 1 from private.company_sale_pending_application_allowlist a join public.application_types t
+   on t.id=r.application_type_id and t.id::text=a.application_type_key and t.active
+      and pg_catalog.lower(pg_catalog.btrim(t.name))=pg_catalog.lower(pg_catalog.btrim(a.request_label))
+   where a.company_id=p_company for share of a,t;
+ if not found then raise insufficient_privilege using message='Company sale review unavailable'; end if;
+ if r.company_sale_type_id is not null then
+   perform private.lock_active_company_sale_type(p_company,r.company_sale_type_id);
+ end if;
+ candidate:=private.review_pending_sale_customer_candidate(p_actor,p_company,p_request,p_expected_updated_at);
+ target_customer:=(candidate->>'candidate_customer_id')::uuid;
+ if candidate->>'state' is distinct from 'exact_candidate' or target_customer is null then
+    raise sqlstate 'PT409' using message='Customer match needs review';
+ end if;
+
+ sale:=pg_catalog.gen_random_uuid();
+ execution:=pg_catalog.gen_random_uuid();
+ revision:=greatest(pg_catalog.clock_timestamp(),r.updated_at+interval '1 microsecond');
+ insert into public.sales_transactions(id,company_id,sale_request_id,employee_id,company_sale_type_id,amount,sale_date)
+   values(sale,p_company,r.id,r.employee_id,r.company_sale_type_id,r.amount,r.sale_date);
+ insert into public.customer_sale_executions(id,company_id,sale_request_id,employee_id,sales_transaction_id,
+   master_customer_id,application_type_id,amount,sale_date)
+   values(execution,p_company,r.id,r.employee_id,sale,target_customer,r.application_type_id,r.amount,r.sale_date);
+ update only public.employee_sale_requests set status='recorded',reviewed_by=p_actor,reviewed_at=revision,updated_at=revision
+   where id=r.id and company_id=p_company and status='pending' and updated_at=p_expected_updated_at;
+ get diagnostics changed=row_count;
+ if changed<>1 then raise sqlstate 'PT409' using message='Sale approval was not confirmed'; end if;
+ linkage:=private.review_company_sale_receipt(p_actor,p_company,p_request,revision);
+ if (linkage->>'sales_transaction_id')::uuid is distinct from sale
+    or (linkage->>'execution_id')::uuid is distinct from execution then
+   raise sqlstate 'PT409' using message='Sale approval was not confirmed';
+ end if;
+ insert into private.reviewed_sale_approval_receipts(request_id,company_id,reviewer_id,original_revision,recorded_revision,sale_id,execution_id)
+   values(r.id,p_company,p_actor,p_expected_updated_at,revision,sale,execution);
+ return pg_catalog.jsonb_build_object('status','recorded','sale_id',sale,'execution_id',execution,'updated_at',revision);
+end;
+$fn$;
+revoke all on function private.approve_reviewed_existing_customer_sale(uuid,uuid,uuid,timestamptz)
+ from public,anon,authenticated,service_role;
+commit;
