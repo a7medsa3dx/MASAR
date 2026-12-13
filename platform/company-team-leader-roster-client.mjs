@@ -22,12 +22,13 @@ async function load({provider,supabase,teamId=null,page=0,current=()=>true}){
     const s=data?.session;
     if(error||s?.user?.id!==user||s.user.is_anonymous===true||typeof s.access_token!=="string"||!s.access_token.trim())
       throw new Error("Verify the signed-in team leader.");
-    return true;
+    return s.access_token;
   }
-  if(!await session()||!still())return null;
+  const token=await session();
+  if(!token||!still())return null;
   const {data,error}=await supabase.rpc(teamList?"list_company_team_leader_teams":"list_company_team_leader_members",
     {p_company_id:company_id,p_page:page,...(teamList?{}:{p_team_id:pinnedTeam})});
-  if(!still()||!await session()||!still())return null;
+  if(!still()||await session()!==token||!still())return null;
   if(error||!Array.isArray(data)||data.length>PAGE+1)throw new Error("Could not confirm the team roster.");
   const seen=new Set(),result=[];
   for(const row of data){

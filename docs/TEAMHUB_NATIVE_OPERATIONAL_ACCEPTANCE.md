@@ -229,3 +229,12 @@ out private notes, legacy selected-audience notes and tasks itself. The
 company membership guard, exact active role, scoped view, signed-in
 session and revocation are checked separately. This does not change any
 notebook write policy or verify the hosted project's legacy policies.
+
+The local Auth/SDK run also verifies the actual team-leader roster RPCs
+using the staged assignment tables and fixture-only execution grants.
+The leader can read only assigned active teams and their ordinary active
+members. The rehearsal tests an unassigned team in the same company,
+an archived team, another company, an ordinary employee and company
+owner, and removal of both assignment and company access. Its database
+changes are synthetic setup only; the read route grants nothing in the
+shipping drafts.
