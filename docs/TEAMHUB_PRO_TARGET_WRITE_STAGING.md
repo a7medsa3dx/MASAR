@@ -41,3 +41,11 @@ credential. The fixed SQL gateway delegates to the scoped review and ships
 without any API execution grant. The local Auth/PostgREST rehearsal grants
 execution to the authenticated role only in its disposable database. No
 route can write targets or fetch legacy financial rules.
+
+The optional personal workspace card shows a **company-level** target for
+an explicitly selected month. It is separately opt-in for isolated previews
+(`TEAMHUB_PERSONAL_WORKSPACE_TARGET_REVIEW_ENABLED` with personal signup
+and the workspace list enabled). The card is offered only to a workspace
+owner/admin and clears responses when the company, month, or bearer
+changes. It formats the verified decimal string without numeric conversion.
+It has no employee picker, save action, defaults, or legacy fallback.

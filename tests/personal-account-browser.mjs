@@ -10,7 +10,7 @@ const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIG
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
 const settings={appOrigin,backendOrigin,publishableKey:"sb_publishable_synthetic_personal_browser_fixture"};
-const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withCommission=join(artifacts,"commission"),withCommissionReview=join(artifacts,"commission-review"),withEditor=join(artifacts,"editor"),withSaleTypes=join(artifacts,"sale-types"),withInbox=join(artifacts,"inbox"),withSharedCv=join(artifacts,"sharedcv"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
+const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withCommission=join(artifacts,"commission"),withCommissionReview=join(artifacts,"commission-review"),withTargets=join(artifacts,"targets"),withEditor=join(artifacts,"editor"),withSaleTypes=join(artifacts,"sale-types"),withInbox=join(artifacts,"inbox"),withSharedCv=join(artifacts,"sharedcv"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
 const sdkUrl="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 const sdk=`
 export function createClient(url,key,{auth}){
@@ -149,6 +149,15 @@ export function createClient(url,key,{auth}){
         sessionStorage.setItem(key,JSON.stringify(page));
         return {data:page};
       }
+      if(name==="company-monthly-target-review"){
+        const north=body.company_id.endsWith("002"),south=body.company_id.endsWith("004");
+        if(Object.keys(body).sort().join(",")!=="company_id,month"||!north&&!south)throw Error("Unexpected target scope");
+        fixtureCalls.push(["target-read",body.company_id,body.month]);
+        if(north&&window.fixtureTargetDelay)await window.fixtureTargetDelay;
+        if(window.fixtureTargetDenied)return {error:{context:Response.json({code:"TARGET_REVIEW_UNAVAILABLE"},{status:403})}};
+        const state=south?"unset":body.month==="2027-02-01"?"closed":"ready";
+        return {data:{company_id:body.company_id,month:body.month,employee_id:null,state,amount:state==="ready"?"999999999999.99":null}};
+      }
       if(name==="company-sale-type-editor"){
         window.fixtureSaleTypeCalls.push(body);
         const key="fixture-sale-types:"+body.company_id;
@@ -234,6 +243,8 @@ try{
     personalWorkspaceCommissionSummaryEnabled:true,...settings});
   await buildStagingPreview({outDir:withCommissionReview,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceCommissionSummaryEnabled:true,personalWorkspaceCommissionReviewEnabled:true,...settings});
+  await buildStagingPreview({outDir:withTargets,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
+    personalWorkspaceTargetReviewEnabled:true,...settings});
   await buildStagingPreview({outDir:withEditor,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceModulesEnabled:true,personalWorkspacePublicEditorEnabled:true,...settings});
   await buildStagingPreview({outDir:withSaleTypes,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
@@ -464,6 +475,43 @@ try{
   await savePolicy.waitFor({state:"hidden"});
   assert.equal(await reviewPolicy.isDisabled(),true);
   assert.equal(await page.evaluate(()=>fixtureCalls.filter(([k])=>k==="commission-write").length),2);
+  assert.equal(await page.getByRole("button",{name:/تارجت الشركة:/}).count(),0);
+  artifact=withTargets;
+  const originalViewport=page.viewportSize();
+  await page.setViewportSize({width:390,height:844});
+  await page.reload();
+  const northTarget=page.getByRole("button",{name:"تارجت الشركة: Fixture company 2",exact:true});
+  const southTarget=page.getByRole("button",{name:"تارجت الشركة: New Fixture Workspace",exact:true});
+  await northTarget.waitFor();
+  assert.equal(await page.getByRole("button",{name:"تارجت الشركة: Fixture company 3",exact:true}).count(),0);
+  await northTarget.click();
+  const targetMonth=page.getByLabel("شهر التارجت",{exact:true}),viewTarget=page.getByRole("button",{name:"اعرض التارجت",exact:true});
+  assert.equal(await targetMonth.inputValue(),"");
+  assert.equal(await page.evaluate(()=>fixtureCalls.filter(([k])=>k==="target-read").length),0);
+  await targetMonth.fill("2027-01");
+  await page.evaluate(()=>{window.fixtureTargetDelay=new Promise(done=>window.releaseTarget=done);});
+  await viewTarget.click();
+  await page.waitForFunction(()=>window.fixtureCalls.some(([k,c,m])=>k==="target-read"&&c.endsWith("002")&&m==="2027-01-01"));
+  await southTarget.click();
+  await targetMonth.fill("2027-01");
+  await viewTarget.click();
+  await page.getByText("مفيش تارجت متحدد للشهر ده.",{exact:true}).waitFor();
+  await page.evaluate(()=>{window.releaseTarget();window.fixtureTargetDelay=null;});
+  await northTarget.click();
+  assert.equal(await page.getByText("999999999999.99",{exact:true}).count(),0);
+  await targetMonth.fill("2027-01");
+  await viewTarget.click();
+  await page.getByText("999999999999.99",{exact:true}).waitFor();
+  await targetMonth.fill("2027-02");
+  assert.equal(await page.getByText("999999999999.99",{exact:true}).count(),0);
+  await viewTarget.click();
+  await page.getByText("الشهر ده مقفول.",{exact:true}).waitFor();
+  await page.evaluate(()=>{window.fixtureTargetDenied=true;});
+  await viewTarget.click();
+  await page.getByText("عرض التارجت مش متاح للشركة والشهر دول.",{exact:true}).waitFor();
+  assert.equal(await page.locator("[data-personal-company-target-review] button").count(),1);
+  await page.setViewportSize(originalViewport);
+  console.log("Company target review in mobile Chromium: exact cents, two owner companies, no staff, stale selection discarded, closed and denied states, no writes.");
   artifact=withEditor;
   await page.reload();
   const northEdit=page.getByRole("button",{name:"إدارة الصفحة: Fixture company 2",exact:true});

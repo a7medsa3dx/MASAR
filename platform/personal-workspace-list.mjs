@@ -12,12 +12,12 @@ async function exactToken(supabase,userId,isCurrent){
 }
 
 /** The existing RLS policies scope the list to the verified user's own memberships. */
-export async function loadPersonalWorkspaces({supabase,userId,isCurrent,showModules=false,showEditor=false,showInbox=false,showSaleTypes=false,showCommissionSummary=false}){
+export async function loadPersonalWorkspaces({supabase,userId,isCurrent,showModules=false,showEditor=false,showInbox=false,showSaleTypes=false,showCommissionSummary=false,showTargetReview=false}){
   const token=()=>exactToken(supabase,userId,isCurrent);
   if(!UUID.test(userId))return null;
   const before=await token();
   if(!before)return null;
-  const {data,error}=await supabase.from("company_memberships").select(showModules||showEditor||showInbox||showSaleTypes||showCommissionSummary?"role,companies!inner(id,name)":"companies!inner(id,name)")
+  const {data,error}=await supabase.from("company_memberships").select(showModules||showEditor||showInbox||showSaleTypes||showCommissionSummary||showTargetReview?"role,companies!inner(id,name)":"companies!inner(id,name)")
     .eq("user_id",userId).eq("status","active").eq("companies.status","active")
     .order("company_id",{ascending:true}).limit(LIMIT+1);
   if(!isCurrent()||await token()!==before||!isCurrent()||error||!Array.isArray(data)||data.length>LIMIT+1)return null;
@@ -32,13 +32,14 @@ export async function loadPersonalWorkspaces({supabase,userId,isCurrent,showModu
     id:row.id,name:row.name,canViewModules:showModules&&isWorkspaceAdmin(data[index]?.role),
     canEditPublicPage:showEditor&&isWorkspaceAdmin(data[index]?.role),
     ...(showSaleTypes?{canEditSaleTypes:isWorkspaceAdmin(data[index]?.role)}:{}),
+    ...(showTargetReview?{canViewTargetReview:isWorkspaceAdmin(data[index]?.role)}:{}),
     ...(showCommissionSummary?{canViewCommissionSummary:isWorkspaceAdmin(data[index]?.role)}:{}),
     canSeeInterest:showInbox&&data[index]?.role==="owner",
   })).sort((a,b)=>a.name.localeCompare(b.name));
   return {items,truncated:data.length>LIMIT};
 }
 
-export function mountPersonalWorkspaceList({root,windowRef,supabase,userId,locale,isCurrent,showModules=false,mountPublicPageEditor,mountInterestInbox,mountSaleTypes,mountCommissionSummary}){
+export function mountPersonalWorkspaceList({root,windowRef,supabase,userId,locale,isCurrent,showModules=false,mountPublicPageEditor,mountInterestInbox,mountSaleTypes,mountCommissionSummary,mountTargetReview}){
   const doc=root.ownerDocument;
   root.classList.add("personal-workspace-list");
   const t=(ar,en)=>locale==="en"?en:ar;
@@ -49,7 +50,7 @@ export function mountPersonalWorkspaceList({root,windowRef,supabase,userId,local
   const retry=doc.createElement("button");
   retry.type="button";retry.textContent=t("حدّث القائمة","Refresh companies");
   const details=doc.createElement("section");
-  root.replaceChildren(heading,status,list,retry,...(showModules||mountPublicPageEditor||mountInterestInbox||mountSaleTypes||mountCommissionSummary?[details]:[]));
+  root.replaceChildren(heading,status,list,retry,...(showModules||mountPublicPageEditor||mountInterestInbox||mountSaleTypes||mountCommissionSummary||mountTargetReview?[details]:[]));
   let generation=0,selection=0,closed=false,editor;
   function clearSelection(){++selection;editor?.destroy();editor=null;details.replaceChildren();}
   function clear(){++generation;clearSelection();list.replaceChildren();status.textContent="";}
@@ -100,7 +101,7 @@ export function mountPersonalWorkspaceList({root,windowRef,supabase,userId,local
     if(!current())return;
     status.textContent=t("بنحمّل شركاتك…","Loading your companies…");
     let result;
-    try{result=await loadPersonalWorkspaces({supabase,userId,isCurrent:current,showModules,showEditor:!!mountPublicPageEditor,showInbox:!!mountInterestInbox,showSaleTypes:!!mountSaleTypes,showCommissionSummary:!!mountCommissionSummary});}catch{/* Fail closed. */}
+    try{result=await loadPersonalWorkspaces({supabase,userId,isCurrent:current,showModules,showEditor:!!mountPublicPageEditor,showInbox:!!mountInterestInbox,showSaleTypes:!!mountSaleTypes,showCommissionSummary:!!mountCommissionSummary,showTargetReview:!!mountTargetReview});}catch{/* Fail closed. */}
     if(!current())return;
     if(!result){
       status.textContent=t("مقدرناش نحمّل شركاتك. جرّب تاني.","Could not load your companies. Try again.");
@@ -129,6 +130,11 @@ export function mountPersonalWorkspaceList({root,windowRef,supabase,userId,local
         const commission=doc.createElement("button");commission.type="button";
         commission.textContent=t("إعدادات العمولات: ","Commission settings: ")+company.name;
         commission.onclick=()=>{if(current())mountDetail(company,mountCommissionSummary);};item.append(commission);
+      }
+      if(company.canViewTargetReview){
+        const target=doc.createElement("button");target.type="button";
+        target.textContent=t("تارجت الشركة: ","Company target: ")+company.name;
+        target.onclick=()=>{if(current())mountDetail(company,mountTargetReview);};item.append(target);
       }
       if(company.canSeeInterest){
         const inbox=doc.createElement("button");inbox.type="button";
