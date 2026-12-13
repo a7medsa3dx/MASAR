@@ -1,14 +1,12 @@
 import assert from "node:assert/strict";
-import {readFile} from "node:fs/promises";
+import {loadCheckedStagingInventory} from "./check-staging-sql-inventory.mjs";
 import {createFixtureClient} from "./operational-postgres-fixture-client.mjs";
 import {seedLegacyTenantFixture} from "./seed-legacy-tenant-fixture.mjs";
 
 // This fixture only works in the disposable native runner's named loopback DB.
 const url=new URL(process.env.TEAMHUB_OPERATIONAL_DATABASE_URL);
 assert.equal(url.pathname,"/first_wave_atomic");
-const draft=name=>readFile(new URL("../supabase/drafts/"+name+".sql.draft",import.meta.url),"utf8");
-const foundation=await draft("20261205_workspace_membership_foundation");
-const backfill=await draft("20261206_operational_company_id_backfill");
+const {sources:{foundation,backfill}}=await loadCheckedStagingInventory();
 const bodyOf=source=>{
   const match=source.match(/^(?:[ \t]*--[^\n]*\n|[ \t]*\n)*begin;[ \t]*\n([\s\S]+)\ncommit;\s*$/i);
   assert.ok(match,"Expected exactly one reviewed top-level transaction wrapper");

@@ -427,6 +427,20 @@ The branch now includes tenant-aware account, avatar, employee-membership, and c
 
 ## 13. Staging execution order and release gates
 
+The checkout can print the limited, hash-checked test inventory without
+connecting to any database:
+
+```sh
+node scripts/check-staging-sql-inventory.mjs
+```
+
+The atomic first-wave fixture consumes the exact foundation and backfill
+drafts from this inventory, in that order. The four legacy/scoped writer keys
+have a **separate** rehearsal. Auth mapping, RLS, legacy-key retirement and the
+existing-customer approval chain remain separately reviewed drafts, not a
+combined execution bundle. The inventory is not an authorization, does not
+produce executable SQL, and does not verify any hosted schema.
+
 Do not apply all drafts as one migration. On a disposable staging clone, use this order:
 
 1. Snapshot/restore checkpoint; verify the exact existing schema and the six legacy account states.
