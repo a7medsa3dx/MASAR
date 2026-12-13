@@ -53,6 +53,8 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
       if(sdkModule){
         const {prepareAttendanceWriteFixture}=await import("./check-attendance-write-http-fixture.mjs");
         await prepareAttendanceWriteFixture(db,[[north,employeeNorth],[south,employeeSouth]]);
+        const {prepareCampaignArchiveHttp}=await import("./check-company-campaign-archive-http-fixture.mjs");
+        await prepareCampaignArchiveHttp(db,north,south);
         const {prepareTeamNotesHttp}=await import("./check-company-team-notes-http-fixture.mjs");
         await prepareTeamNotesHttp(db);
         const {prepareTeamLeaderHttp}=await import("./check-company-team-leader-http-fixture.mjs");
@@ -122,6 +124,8 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
       if(sdkModule){
         const {checkAttendanceThroughEntry}=await import("./check-attendance-write-http-fixture.mjs");
         await connected(database,db=>checkAttendanceThroughEntry({db,sdkModule,...args}));
+        const {checkCampaignArchiveHttp}=await import("./check-company-campaign-archive-http-fixture.mjs");
+        await connected(database,db=>checkCampaignArchiveHttp({db,sdkModule,...args}));
         const {checkTeamNotesHttp}=await import("./check-company-team-notes-http-fixture.mjs");
         await connected(database,db=>checkTeamNotesHttp({db,sdkModule,...args}));
         const {checkTeamLeaderHttp}=await import("./check-company-team-leader-http-fixture.mjs");
