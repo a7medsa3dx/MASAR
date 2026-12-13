@@ -229,4 +229,14 @@ free-text input or database errors. An uncertain response does not mean
 the request failed; any later explicit retry must retain the same
 submission ID and exact input until the outcome is reconciled.
 The SQL service adapter is ungranted, the fixture executes it locally,
-and the employee form has not yet been wired.
+and the employee Today form is wired but off by default. The separate
+`TEAMHUB_EMPLOYEE_PENDING_SALE_SUBMIT_ENABLED` client flag requires
+the existing application/terms preview, employee history, and v2 list
+flags, and a current verified app and optional category choice. A confirmed
+receipt refreshes the open history for the exact actor/company only. After
+an uncertain response, the tab keeps only the same opaque attempt UUID
+under that actor/company; customer fields remain in memory only and are
+not restored after reload. The employee must explicitly re-enter the same
+details before another check, and a successful matched receipt is the
+only operation that clears the stored attempt. The fixture uses mock
+transport; the hosted app, database seal, and access grants are unchanged.

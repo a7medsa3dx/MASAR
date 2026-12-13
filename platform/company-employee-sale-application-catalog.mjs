@@ -2,6 +2,8 @@ import {captureEmployeeSaleRequestHistoryScope} from "./company-employee-sale-re
 
 import {loadEmployeeSaleCategories,loadEmployeeSaleTerms} from "./company-employee-sale-terms-client.mjs";
 
+import {installEmployeePendingSaleForm} from "./company-employee-pending-sale-submit-view.mjs";
+
 const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const KEY = /^[A-Za-z0-9_-]{1,40}$/;
 const AUTH = "teamhub:company-context-change";
@@ -61,11 +63,20 @@ export function installEmployeeSaleApplicationCatalog({windowRef=globalThis.wind
   let scope=null,revision=0,termRevision=0,disposed=false,locale;
   const language=()=>doc.documentElement.lang==="en"?"en":"ar";
   const tr=(ar,en)=>language()==="en"?en:ar;
+  const submitEnabled=()=>showTerms&&windowRef.TEAMHUB_EMPLOYEE_PENDING_SALE_SUBMIT_ENABLED===true&&
+    windowRef.TEAMHUB_COMPANY_SALE_REQUEST_LISTS_V2_ENABLED===true&&
+    windowRef.TEAMHUB_EMPLOYEE_SALE_REQUEST_HISTORY_ENABLED===true;
+  let pendingReview=null;
+  const reviewCurrent=review=>!!review&&review===pendingReview&&review.scope===scope&&panel.open&&eligible()&&
+    !picker.disabled&&picker.value===review.applicationId&&(!showCategories||(category.value||null)===review.categoryId);
+  const submission=submitEnabled()?installEmployeePendingSaleForm({windowRef,host:panel,supabase,tr,
+    enabled:submitEnabled,getReview:()=>pendingReview,reviewCurrent}):null;
   const visible=()=>!section.hidden&&!section.classList.contains("hidden")&&tab.classList.contains("on")&&doc.body?.dataset.preview!=="1";
   const eligible=()=>visible()&&scope?.isCurrent()&&windowRef.APP?.profile?.id===scope.employeeId;
   const option=(value,label)=>{const node=el("option");node.value=value;node.textContent=label;return node;};
   function clearTerms(){
     ++termRevision;terms.textContent="";
+    pendingReview=null;submission?.clear();
     check.disabled=!UUID.test(picker.value)||picker.disabled;
   }
   async function verifyTerms(){
@@ -80,6 +91,10 @@ export function installEmployeeSaleApplicationCatalog({windowRef=globalThis.wind
       if(!result)throw Error("Session changed");
       terms.textContent=tr("التطبيق ما زال معتمد: ","Application is still approved: ")+result.label+(result.saleTypeLabel?" · "+result.saleTypeLabel:"")+
         tr("، لم يتم إرسال أي طلب بيع.","; no sale request was sent.");
+      if(submission&&submitEnabled()){
+        pendingReview={scope:captured,applicationId,categoryId:saleTypeId};
+        submission.show();
+      }
     }catch{if(current())terms.textContent=tr("التطبيق مش متاح دلوقتي. حدّث القائمة.","The application is unavailable. Refresh the list.");}
     finally{if(current())check.disabled=false;}
   }
@@ -103,8 +118,9 @@ export function installEmployeeSaleApplicationCatalog({windowRef=globalThis.wind
       if(!current()||!applications)return;
       picker.append(...applications.map(({id,label})=>option(id,label)));
       picker.disabled=applications.length===0;
-      status.textContent=applications.length?tr("معاينة فقط. إرسال طلب بيع مش متاح هنا.",
-        "Preview only. A sale request cannot be submitted here."):
+      status.textContent=applications.length?(submitEnabled()&&submission?
+        tr("تحقّق من التطبيق الأول علشان تقدر تبعت طلب للمراجعة.","Check the application first to send a request for review."):
+        tr("معاينة فقط. إرسال طلب بيع مش متاح هنا.","Preview only. A sale request cannot be submitted here.")):
         tr("مفيش تطبيقات معتمدة لشركتك لطلب البيع.","There are no approved sale applications for this workspace.");
       if(showCategories&&applications.length){
         try{

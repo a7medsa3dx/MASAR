@@ -5,6 +5,8 @@ import {
 
 import {companySaleRequestTypeLabel} from "./company-sale-request-type.mjs";
 
+import {PENDING_SALE_CONFIRMED} from "./company-employee-pending-sale-submit-view.mjs";
+
 const CONTEXT_EVENT = "teamhub:company-context-change";
 const LABELS = {
   pending: ["معلّق", "Pending"], recorded: ["اتسجّل", "Recorded"], rejected: ["مرفوض", "Rejected"],
@@ -120,7 +122,12 @@ export function installEmployeeSaleRequestHistory({
   observer?.observe(tab, {attributes: true, attributeFilter: ["class"]});
   if (doc.body) observer?.observe(doc.body, {attributes: true, attributeFilter: ["data-preview"]});
   observer?.observe(doc.documentElement, {attributes: true, attributeFilter: ["lang"]});
+  const refreshAfterSubmission=({detail}={})=>{
+    if(!stopped&&panel.open&&eligible()&&detail?.companyId===scope.companyId&&detail.employeeId===scope.employeeId&&
+      windowRef.TEAMHUB_COMPANY_SALE_REQUEST_LISTS_V2_ENABLED===true)void load(0);
+  };
   windowRef.addEventListener(CONTEXT_EVENT, sync);
+  windowRef.addEventListener(PENDING_SALE_CONFIRMED,refreshAfterSubmission);
   sync();
   return Object.freeze({destroy() {
     stopped = true;
@@ -128,5 +135,6 @@ export function installEmployeeSaleRequestHistory({
     observer?.disconnect();
     panel.remove();
     windowRef.removeEventListener(CONTEXT_EVENT, sync);
+    windowRef.removeEventListener(PENDING_SALE_CONFIRMED,refreshAfterSubmission);
   }});
 }
