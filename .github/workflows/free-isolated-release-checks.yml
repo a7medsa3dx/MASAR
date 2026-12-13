@@ -55,7 +55,7 @@ jobs:
           TEAMHUB_DEPS: ${{ runner.temp }}/teamhub-deps/node_modules
         run: |
           set -euo pipefail
-          export TEAMHUB_CHROMIUM="$(node --input-type=module -e 'import {chromium} from process.env.TEAMHUB_DEPS + "/playwright/index.mjs"; console.log(chromium.executablePath())')"
+          export TEAMHUB_CHROMIUM="$(node --input-type=module -e 'const {chromium}=await import(process.env.TEAMHUB_DEPS + "/playwright/index.mjs"); console.log(chromium.executablePath())')"
           export TEAMHUB_PLAYWRIGHT_MODULE="$TEAMHUB_DEPS/playwright/index.mjs"
           export TEAMHUB_PGLITE_MODULE="$TEAMHUB_DEPS/@electric-sql/pglite/dist/index.js"
           export TEAMHUB_BROWSER_SUPABASE_SDK="$TEAMHUB_DEPS/@supabase/supabase-js/dist/umd/supabase.js"
