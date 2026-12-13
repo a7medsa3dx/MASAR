@@ -32,13 +32,15 @@ const staticPreview=async(req,res)=>{
       if(html.split(marker).length!==2)throw new Error("Company bootstrap test anchor missing");
       // Enable only in this temporary, loopback-served browser fixture.
       file=html.replace(marker,
-        "window.TEAMHUB_COMPANY_OFFSITE_ATTENDANCE_ENABLED = true; window.TEAMHUB_EMPLOYEE_REPORT_COMPANY_SELECTOR_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_CUSTOMERS_ENABLED = true; window.TEAMHUB_EMPLOYEE_PENDING_ASSIGNMENTS_ENABLED = true; window.TEAMHUB_PRIVATE_EMPLOYEE_RATINGS_ENABLED = true; "+(platformRegistryFixture?"window.TEAMHUB_PLATFORM_REGISTRY_ENABLED = true; ":"")+(leadDashboardFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED = true; ":"")+(notebookFixture?"window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; ":"")+(firstInviteFixture?"window.TEAMHUB_FIRST_COMPANY_INVITE_SIGNIN_ENABLED = true; ":"")+(inviteLinkFixture?"window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED = true; ":"")+(saleAppsFixture?"window.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED = true; ":"")+(saleTermsFixture?"window.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED = true; ":"")+(saleCategoryFixture?"window.TEAMHUB_EMPLOYEE_SALE_CATEGORIES_ENABLED = true; ":"")+(employeeSalesFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_MONTHLY_SALES_ENABLED = true; ":"")+(assignmentReplyFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_ASSIGNMENT_RESPONSE_ENABLED = true; ":"")+(directCustomerFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_DIRECT_CUSTOMER_ENABLED = true; ":"")+(editReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_SAME_DAY_EDIT_ENABLED = true; ":"")+(linkedReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_LINKED_REPORT_ENABLED = true; ":"")+(initialReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_INITIAL_REPORT_ENABLED = true; ":"")+(badgeFixture?"window.TEAMHUB_EMPLOYEE_RATING_BADGE_PUBLICATION_ENABLED = true; ":"")+(leaveRequestFixture?"window.TEAMHUB_EMPLOYEE_LEAVE_REQUESTS_ENABLED = true; ":"")+marker.replace("false","true"));
+        "window.TEAMHUB_COMPANY_OFFSITE_ATTENDANCE_ENABLED = true; window.TEAMHUB_EMPLOYEE_REPORT_COMPANY_SELECTOR_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_CUSTOMERS_ENABLED = true; window.TEAMHUB_EMPLOYEE_PENDING_ASSIGNMENTS_ENABLED = true; window.TEAMHUB_PRIVATE_EMPLOYEE_RATINGS_ENABLED = true; "+(platformRegistryFixture?"window.TEAMHUB_PLATFORM_REGISTRY_ENABLED = true; ":"")+(leadDashboardFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED = true; ":"")+(leadAttendanceFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_ATTENDANCE_ENABLED = true; ":"")+(notebookFixture?"window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; ":"")+(firstInviteFixture?"window.TEAMHUB_FIRST_COMPANY_INVITE_SIGNIN_ENABLED = true; ":"")+(inviteLinkFixture?"window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED = true; ":"")+(saleAppsFixture?"window.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED = true; ":"")+(saleTermsFixture?"window.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED = true; ":"")+(saleCategoryFixture?"window.TEAMHUB_EMPLOYEE_SALE_CATEGORIES_ENABLED = true; ":"")+(employeeSalesFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_MONTHLY_SALES_ENABLED = true; ":"")+(assignmentReplyFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_ASSIGNMENT_RESPONSE_ENABLED = true; ":"")+(directCustomerFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_DIRECT_CUSTOMER_ENABLED = true; ":"")+(editReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_SAME_DAY_EDIT_ENABLED = true; ":"")+(linkedReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_LINKED_REPORT_ENABLED = true; ":"")+(initialReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_INITIAL_REPORT_ENABLED = true; ":"")+(badgeFixture?"window.TEAMHUB_EMPLOYEE_RATING_BADGE_PUBLICATION_ENABLED = true; ":"")+(leaveRequestFixture?"window.TEAMHUB_EMPLOYEE_LEAVE_REQUESTS_ENABLED = true; ":"")+marker.replace("false","true"));
     }
     const mime={".mjs":"text/javascript",".html":"text/html; charset=utf-8",".png":"image/png",".ico":"image/x-icon"};
     res.writeHead(200,{"Content-Type":mime[extname(name)]??"application/octet-stream","Cache-Control":"no-store"}).end(file);
   }catch{res.writeHead(404).end();}
 };
 const platformRegistryFixture=process.env.TEAMHUB_TEST_PLATFORM_REGISTRY==="1";
+const leadAttendanceFixture=process.env.TEAMHUB_TEST_TEAM_LEADER_ATTENDANCE==="1";
+const attendanceLeadCalls=[];let holdLeaderCounts=false,releaseLeaderCounts,leaderCountsHeld;
 const leadDashboardFixture=process.env.TEAMHUB_TEST_TEAM_LEADER_DASHBOARD==="1";
 const notebookFixture=process.env.TEAMHUB_TEST_EMPLOYEE_NOTEBOOK==="1";
 const firstInviteFixture=process.env.TEAMHUB_TEST_EMPLOYEE_FIRST_INVITE==="1";
@@ -390,6 +392,20 @@ try{
       if(input.token!==fixtureInvite||inviteAccepted)return reply(410,{code:"INVITATION_UNAVAILABLE"});
       inviteAccepted=true;
       return reply(200,{success:true,membership:{company_id:companies[1].id,role:"member",team_id:null,status:"accepted"}});
+    }
+    if(url.pathname==="/rest/v1/rpc/read_company_team_leader_attendance_summary"){
+      const chunks=[];for await(const chunk of req)chunks.push(chunk);
+      const body=JSON.parse(Buffer.concat(chunks).toString());
+      attendanceLeadCalls.push(body);
+      const north=body.p_company_id===companies[0].id&&body.p_team_id===leadTeams[1];
+      const south=body.p_company_id===companies[1].id&&body.p_team_id===leadTeams[2];
+      if(!leadAttendanceFixture||!leadScenario||leadRevoked||auth!=="Bearer "+token||method!=="POST"||
+        Object.keys(body).length!==3||(!north&&!south)||!["2026-12-10","2026-12-11"].includes(body.p_work_date)||south)
+        return reply(403,{code:"ATTENDANCE_NOT_AVAILABLE"});
+      if(holdLeaderCounts){holdLeaderCounts=false;await new Promise(resolve=>{releaseLeaderCounts=resolve;leaderCountsHeld();});}
+      const checked_in=body.p_work_date==="2026-12-10"?4:2;
+      return reply(200,{company_id:body.p_company_id,team_id:body.p_team_id,work_date:body.p_work_date,
+        members:checked_in+1,checked_in,on_break:0,checked_out:0,no_recorded_checkin:1});
     }
     if(url.pathname.startsWith("/rest/v1/rpc/list_company_team_leader_")){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
@@ -1493,9 +1509,34 @@ try{
     await Promise.race([held,new Promise((_,reject)=>setTimeout(()=>reject(new Error("Roster response was not held")),5000))]);
     await lead.getByRole("button",{name:/Fixture North two/}).click();
     await lead.getByText("Fixture North two member",{exact:true}).waitFor();
+    const dateInput=lead.getByLabel("Attendance work date",{exact:true}),
+      showCounts=lead.getByRole("button",{name:"Show attendance summary",exact:true});
+    if(!leadAttendanceFixture)assert.equal(await dateInput.count(),0);
+    if(leadAttendanceFixture){
+      assert.equal(await dateInput.inputValue(),"");assert.equal(await showCounts.isDisabled(),true);
+      await dateInput.fill("2026-12-11");
+      assert.deepEqual(attendanceLeadCalls,[]);
+      await showCounts.click();
+      await lead.getByText("Checked in: 2",{exact:true}).waitFor();
+      await dateInput.fill("2026-12-10");
+      assert.equal(await lead.getByText("Checked in: 2",{exact:true}).count(),0);
+      holdLeaderCounts=true;const entered=new Promise(resolve=>{leaderCountsHeld=resolve;});
+      await showCounts.click();
+      await Promise.race([entered,new Promise((_,reject)=>setTimeout(()=>reject(Error("Attendance summary was not held")),5000))]);
+    }
     await lead.getByLabel("Workspace").selectOption(companies[1].id);
     await lead.getByRole("button",{name:/Fixture South only/}).click();
     await lead.getByText("Fixture South only member",{exact:true}).waitFor();
+    if(leadAttendanceFixture){
+      const pending=page.waitForResponse(r=>r.url().endsWith("read_company_team_leader_attendance_summary")&&
+        r.request().postDataJSON()?.p_company_id===companies[0].id&&r.request().postDataJSON()?.p_work_date==="2026-12-10");
+      releaseLeaderCounts();await (await pending).finished();
+      assert.equal(await dateInput.inputValue(),"");
+      assert.equal(await lead.getByText("Checked in: 4",{exact:true}).count(),0);
+      await dateInput.fill("2026-12-11");await showCounts.click();
+      await lead.getByText("Attendance summary is unavailable.",{exact:true}).waitFor();
+      assert.deepEqual(attendanceLeadCalls.map(x=>x.p_team_id),[leadTeams[1],leadTeams[1],leadTeams[2]]);
+    }
     const old=page.waitForResponse(r=>r.url().endsWith("list_company_team_leader_members")&&r.request().postDataJSON()?.p_team_id===leadTeams[0]);
     releaseLead();await old;
     assert.doesNotMatch(await lead.textContent(),/Fixture North one member|Fixture North two member/);
@@ -2030,7 +2071,7 @@ try{
   console.log("Manager workspace switch: real control, two eligible companies, employee-only choice excluded, old dashboard hidden while verification is pending, refusal closes the manager screen.");
   console.log("Manager staff navigation: real menu, gated roster, selected-company reads, empty after workspace change or leaving the page; legacy form stays closed.");
 
-  console.log("Chromium employee report smoke: real login form/SDK, HTTP 409 and visible workspace buttons, two-company report/customer/private ratings reads, attendance UI success, mismatched confirmation and stale response isolation, upcoming leave per company, rejected login, pre-dashboard workspace choice and deduplicated focus-time revocation after a 503, and a scoped offsite shift from start to checkout"+(editReportFixture?", plus session-only count recovery, revision-conflict refresh and same-day edit":linkedReportFixture?", plus scoped linked report and refresh after unconfirmed":initialReportFixture?", plus a confirmed first daily report":"")+(directCustomerFixture?", plus direct registration, exact retry, conflict review and stale catalog isolation":"")+(assignmentReplyFixture?", plus assignment response, conflict refresh and stale company response isolation":"")+(employeeSalesFixture?", plus scoped employee sales, separate zero/missing/disabled states and old month isolation":"")+(inviteLinkFixture?", plus invite URL scrubbing, explicit acceptance, refreshed membership and expiry":"")+(firstInviteFixture?", plus isolated first-company Auth, MFA denial and no persisted session":"")+(notebookFixture?", plus read-only notebook scope and late-company response isolation":"")+(leadDashboardFixture?", plus isolated lead shell with two teams, company switch and role revocation":", plus team leader shell off by default")+(platformRegistryFixture?", plus separate platform registry authorization, MFA and revocation":", plus platform registry off by default")+". Account-bound device preferences and local employee sign-out/reload passed. All Auth/API responses are synthetic."+(leaveRequestFixture?" Leave-request refresh and isolation passed.":""));
+  console.log("Chromium employee report smoke: real login form/SDK, HTTP 409 and visible workspace buttons, two-company report/customer/private ratings reads, attendance UI success, mismatched confirmation and stale response isolation, upcoming leave per company, rejected login, pre-dashboard workspace choice and deduplicated focus-time revocation after a 503, and a scoped offsite shift from start to checkout"+(editReportFixture?", plus session-only count recovery, revision-conflict refresh and same-day edit":linkedReportFixture?", plus scoped linked report and refresh after unconfirmed":initialReportFixture?", plus a confirmed first daily report":"")+(directCustomerFixture?", plus direct registration, exact retry, conflict review and stale catalog isolation":"")+(assignmentReplyFixture?", plus assignment response, conflict refresh and stale company response isolation":"")+(employeeSalesFixture?", plus scoped employee sales, separate zero/missing/disabled states and old month isolation":"")+(inviteLinkFixture?", plus invite URL scrubbing, explicit acceptance, refreshed membership and expiry":"")+(firstInviteFixture?", plus isolated first-company Auth, MFA denial and no persisted session":"")+(notebookFixture?", plus read-only notebook scope and late-company response isolation":"")+(leadDashboardFixture?", plus isolated lead shell with two teams, company switch and role revocation"+(leadAttendanceFixture?", and date-bound read-only attendance counts":""):", plus team leader shell off by default")+(platformRegistryFixture?", plus separate platform registry authorization, MFA and revocation":", plus platform registry off by default")+". Account-bound device preferences and local employee sign-out/reload passed. All Auth/API responses are synthetic."+(leaveRequestFixture?" Leave-request refresh and isolation passed.":""));
 }finally{
   releaseSaleApps();releasePendingInvites();releaseManagerMonth();releaseManagerDetail();releaseStaffSwitch();releaseNorth();releaseAttendance();releaseLeave();releaseLeaveHistory();releaseDirect();releaseAssignmentReply();releaseSales();releaseNote();releaseLead();
   await browser?.close();

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {loadCompanyTeamLeaderMembers,loadCompanyTeamLeaderTeams} from "../platform/company-team-leader-roster-client.mjs";
+import {loadCompanyTeamLeaderAttendance,loadCompanyTeamLeaderMembers,loadCompanyTeamLeaderTeams} from "../platform/company-team-leader-roster-client.mjs";
 const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const [north,south,user,team,otherTeam,member]=[1,2,3,4,5,6].map(id);
 function fixture(rows){
@@ -48,4 +48,21 @@ test("ignores roster responses after the same account changes session",async()=>
   const x=fixture([{company_id:north,team_id:team,member_id:member,display_name:"Staff"}]);
   x.onLoad(()=>x.refreshToken());
   assert.equal(await loadCompanyTeamLeaderMembers(x),null);
+});
+
+test("leader attendance projects only exact date, team and internally consistent counts",async()=>{
+  const workDate="2026-12-11";
+  const counts={members:4,checked_in:1,on_break:1,checked_out:1,no_recorded_checkin:1};
+  const data={company_id:north,team_id:team,work_date:workDate,...counts,employee_names:["not projected"]};
+  const a=fixture(data),args={...a,workDate};
+  assert.deepEqual((await loadCompanyTeamLeaderAttendance(args)).counts,counts);
+  assert.deepEqual(a.calls,[{name:"read_company_team_leader_attendance_summary",
+    args:{p_company_id:north,p_team_id:team,p_work_date:workDate}}]);
+  await assert.rejects(loadCompanyTeamLeaderAttendance({...args,workDate:"2026-02-30"}),/valid work date/);
+  data.checked_out=99;
+  await assert.rejects(loadCompanyTeamLeaderAttendance(args),/confirm team attendance/);
+  data.checked_out=1;data.work_date="2026-12-12";
+  await assert.rejects(loadCompanyTeamLeaderAttendance(args),/confirm team attendance/);
+  a.onLoad(()=>a.changeCompany(south));
+  assert.equal(await loadCompanyTeamLeaderAttendance(args),null);
 });

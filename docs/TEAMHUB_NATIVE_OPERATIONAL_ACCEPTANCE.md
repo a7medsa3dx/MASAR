@@ -246,3 +246,12 @@ assigned-team members: checked in, on break, checked out, or no recorded
 check-in. The last count is not a finding of absence or a leave status.
 The real local fixture verifies date and team separation, the Attendance
 switch, and revocation. The draft does not grant execution.
+
+A separate default-off `TEAMHUB_COMPANY_TEAM_LEADER_ATTENDANCE_ENABLED`
+flag enables the dashboard preview only after the particular team's
+roster has loaded. An explicit work date and click are required; the
+dashboard does not guess the selected company's date. The browser
+fixture (`TEAMHUB_TEST_TEAM_LEADER_DASHBOARD=1` and
+`TEAMHUB_TEST_TEAM_LEADER_ATTENDANCE=1`) verifies date and company
+changes, scope mismatches/denial and no inferred absence. It does not
+grant access to the staged database route.

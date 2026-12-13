@@ -1,9 +1,10 @@
 import {resolveTenantDashboardRoute} from "./company-dashboard-entry.mjs";
-import {loadCompanyTeamLeaderTeams,loadCompanyTeamLeaderMembers} from "./company-team-leader-roster-client.mjs";
+import {loadCompanyTeamLeaderTeams,loadCompanyTeamLeaderMembers,loadCompanyTeamLeaderAttendance} from "./company-team-leader-roster-client.mjs";
 const EVENT="teamhub:company-context-change";
 
 export function installTeamLeaderDashboard({windowRef=globalThis.window,provider,supabase,
-  enabled=windowRef?.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED===true}={}){
+  enabled=windowRef?.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED===true,
+  attendanceEnabled=windowRef?.TEAMHUB_COMPANY_TEAM_LEADER_ATTENDANCE_ENABLED===true}={}){
   if(enabled!==true||provider?.enabled!==true||!supabase?.auth?.getSession)return null;
   const doc=windowRef.document,host=doc?.getElementById("teamLeaderDashboardSection");
   if(!host)return null;
@@ -14,13 +15,15 @@ export function installTeamLeaderDashboard({windowRef=globalThis.window,provider
   signOut.type="button";signOut.className="btn sec";workspace.append(label,companyChoice);
   summary.setAttribute("role","status");host.append(title,workspace,summary,signOut,catalog,members);
   let actor=null,active=null,revision=0,selected=null,teamPage=0,memberRevision=0,switching=false,stopped=false;
+  let attendanceRevision=0,attendanceCleanup=null;
+  function clearAttendance(){++attendanceRevision;attendanceCleanup?.();attendanceCleanup=null;}
   const visible=()=>!host.hidden&&!host.classList.contains("hidden")&&doc.body?.dataset?.preview!=="1";
   const route=()=>{
     const snap=provider.getSnapshot(),value=resolveTenantDashboardRoute(snap,actor,{teamLeaderEnabled:true});
     return value?.shell==="team_leader"&&snap.company?.active?{snap,value,context:snap.company.active}:null;
   };
   function reset(){
-    ++revision;++memberRevision;selected=null;catalog.replaceChildren();members.replaceChildren();summary.textContent="";
+    ++revision;++memberRevision;selected=null;clearAttendance();catalog.replaceChildren();members.replaceChildren();summary.textContent="";
     companyChoice.replaceChildren();workspace.hidden=true;
   }
   function button(parent,copy,action){
@@ -41,9 +44,46 @@ export function installTeamLeaderDashboard({windowRef=globalThis.window,provider
     workspace.hidden=companyChoice.options.length<=1;
     companyChoice.disabled=switching||companyChoice.options.length<=1;
   }
+  function mountAttendance(team,parent,scopeCurrent){
+    clearAttendance();
+    const box=make("section"),label=make("label",tr("يوم الحضور","Attendance work date")),day=make("input");
+    const status=make("p"),result=make("ul");
+    day.type="date";day.min="2000-01-01";day.max="2100-12-31";label.append(day);
+    status.setAttribute("role","status");
+    box.append(make("h4",tr("ملخص حضور الفريق","Team attendance summary")),label);
+    const open=button(box,tr("اعرض ملخص الحضور","Show attendance summary"),()=>void read());
+    open.disabled=true;
+    box.append(status,result);parent.append(box);
+    function clear(){
+      ++attendanceRevision;result.replaceChildren();status.textContent="";open.disabled=!day.value;
+    }
+    day.oninput=clear;
+    async function read(){
+      clear();
+      const value=day.value,ticket=attendanceRevision;
+      const current=()=>scopeCurrent()&&ticket===attendanceRevision&&day.value===value;
+      if(!value||!current())return;
+      open.disabled=true;status.textContent=tr("جارٍ تحميل ملخص الحضور…","Loading attendance summary…");
+      try{
+        const data=await loadCompanyTeamLeaderAttendance({provider,supabase,teamId:team.id,workDate:value,current});
+        if(!current())return;
+        if(!data?.isCurrent())throw Error("Attendance session changed");
+        const copy=[["members",tr("أعضاء الفريق","Team members")],["checked_in",tr("حاضر","Checked in")],
+          ["on_break",tr("في استراحة","On break")],["checked_out",tr("انصرف","Checked out")],
+          ["no_recorded_checkin",tr("مفيش حضور متسجل","No recorded check-in")]];
+        for(const [key,label] of copy)result.append(make("li",label+": "+data.counts[key]));
+        status.textContent=tr("عدم تسجيل الحضور مش معناه غياب.","No recorded check-in does not mean absent.");
+      }catch{if(current())status.textContent=tr("ملخص الحضور مش متاح.","Attendance summary is unavailable.");}
+      finally{if(current())open.disabled=false;}
+    }
+    const sessionObserver=supabase.auth.onAuthStateChange?.(event=>{
+      if(event!=="INITIAL_SESSION"&&scopeCurrent())clear();
+    });
+    attendanceCleanup=()=>{box.remove();sessionObserver?.data?.subscription?.unsubscribe();};
+  }
   async function loadMembers(team,page=0){
     const captured=active,ticket=revision,memberTicket=++memberRevision;
-    selected=team;members.replaceChildren();
+    selected=team;clearAttendance();members.replaceChildren();
     const heading=make("h3",tr("أعضاء ","Members of ")+team.name),status=make("p",tr("جارٍ تحميل أعضاء الفريق…","Loading team members…"));
     status.setAttribute("role","status");members.append(heading,status);
     const current=()=>!stopped&&visible()&&active===captured&&route()?.context===captured&&ticket===revision&&
@@ -58,13 +98,14 @@ export function installTeamLeaderDashboard({windowRef=globalThis.window,provider
         for(const row of result.rows){const li=make("li",row.name??tr("عضو الفريق","Team member"));li.dir="auto";list.append(li);}
         members.append(list);
       }
+      if(attendanceEnabled===true)mountAttendance(team,members,current);
       if(page>0)button(members,tr("الأعضاء السابقين","Previous members"),()=>{if(current())void loadMembers(team,page-1);});
       if(result.hasNext)button(members,tr("الأعضاء التاليين","Next members"),()=>{if(current())void loadMembers(team,page+1);});
     }catch{if(current())status.textContent=tr("تعذر عرض أعضاء الفريق.","Could not load this roster.");}
   }
   async function loadTeams(page=0){
     const captured=active,ticket=++revision;++memberRevision;selected=null;
-    catalog.replaceChildren();members.replaceChildren();teamPage=page;
+    clearAttendance();catalog.replaceChildren();members.replaceChildren();teamPage=page;
     summary.textContent=tr("جارٍ تحميل الفرق المخصصة ليك…","Loading your assigned teams…");
     const current=()=>!stopped&&visible()&&active===captured&&route()?.context===captured&&ticket===revision;
     try{
