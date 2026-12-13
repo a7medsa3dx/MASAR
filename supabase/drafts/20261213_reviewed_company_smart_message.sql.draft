@@ -1,0 +1,130 @@
+-- DRAFT ONLY. Settings only; no delivery, scheduling, deletion or client grant.
+-- Requires the workspace model, scoped writer-key bridge and module settings.
+-- The verified legacy workspace still uses its original path.
+begin;
+
+create schema if not exists private;
+
+create function private.save_reviewed_company_smart_message(
+  p_actor uuid,p_company uuid,p_employee uuid,p_event text,p_expected_updated_at timestamptz,p_settings jsonb
+)
+returns jsonb
+language plpgsql security invoker
+set search_path=''
+set row_security=off
+as $message_settings$
+declare
+  saved public.employee_smart_messages%rowtype;
+  v_title text := pg_catalog.btrim(p_settings->>'title');
+  v_body text := pg_catalog.btrim(p_settings->>'body');
+  v_enabled boolean;
+  v_sound_enabled boolean;
+  v_module text;
+  v_now timestamptz := pg_catalog.clock_timestamp();
+  v_changed boolean := false;
+begin
+  if p_actor is null or p_company is null or p_employee is null then
+    raise insufficient_privilege using message='Company message settings unavailable';
+  end if;
+  if p_event in ('check_in','break_start','break_end','check_out') then v_module:='attendance';
+  elsif p_event in ('target_50','target_70','target_100') then v_module:='targets';
+  else raise invalid_parameter_value using message='Unknown smart-message occasion';
+  end if;
+  if p_expected_updated_at is not null and not pg_catalog.isfinite(p_expected_updated_at) then
+    raise invalid_parameter_value using message='Review the saved message again';
+  end if;
+  if pg_catalog.jsonb_typeof(p_settings) is distinct from 'object' then
+    raise invalid_parameter_value using message='Invalid message settings';
+  end if;
+  if not (p_settings ?& array['title','body','enabled','visual_style','animation','message_size','accent_color','sound_enabled','sound_type'])
+      or (p_settings - array['title','body','enabled','visual_style','animation','message_size','accent_color','sound_enabled','sound_type']) <> '{}'::jsonb
+      or exists(select 1 from pg_catalog.jsonb_each(p_settings) j
+         where (j.key in ('enabled','sound_enabled') and pg_catalog.jsonb_typeof(j.value)<>'boolean')
+            or (j.key not in ('enabled','sound_enabled') and pg_catalog.jsonb_typeof(j.value)<>'string'))
+      or v_title is null or v_title='' or pg_catalog.char_length(v_title)>120
+      or v_body is null or v_body='' or pg_catalog.char_length(v_body)>1200
+      or (p_settings->>'visual_style') not in ('success','bright','motivation','celebration','glass')
+      or (p_settings->>'animation') not in ('fade','slide','zoom','pulse','confetti','bounce','fireworks','stars','hearts','balloons','sparkles','ribbons','bubbles')
+      or (p_settings->>'message_size') not in ('large','xlarge','celebrate')
+      or (p_settings->>'accent_color') !~ '^#[0-9A-Fa-f]{6}$'
+      or (p_settings->>'sound_type') not in ('soft','motivation','celebration') then
+    raise invalid_parameter_value using message='Invalid message settings';
+  end if;
+  v_enabled:=(p_settings->>'enabled')::boolean;
+  v_sound_enabled:=(p_settings->>'sound_enabled')::boolean;
+
+  perform 1 from public.company_memberships m join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    join public.company_enabled_modules cfg on cfg.company_id=c.id and cfg.module_key=v_module and cfg.enabled
+    where m.company_id=p_company and m.user_id=p_actor and m.role in ('owner','admin') and m.status='active'
+      and c.status='active' and nullif(pg_catalog.btrim(c.slug),'') is not null and c.slug<>'el-lithy-group'
+      and p.active is true and p.account_status='active' for share of m,c,p,cfg;
+  if not found then raise insufficient_privilege using message='Company message settings unavailable'; end if;
+  perform 1 from public.company_memberships m join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company and m.user_id=p_employee and m.role='member' and m.status='active'
+      and p.active is true and p.account_status='active' for share of m,p;
+  if not found then raise insufficient_privilege using message='Company message settings unavailable'; end if;
+
+  lock table public.employee_smart_messages in row exclusive mode;
+  if not exists(select 1 from pg_catalog.pg_class c
+      where c.oid='public.employee_smart_messages'::regclass and c.relkind='r' and c.relrowsecurity)
+    or not exists(select 1 from pg_catalog.pg_index i where i.indrelid='public.employee_smart_messages'::regclass
+      and i.indisunique and i.indisvalid and i.indisready and i.indimmediate
+      and i.indpred is null and i.indexprs is null and i.indnkeyatts=3 and i.indnatts=3
+      and array(select a.attname::text from unnest(i.indkey) with ordinality k(attnum,ord)
+        join pg_catalog.pg_attribute a on a.attrelid=i.indrelid and a.attnum=k.attnum
+        order by k.ord)=array['company_id','employee_id','event_key'])
+    or exists(select 1 from pg_catalog.pg_trigger t where t.tgrelid='public.employee_smart_messages'::regclass
+      and not t.tgisinternal and t.tgenabled<>'D' and (t.tgtype::integer & 20)<>0)
+    or exists(select 1 from pg_catalog.pg_rewrite r where r.ev_class='public.employee_smart_messages'::regclass
+      and r.ev_type<>'1' and r.ev_enabled<>'D') then
+    raise sqlstate 'PT409' using message='Company message storage requires review';
+  end if;
+
+  select * into saved from public.employee_smart_messages n
+    where n.company_id=p_company and n.employee_id=p_employee and n.event_key=p_event for update;
+  if not found then
+    if p_expected_updated_at is not null then
+      raise sqlstate 'PT409' using message='Review the message settings before saving';
+    end if;
+    begin
+      insert into public.employee_smart_messages(id,company_id,employee_id,event_key,enabled,message_title,message_body,
+        visual_style,animation,message_size,accent_color,sound_enabled,sound_type,created_at,updated_at)
+      values(pg_catalog.gen_random_uuid(),p_company,p_employee,p_event,v_enabled,v_title,v_body,
+        p_settings->>'visual_style',p_settings->>'animation',p_settings->>'message_size',
+        p_settings->>'accent_color',v_sound_enabled,p_settings->>'sound_type',v_now,v_now)
+      on conflict (company_id,employee_id,event_key) do nothing
+      returning * into saved;
+      if not found then raise sqlstate 'PT409' using message='Review the message settings before saving'; end if;
+    exception when unique_violation then
+      -- A legacy global key may still exist in the bridge. Do not disclose another row.
+      raise sqlstate 'PT409' using message='Review the message settings before saving';
+    end;
+    v_changed:=true;
+  else
+    if p_expected_updated_at is null or saved.updated_at is distinct from p_expected_updated_at then
+      raise sqlstate 'PT409' using message='Review the message settings before saving';
+    end if;
+    if row(saved.enabled,saved.message_title,saved.message_body,saved.visual_style,saved.animation,saved.message_size,
+           saved.accent_color,saved.sound_enabled,saved.sound_type)
+         is distinct from row(v_enabled,v_title,v_body,p_settings->>'visual_style',p_settings->>'animation',
+           p_settings->>'message_size',p_settings->>'accent_color',v_sound_enabled,p_settings->>'sound_type') then
+      update public.employee_smart_messages n
+        set enabled=v_enabled,message_title=v_title,message_body=v_body,visual_style=p_settings->>'visual_style',
+            animation=p_settings->>'animation',message_size=p_settings->>'message_size',accent_color=p_settings->>'accent_color',
+            sound_enabled=v_sound_enabled,sound_type=p_settings->>'sound_type',
+            updated_at=greatest(v_now,saved.updated_at+interval '1 microsecond')
+        where n.id=saved.id and n.company_id=p_company and n.employee_id=p_employee and n.event_key=p_event
+        returning * into saved;
+      if not found then raise sqlstate 'PT409' using message='Review the message settings before saving'; end if;
+      v_changed:=true;
+    end if;
+  end if;
+  return pg_catalog.jsonb_build_object('company_id',p_company,'employee_id',p_employee,'event_key',p_event,
+    'id',saved.id,'updated_at',saved.updated_at,'changed',v_changed);
+end;
+$message_settings$;
+revoke all on function private.save_reviewed_company_smart_message(uuid,uuid,uuid,text,timestamptz,jsonb)
+  from public,anon,authenticated,service_role;
+
+commit;
