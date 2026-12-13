@@ -21,7 +21,8 @@ window.teamHubCompanyContextProvider={enabled:true,getSnapshot:()=>({userId:owne
   decision:"open_dashboard",role,companyId:company}})};
 window.teamHubCompanyDashboardEntry={getRoute:()=>({shell:"manager",companyId:company,role})};
 window.TEAMHUB_COMPANY_MANAGER_SALES_ENABLED=true;
-window.TEAMHUB_COMPANY_SALE_REQUEST_REVIEW_ENABLED=location.search==="?on";
+window.TEAMHUB_COMPANY_SALE_REQUEST_REVIEW_ENABLED=["?on","?approve"].includes(location.search);
+window.TEAMHUB_COMPANY_EXISTING_CUSTOMER_SALE_APPROVAL_ENABLED=location.search==="?approve";
 window.TEAMHUB_COMPANY_SALE_REQUEST_LISTS_V2_ENABLED=location.search==="?lists-v2";
 window.calls=[];window.queueCalls=[];window.conflict=false;window.changed=false;
 window.choose=(c)=>{company=c==="south"?south:north;active={};window.dispatchEvent(new CustomEvent("teamhub:company-context-change",{detail:{enabled:true}}));};
@@ -38,10 +39,12 @@ const db={auth:{onAuthStateChange(fn){listener=fn;return {data:{subscription:{un
       if(window.pauseRead){window.pauseRead=false;await new Promise(resolve=>{window.releaseRead=resolve;});}
       return {data:{company_id:c,request_id:r,updated_at:version,status:records.get(c),sale_date:rowDate,amount:window.changed?"150.25":"120.40"}};
     }
-    assertScope(action==="reject"&&body.expected_updated_at===version&&body.confirmed===true);
+    assertScope(["approve","reject"].includes(action)&&body.expected_updated_at===version&&body.confirmed===true);
     if(window.conflict)return {error:{context:{status:409}}};
-    records.set(c,"rejected");
-    return {data:{company_id:c,request_id:r,updated_at:next,status:"rejected"}};
+    if(action==="approve"&&window.pauseApproval){await new Promise(resolve=>{window.releaseApproval=resolve;});}
+    const status=action==="approve"?"recorded":"rejected";
+    records.set(c,status);
+    return {data:{company_id:c,request_id:r,updated_at:next,status}};
   }},
   async rpc(name,args){
     assertScope(window.TEAMHUB_COMPANY_SALE_REQUEST_LISTS_V2_ENABLED&&name==="get_company_manager_sale_request_queue_v2"&&
@@ -108,10 +111,39 @@ try{
  assert.equal(await queue.getByRole("button",{name:"Review request"}).count(),0);
  await page.evaluate(()=>choose("north"));await queue.getByText("North worker").waitFor();
  await open();await confirm.waitFor();
+ assert.equal(await review.getByRole("button",{name:"Approve sale",exact:true}).count(),0);
  await page.evaluate(()=>signOut());assert.equal(await confirm.count(),0);
  await page.evaluate(()=>leave());assert.equal(await review.count(),0);
  const writes=await page.evaluate(()=>calls.filter(x=>x.action==="reject"));
  assert.equal(writes.length,2);assert.equal(writes[0].comment,"Fixture reason");
  assert.equal(writes[0].request_id,writes[1].request_id);assert.deepEqual(errors,[]);
- console.log("Chromium: legacy and v2 manager queue, custom/no category, default-off, dated/amount review, stale company and session, explicit reject, conflict, and confirmed refresh.");
+ await page.goto(origin+"/?approve");await queue.getByText("North worker").waitFor();
+ const approve=review.getByRole("button",{name:"Approve sale",exact:true});
+ const submit=review.getByRole("button",{name:"Confirm sale approval"});
+ await open();await approve.click();
+ assert.equal(await page.evaluate(()=>calls.filter(x=>x.action==="approve").length),0);
+ await review.getByRole("button",{name:"Back to review"}).click();assert.equal(await submit.count(),0);
+ await approve.click();await page.evaluate(()=>{window.conflict=true;});await submit.click();
+ await review.getByText(/sale was not confirmed/).waitFor();assert.equal(await submit.isEnabled(),false);
+ assert.equal(await feedback.textContent(),"");
+ await review.getByRole("button",{name:"Close",exact:true}).click();
+ await page.evaluate(()=>{window.conflict=false;window.pauseApproval=true;});
+ await open();await approve.click();await submit.click();
+ await page.waitForFunction(()=>typeof window.releaseApproval==="function");
+ assert.equal(await submit.isEnabled(),false);
+ assert.equal(await feedback.textContent(),"");
+ await page.evaluate(()=>{choose("south");releaseApproval();window.pauseApproval=false;});
+ await queue.getByText("South worker").waitFor();
+ assert.equal(await feedback.textContent(),"");
+ await open();await approve.click();await submit.click();
+ await feedback.getByText("Sale recording confirmed.").waitFor();
+ await queue.getByText(/No requests matching/).waitFor();
+ await page.locator("#companySaleRequestStatus").selectOption("recorded");
+ await queue.getByText("South worker").waitFor();
+ const approvals=await page.evaluate(()=>calls.filter(x=>x.action==="approve"));
+ assert.equal(approvals.length,3);
+ assert.equal(approvals[0].request_id,approvals[1].request_id);
+ assert.notEqual(approvals[1].request_id,approvals[2].request_id);
+ assert.deepEqual(errors,[]);
+ console.log("Chromium: manager queue, default-off, explicit cancel/approval and rejection, uncertain writes, stale company/session, and confirmed refresh.");
 }finally{await browser.close();}

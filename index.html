@@ -9514,6 +9514,7 @@ async function mountCompanySalesPerformance() {
     if (!currentView()) return;
     if (provider !== sourceProvider) throw new Error("Company context unavailable.");
     const reviewFlag = () => window.TEAMHUB_COMPANY_SALE_REQUEST_REVIEW_ENABLED === true;
+    const approvalFlag = () => reviewFlag() && window.TEAMHUB_COMPANY_EXISTING_CUSTOMER_SALE_APPROVAL_ENABLED === true;
     const reviewMount = reviewFlag()
       ? (await import("./platform/company-sale-request-review-view.mjs").catch(()=>null))?.mountCompanySaleRequestReview : null;
     if (!currentView()) return;
@@ -9528,8 +9529,9 @@ async function mountCompanySalesPerformance() {
       '</h3><label for="companySalesLedgerEmployee">' + tr("الموظف","Employee") +
       '</label><select id="companySalesLedgerEmployee" disabled></select><div id="companySalesLedgerResult" aria-live="polite"></div></section>' +
       '<section class="card"><h3>'+tr("طلبات تسجيل البيع","Sale requests")+'</h3><p>'+
-      (reviewEnabled ? tr("تقدر تراجع طلب معلّق وترفضه. الاعتماد غير متاح هنا.",
-        "A pending request can be reviewed and rejected. Approving is not available here.") :
+      (reviewEnabled ? (approvalFlag() ? tr("تقدر تراجع الطلب المعلّق وتعتمده أو ترفضه.",
+        "You can review a pending request, then approve or reject it.") : tr("تقدر تراجع طلب معلّق وترفضه. الاعتماد غير متاح هنا.",
+        "A pending request can be reviewed and rejected. Approving is not available here.")) :
         tr("عرض الحالة فقط؛ الاعتماد والرفض مش متاحين هنا.","View status only. Approving and rejecting are not available here."))+
       '</p><label for="companySaleRequestStatus">'+tr("الحالة","Status")+
       '</label><select id="companySaleRequestStatus"><option value="pending">'+tr("قيد المراجعة","Pending")+
@@ -9679,6 +9681,13 @@ async function mountCompanySalesPerformance() {
     const decisionFeedback=$("companySaleDecisionFeedback");
     const review=reviewMount?.({host:$("companySaleRequestReview"),tr,contextProvider:provider,supabase:db,
       viewCurrent:()=>currentView()&&queueBox.isConnected&&queueFilter.value==="pending",enabled:reviewFlag,
+      approvalEnabled:approvalFlag,
+      onApproved:()=>{
+        if (!currentView() || queueFilter.value!=="pending") return;
+        const page=lastQueue?.page??0;
+        void loadQueue(page);
+        decisionFeedback.textContent=tr("اتأكد تسجيل البيع.","Sale recording confirmed.");
+      },
       onRejected:()=>{
         if (!currentView() || queueFilter.value!=="pending") return;
         const page=lastQueue?.page??0;
