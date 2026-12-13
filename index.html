@@ -9921,7 +9921,11 @@ if (employmentBackButton) {
  const panel=()=>document.getElementById('elChatPanel');
  const opened=()=>!!panel()?.classList.contains('open');
  const sync=()=>{
-   const active=opened();
+   const unavailable=tenantShellEnabled();
+   btn.hidden=unavailable;
+   btn.classList.toggle('hide-me',unavailable);
+   if(unavailable&&opened())window.ELChat?.close?.();
+   const active=!unavailable&&opened();
    btn.classList.toggle('is-messages-open',active);
    btn.setAttribute('aria-pressed',active?'true':'false');
    btn.setAttribute('aria-label',active?'إغلاق الرسائل':'فتح الرسائل');
@@ -9930,6 +9934,7 @@ if (employmentBackButton) {
  btn.addEventListener('click',event=>{
    event.preventDefault();
    event.stopPropagation();
+   if(tenantShellEnabled()){sync();return;}
    if(opened()){
      window.ELChat?.close?.();
      panel()?.classList.remove('open');
@@ -9944,6 +9949,7 @@ if (employmentBackButton) {
  const observer=new MutationObserver(sync);
  const watch=panel();
  if(watch)observer.observe(watch,{attributes:true,attributeFilter:['class']});
+ window.addEventListener("teamhub:company-context-change",sync);
  sync();
 })();
 // فتح إدارة الرسائل الذكية
@@ -22132,7 +22138,11 @@ navigator.serviceWorker?.addEventListener('message',event=>{if(event.data?.type=
 db.auth.onAuthStateChange((_event,session)=>{if(!session){if(state.channel){db.removeChannel(state.channel);state.channel=null;}state.profile=null;state.employeeId=null;state.employees=[];state.open=false;$('elChatPanel').classList.remove('open');unlockPageScroll();$('elChatBubble').style.display='none';}});
 function handleChatViewportChange(){if(!state.open)return;positionChatPanel();}window.addEventListener('resize',()=>{if(state.profile&&!state.open){const r=$('elChatBubble').getBoundingClientRect(),p=placeBubble(r.left,r.top,true);saveBubblePosition(p);}if(state.open)positionChatPanel();});if(window.visualViewport){window.visualViewport.addEventListener('resize',handleChatViewportChange,{passive:true});window.visualViewport.addEventListener('scroll',handleChatViewportChange,{passive:true});}const chatComposer=$('elChatComposer');if(chatComposer){chatComposer.addEventListener('focusin',()=>{if(!state.open)return;positionChatPanel();requestAnimationFrame(positionChatPanel);});chatComposer.addEventListener('focusout',()=>{requestAnimationFrame(()=>{if(state.open)positionChatPanel();});});}
 function setDirection(dir){const direction=dir==='ltr'?'ltr':'rtl',panel=$('elChatPanel');if(panel)panel.style.direction=direction;const messages=$('elChatMessages');if(messages)messages.style.direction=direction;const composer=$('elChatComposer');if(composer)composer.style.direction=direction;const bubble=$('elChatBubble');if(bubble){const rect=bubble.getBoundingClientRect(),x=direction==='rtl'?8:innerWidth-66,p=placeBubble(x,rect.top||Math.max(110,Math.round(innerHeight*.45)),true);saveBubblePosition(p);}if(state.open)positionChatPanel();}
-window.ELChat={init,open:openPanel,close:closePanel,setDirection};
+window.ELChat={
+ init(profile){if(!tenantShellEnabled())return init(profile);},
+ open(){if(!tenantShellEnabled())openPanel();},
+ close:closePanel,setDirection
+};
 })();
 </script>
 

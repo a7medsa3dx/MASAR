@@ -34,6 +34,7 @@ const checks=[
   ["Employment manager finance presentation (Chromium)","scripts/check-employment-finance-presentation-browser.mjs"],
   ["Employee assigned projects preview (Chromium)","scripts/check-employee-assigned-projects-browser.mjs"],
   ["Employee notes, tasks and workspace-switch recovery (Chromium)","scripts/check-company-employee-notebook-browser.mjs"],
+  ["Global and company messaging separation (Chromium)","scripts/check-messaging-release-browser.mjs"],
   ["Sign-in restoration and exact company selection (Chromium)","scripts/check-company-session-startup-browser.mjs"],
   ["Accepted invitation and dashboard recovery (Chromium)","scripts/check-company-invite-handoff-browser.mjs"],
   ["Personal onboarding, finance settings and company interest (Chromium)","tests/personal-account-browser.mjs"],
