@@ -74,3 +74,24 @@ test("field definitions do not load for a previous company or mismatched section
   const pending=loadCompanyCustomDepartmentFields(request);state.gate.allowed=false;
   assert.equal(await pending,null);
 });
+
+
+test("native numeric department and field keys remain scoped and exact",async()=>{
+  const {args,log,result}=fixture();
+  result.data=[{...row,id:10}];
+  assert.equal((await loadCompanyCustomDepartments(args)).rows[0].id,10);
+  const field={company_id:company,section_id:10,id:4,label:"Reference",field_type:"text",required:true,show_in_table:false};
+  result.data=[field];
+  const params={...args,companyId:company,sectionId:10};
+  assert.deepEqual((await loadCompanyCustomDepartmentFields(params)).rows,[field]);
+  assert.ok(log.some(entry=>Array.isArray(entry)&&entry[0]==="eq"&&entry[1]==="section_id"&&entry[2]===10));
+  for(const value of [0,-1,1.5,NaN,Number.MAX_SAFE_INTEGER+1,"10"]){
+    await assert.rejects(loadCompanyCustomDepartmentFields({...params,sectionId:value}),/Invalid department fields selection/);
+    result.data=[{...row,id:value}];
+    await assert.rejects(loadCompanyCustomDepartments(args),/Invalid company department response/);
+  }
+  result.data=[{...field,section_id:"10"}];
+  await assert.rejects(loadCompanyCustomDepartmentFields(params),/Invalid company department fields response/);
+  result.data=[row,{...row,id:10}];
+  await assert.rejects(loadCompanyCustomDepartments(args),/Invalid company department response/);
+});

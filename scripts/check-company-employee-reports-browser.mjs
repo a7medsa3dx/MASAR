@@ -118,7 +118,8 @@ let loginBlocked=false,contextDenied=false,contextUnavailable=false,northRole="m
 const staffCalls=[],managerReportCalls=[],staffInviteCalls=[],managerTeamReads=[],managerTeamCreates=[];
 const deptReads=[];
 let holdDeptFields=false,releaseDeptFields=()=>{},onDeptFieldsHeld=()=>{};
-const deptId=n=>"00000000-0000-4000-8000-"+String(500+n).padStart(12,"0");
+const numericDepartmentFixture=process.env.TEAMHUB_TEST_NUMERIC_DEPARTMENTS==="1";
+const deptId=n=>numericDepartmentFixture?500+n:"00000000-0000-4000-8000-"+String(500+n).padStart(12,"0");
 const managerTeamId="00000000-0000-4000-8000-000000000061",newManagerTeams=[];
 let holdManagerDetail=false,releaseManagerDetail=()=>{};
 const monthlyManagerCalls=[],managerPortfolioCalls=[],managerLeaveCalls=[];
@@ -631,13 +632,13 @@ try{
           return rows(Array.from({length:count},(_,i)=>({company_id:scope,id:deptId(base+i),title:name+" department "+(i+1),
             description:null,active:i===0,field_count:i===0?1:0})).slice(offset,offset+limit));
         }
-        if(section!==deptId(north?1:40))return reply(403,{message:"Manager department fields are out of scope"});
+        if(section!==String(deptId(north?1:40)))return reply(403,{message:"Manager department fields are out of scope"});
         if(holdDeptFields){
           holdDeptFields=false;
           await new Promise(resolve=>{releaseDeptFields=resolve;onDeptFieldsHeld();});
           return reply(400,{message:"Private stale department details"});
         }
-        return rows([{company_id:scope,section_id:section,id:deptId(north?71:72),label:name+" reference",
+        return rows([{company_id:scope,section_id:deptId(north?1:40),id:deptId(north?71:72),label:name+" reference",
           field_type:"text",required:true,show_in_table:false}]);
       }
       if(staffScenario&&table==="company_team_overview"){

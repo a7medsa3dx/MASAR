@@ -53,6 +53,7 @@ try {
     attendance_calendar_cutover:"check-attendance-calendar-cutover-postgres.mjs",
     campaign_archive:"check-company-campaign-archive-postgres.mjs",
     employee_private_note:"check-company-private-note-create-postgres.mjs",
+    department_schema:"check-company-department-schema-postgres.mjs",
     upgrade:"check-legacy-tenant-upgrade-postgres.mjs",
     report_controls:"check-company-report-controls-postgres.mjs",
     commission_summary:"check-company-commission-summary-postgres.mjs",
