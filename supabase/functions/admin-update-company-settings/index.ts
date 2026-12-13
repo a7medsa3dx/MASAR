@@ -1,3 +1,4 @@
+import { supportsSameDayAttendanceSchedule } from "../_shared/same-day-attendance-schedule.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { readLimitedRequestBody } from "../_shared/read-limited-request-body.mjs";
 import { requireTenantRole, resolveTenantActor } from "../_shared/tenant-auth.ts";
@@ -137,7 +138,9 @@ Deno.serve(async (req) => {
 
     if ("timezone" in updates && !validTimezone(updates.timezone)) return respond({ error: "Invalid timezone." }, 400);
     for (const field of ["work_start", "work_end"]) {
-      if (field in updates && !validTime(updates[field])) return respond({ error: "Working hours must use HH:MM or be empty." }, 400);
+      if (field in updates && !validTime(updates[field]) && !(field === "work_end" && updates[field] === "24:00")) {
+        return respond({ error: "Working hours must use HH:MM or be empty." }, 400);
+      }
     }
     for (const field of ["manager_logo_url", "employee_logo_url"]) {
       if (field in updates && !validLogoUrl(updates[field], url)) return respond({ error: "Logo must be stored in the company's public media bucket." }, 400);
@@ -177,6 +180,31 @@ Deno.serve(async (req) => {
     }
     if (!requireTenantRole(resolution.actor, ["owner", "admin"])) {
       return respond({ error: "Only a company owner or admin can update workspace settings." }, 403);
+    }
+
+    const changesHours = "work_start" in updates || "work_end" in updates;
+    let useCompanyCalendar = false;
+    if (changesHours && Deno.env.get("TENANT_EMPLOYEE_ATTENDANCE_COMPANY_CALENDAR_ENABLED") === "true") {
+      const { data: companyIdentity, error: companyIdentityError } = await admin.from("companies")
+        .select("slug").eq("id", resolution.actor.companyId).maybeSingle();
+      if (companyIdentityError || typeof companyIdentity?.slug !== "string" || !companyIdentity.slug) {
+        return respond({ code: "COMPANY_SETTINGS_NOT_READY", error: "Unable to verify the selected workspace." }, 409);
+      }
+      useCompanyCalendar = companyIdentity.slug !== "el-lithy-group";
+    }
+    if (useCompanyCalendar) {
+      // Require an explicit company and write the reviewed pair together. A
+      // partial update could combine with a concurrent save into an invalid shift.
+      if (typeof companyId !== "string") {
+        return respond({ code: "COMPANY_SELECTION_REQUIRED", error: "Select the company before changing working hours." }, 409);
+      }
+      if (!("work_start" in updates) || !("work_end" in updates) ||
+          !supportsSameDayAttendanceSchedule(updates.work_start, updates.work_end)) {
+        return respond({ code: "COMPANY_ATTENDANCE_SHIFT_REQUIRES_REVIEW",
+          error: "Set both working hours in the same day. Use 24:00 for an end at midnight." }, 400);
+      }
+    } else if (updates.work_end === "24:00") {
+      return respond({ error: "Working hours must use HH:MM or be empty." }, 400);
     }
 
     const { data: currentSettings, error: currentSettingsError } = await admin

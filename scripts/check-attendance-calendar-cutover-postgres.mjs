@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
-import {supportsSameDayAttendanceSchedule} from "../supabase/functions/employee-attendance/work-clock.mjs";
+import {supportsSameDayAttendanceSchedule} from "../supabase/functions/_shared/same-day-attendance-schedule.mjs";
 import {createFixtureClient} from "./operational-postgres-fixture-client.mjs";
 
 const db=await createFixtureClient();

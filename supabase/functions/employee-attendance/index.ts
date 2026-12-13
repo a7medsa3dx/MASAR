@@ -1,5 +1,6 @@
 
-import { attendanceWorkClock, supportsSameDayAttendanceSchedule } from "./work-clock.mjs";
+import { attendanceWorkClock } from "./work-clock.mjs";
+import { supportsSameDayAttendanceSchedule } from "../_shared/same-day-attendance-schedule.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { readLimitedRequestBody } from "../_shared/read-limited-request-body.mjs";
 import { requireTenantRole, resolveTenantActor } from "../_shared/tenant-auth.ts";

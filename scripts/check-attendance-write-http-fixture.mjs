@@ -19,6 +19,13 @@ export async function prepareAttendanceWriteFixture(db,pairs){
     create table public.company_workspace_settings (
       company_id uuid primary key,latitude numeric,longitude numeric,work_start time,work_end time,grace_minutes integer,
       late_check_in_enabled boolean,late_check_in_amount numeric,early_check_out_enabled boolean,early_check_out_amount numeric,timezone text);
+    alter table public.company_workspace_settings
+      add column address text,add column allowed_radius_m integer,add column break_minutes integer,
+      add column manager_logo_url text,add column employee_logo_url text,
+      add column daily_report_deduction_enabled boolean not null default false,
+      add column daily_report_activation_date date,add column daily_report_deduction_amount numeric not null default 0,
+      add column updated_at timestamptz;
+    grant update on public.company_workspace_settings to service_role;
     grant select on public.companies,public.profiles,public.company_memberships,public.company_workspace_settings,
       public.employee_work_schedules,public.employee_days_off,public.employee_task_settings to service_role;
     grant select,insert,update on public.attendance to service_role;`);
@@ -30,7 +37,7 @@ export async function prepareAttendanceWriteFixture(db,pairs){
   for(const [n,[company,employee]] of pairs.entries()){
     await db.query("update public.companies set slug=$2 where id=$1",[company,"fixture-company-"+n]);
     await db.query("update public.profiles set full_name=$2 where id=$1",[employee,"Fixture employee "+n]);
-    await db.query("insert into public.company_workspace_settings values($1,10,15,'00:00','23:59',0,false,0,false,0,null)",[company]);
+    await db.query("insert into public.company_workspace_settings(company_id,latitude,longitude,work_start,work_end,grace_minutes,late_check_in_enabled,late_check_in_amount,early_check_out_enabled,early_check_out_amount,timezone) values($1,10,15,'00:00','23:59',0,false,0,false,0,null)",[company]);
   }
 }
 
@@ -44,10 +51,11 @@ export async function checkAttendanceThroughEntry({db,sdkModule,authOrigin,restO
   const hooks=registerHooks({resolve(specifier,context,next){
     return next(specifier==="npm:@supabase/supabase-js@2"?sdkUrl:specifier,context);
   }});
-  let entry,enforceModule=false,companyCalendar=false;
+  let entry,enforceModule=false,companyCalendar=false,settingsEnabled=false;
   globalThis.Deno={serve(handler){entry=handler;},env:{get:key=>({
     SUPABASE_URL:restOrigin,SUPABASE_ANON_KEY:"fixture-anon-not-a-real-key",SUPABASE_SERVICE_ROLE_KEY:fixtureServiceToken,
     TENANT_EMPLOYEE_ATTENDANCE_MODULE_GATE_ENABLED:String(enforceModule),
+    TENANT_COMPANY_SETTINGS_ENABLED:String(settingsEnabled),
     TENANT_EMPLOYEE_ATTENDANCE_COMPANY_CALENDAR_ENABLED:String(companyCalendar),
   })[key]}};
   globalThis.fetch=(input,options)=>{
@@ -191,6 +199,52 @@ export async function checkAttendanceThroughEntry({db,sdkModule,authOrigin,restO
     const legacyAfter=new Date();
     assert.ok([localDate(legacyBefore,"Africa/Cairo"),localDate(legacyAfter,"Africa/Cairo")].includes((await legacyResult.json()).work_date));
     await db.query("update public.companies set slug='fixture-company-0' where id=$1",[north]);
+    await import("../supabase/functions/admin-update-company-settings/index.ts");
+    const save=(employee,body)=>entry(new Request(restOrigin+"/fixture/settings",{
+      method:"POST",headers:{Authorization:"Bearer "+sessions[employee].token,"Content-Type":"application/json"},
+      body:JSON.stringify(body),
+    }));
+    const readPair=async(company)=>(await db.query("select work_start::text,work_end::text from public.company_workspace_settings where company_id=$1",[company])).rows[0];
+    const original=await readPair(south);
+    const paired={company_id:south,work_start:"08:00",work_end:"24:00"};
+    assert.equal((await save(3,paired)).status,403);
+    settingsEnabled=true;
+    for(const [account,body,expected,reason] of [
+      [3,{...paired,company_id:north},403],
+      [1,paired,403],
+      [3,{work_start:"08:00",work_end:"24:00"},409,"COMPANY_SELECTION_REQUIRED"],
+      [3,{company_id:south,work_start:"09:00"},400,"COMPANY_ATTENDANCE_SHIFT_REQUIRES_REVIEW"],
+      [3,{...paired,work_start:"22:00",work_end:"06:00"},400,"COMPANY_ATTENDANCE_SHIFT_REQUIRES_REVIEW"],
+      [3,{...paired,work_start:null},400,"COMPANY_ATTENDANCE_SHIFT_REQUIRES_REVIEW"],
+    ]){
+      const denied=await save(account,body);
+      assert.equal(denied.status,expected,JSON.stringify(body));
+      if(reason)assert.equal((await denied.json()).code,reason);
+    }
+    assert.deepEqual(await readPair(south),original);
+    const saved=await save(3,paired);
+    assert.equal(saved.status,200,await saved.clone().text());
+    assert.deepEqual(await readPair(south),{work_start:"08:00:00",work_end:"24:00:00"});
+    assert.equal((await save(3,{company_id:south,break_minutes:30})).status,200);
+    assert.deepEqual(await readPair(south),{work_start:"08:00:00",work_end:"24:00:00"});
+    const concurrent=await Promise.all([
+      save(3,{company_id:south,work_start:"03:00",work_end:"10:00"}),
+      save(3,{company_id:south,work_start:"15:00",work_end:"21:00"}),
+    ]);
+    assert.deepEqual(concurrent.map(response=>response.status),[200,200]);
+    const finalPair=await readPair(south);
+    assert.ok([["03:00:00","10:00:00"],["15:00:00","21:00:00"]].some(([start,end])=>
+      finalPair.work_start===start&&finalPair.work_end===end));
+    companyCalendar=false;
+    assert.equal((await save(3,{company_id:south,work_start:"07:00"})).status,200);
+    companyCalendar=true;
+    const beforeLegacy=await readPair(north);
+    await db.query("update public.companies set slug='el-lithy-group' where id=$1",[north]);
+    assert.equal((await save(2,{company_id:north,work_end:"24:00"})).status,400);
+    assert.deepEqual(await readPair(north),beforeLegacy);
+    assert.equal((await save(2,{company_id:north,work_start:"09:00"})).status,200);
+    await db.query("update public.companies set slug='fixture-company-0' where id=$1",[north]);
+    console.log("Owner settings Edge: opt-in same-day hours saved as one pair, exact company/role required, blocked changes leave rows unchanged, unrelated and legacy edits preserved.");
     console.log("Company attendance calendar: real local entry uses two exact work dates, rejects missing/invalid zones and retains legacy Cairo.");
     await db.query("delete from public.company_enabled_modules where company_id in ($1,$2) and module_key='attendance'",[north,south]);
     const rows=(await db.query(`select company_id,employee_id,attendance_type,

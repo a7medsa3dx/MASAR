@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {attendanceWorkClock,supportsSameDayAttendanceSchedule} from "../supabase/functions/employee-attendance/work-clock.mjs";
+import {attendanceWorkClock} from "../supabase/functions/employee-attendance/work-clock.mjs";
+import {supportsSameDayAttendanceSchedule} from "../supabase/functions/_shared/same-day-attendance-schedule.mjs";
 
 test("one instant maps to separate dates/minutes for different workplaces",()=>{
   const instant=new Date("2026-12-13T00:10:00Z");
