@@ -221,3 +221,11 @@ the browser preview. It verifies saved flat and tier versions, exact
 receipt and readback, stale baselines, and separate sales-only and
 other-company accounts. This is not a hosted rollout or a real payroll
 calculation.
+
+The optional real Auth/SDK run also checks the staged manager team-notes
+view and the existing manager client. A permissive synthetic source-read
+policy inside the disposable database means the exact view must filter
+out private notes, legacy selected-audience notes and tasks itself. The
+company membership guard, exact active role, scoped view, signed-in
+session and revocation are checked separately. This does not change any
+notebook write policy or verify the hosted project's legacy policies.

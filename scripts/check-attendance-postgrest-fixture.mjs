@@ -53,6 +53,8 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
       if(sdkModule){
         const {prepareAttendanceWriteFixture}=await import("./check-attendance-write-http-fixture.mjs");
         await prepareAttendanceWriteFixture(db,[[north,employeeNorth],[south,employeeSouth]]);
+        const {prepareTeamNotesHttp}=await import("./check-company-team-notes-http-fixture.mjs");
+        await prepareTeamNotesHttp(db);
       }
     }
   });
@@ -118,6 +120,8 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
       if(sdkModule){
         const {checkAttendanceThroughEntry}=await import("./check-attendance-write-http-fixture.mjs");
         await connected(database,db=>checkAttendanceThroughEntry({db,sdkModule,...args}));
+        const {checkTeamNotesHttp}=await import("./check-company-team-notes-http-fixture.mjs");
+        await connected(database,db=>checkTeamNotesHttp({db,sdkModule,...args}));
         const saved=await records(list,employeeSouth);
         assert.equal(saved.length,2);
         assert.ok(saved.every(row=>row.company_id===south));
