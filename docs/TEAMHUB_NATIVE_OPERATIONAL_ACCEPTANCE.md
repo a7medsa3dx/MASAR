@@ -410,3 +410,10 @@ existing MFA when enrolled, and the ungranted service adapter uses the
 database statement instant and checks the owner/admin role again. It
 returns the exact company, date and bounded counts only. No new browser
 or service grant ships, and it has no close or adjustment operation.
+
+The manager Attendance card requires the separate default-off browser
+`TEAMHUB_COMPANY_MANAGER_OPEN_SHIFT_REVIEW_ENABLED` preview switch and
+the manager company calendar mode. It displays the current scoped server
+day independently from any selected historical report date. A delayed,
+denied or mismatched reply is never rendered as zero; switching workspace
+or closing the view clears prior results. The card is read-only.

@@ -20,6 +20,14 @@ const zonedDate=(timeZone,now=new Date())=>new Intl.DateTimeFormat("en-CA",{time
 const dateValid=value=>typeof value==="string"&&/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)&&
   Number.isFinite(Date.parse(value+"T00:00:00Z"))&&new Date(value+"T00:00:00Z").toISOString().slice(0,10)===value;
 
+export function projectManagerOpenShiftReview(data,companyId){
+  if(data?.company_id!==companyId||!dateValid(data.work_date))return null;
+  const valid=(n,capped)=>Number.isInteger(n)&&n>=0&&n<=500&&typeof capped==="boolean"&&(!capped||n===500);
+  if(!valid(data.earlier_open,data.earlier_capped)||!valid(data.unresolved_open,data.unresolved_capped))return null;
+  return Object.freeze({workDate:data.work_date,earlier:data.earlier_open,unresolved:data.unresolved_open,
+    earlierCapped:data.earlier_capped,unresolvedCapped:data.unresolved_capped});
+}
+
 export function projectManagerCompanyAttendance({employees,records,daysOff}){
   const attendance=new Map(),leaves=new Set(),seen=new Set();
   for(const row of records){
@@ -64,7 +72,8 @@ export function buildCompanyAttendanceCsv({rows,day,company,labels,headers,yes,n
 export function installCompanyManagerAttendance({windowRef=globalThis.window,provider,supabase,
   enabled=windowRef?.TEAMHUB_COMPANY_MANAGER_ATTENDANCE_ENABLED===true,
   canExport=()=>windowRef?.TEAMHUB_COMPANY_ATTENDANCE_EXPORT_ENABLED===true,
-  companyCalendarEnabled=windowRef?.TEAMHUB_COMPANY_MANAGER_ATTENDANCE_CALENDAR_ENABLED===true}={}){
+  companyCalendarEnabled=windowRef?.TEAMHUB_COMPANY_MANAGER_ATTENDANCE_CALENDAR_ENABLED===true,
+  openShiftReviewEnabled=windowRef?.TEAMHUB_COMPANY_MANAGER_OPEN_SHIFT_REVIEW_ENABLED===true}={}){
   if(enabled!==true||provider?.enabled!==true||!supabase?.auth?.getSession)return null;
   const doc=windowRef.document,section=doc?.getElementById("dashboardSection");
   if(!section)return null;
@@ -78,8 +87,18 @@ export function installCompanyManagerAttendance({windowRef=globalThis.window,pro
   [submit,previous,next,download].forEach(button=>{button.type="button";button.className="btn sec";});
   label.append(tr("تاريخ الحضور ","Attendance date "),date);
   status.setAttribute("role","status");panel.className="card";panel.setAttribute("data-company-manager-attendance","");
-  panel.append(title,workspace,label,submit,status,items,previous,next,download,exportStatus);section.append(panel);
-  let scope=null,version=0,page=0,displayed=[],closed=false,loadedDay=null;
+  const reviewEnabled=companyCalendarEnabled&&openShiftReviewEnabled;
+  const review=nullOrReview();
+  function nullOrReview(){
+    if(!reviewEnabled)return null;
+    const card=build("section"),heading=build("h3"),state=build("p"),list=build("ul"),refresh=build("button");
+    card.dataset.companyManagerOpenShiftReview="";card.hidden=true;refresh.type="button";refresh.className="btn sec";
+    state.setAttribute("role","status");
+    card.append(heading,state,list,refresh);
+    return {card,heading,state,list,refresh};
+  }
+  panel.append(title,workspace,...(review?[review.card]:[]),label,submit,status,items,previous,next,download,exportStatus);section.append(panel);
+  let scope=null,version=0,reviewVersion=0,page=0,displayed=[],closed=false,loadedDay=null;
   const visible=()=>!section.hidden&&!section.classList.contains("hidden")&&doc.body?.dataset?.preview!=="1";
   function clear(){
     version++;page=0;displayed=[];loadedDay=null;items.replaceChildren();previous.hidden=next.hidden=download.hidden=true;
@@ -88,14 +107,15 @@ export function installCompanyManagerAttendance({windowRef=globalThis.window,pro
   function sync(){
     if(closed)return;
     if(!visible()||!managerCurrent(scope)){
-      scope=null;panel.open=false;clear();date.value=companyCalendarEnabled?"":zonedDate(CAIRO);
+      scope=null;panel.open=false;clear();clearReview();date.value=companyCalendarEnabled?"":zonedDate(CAIRO);
       if(visible()){
         const snapshot=provider.getSnapshot(),route=resolveTenantDashboardRoute(snapshot,snapshot.userId);
         if(route?.shell==="manager")try{
           const secure=captureCompanyAdminScope(provider);
           const zone=companyCalendarEnabled?managerAttendanceCalendar(provider,snapshot):CAIRO;
           if(secure.isCurrent()){
-            scope={secure,userId:snapshot.userId,name:clean(snapshot.company?.active?.company?.name,120),zone};
+            scope={secure,userId:snapshot.userId,name:clean(snapshot.company?.active?.company?.name,120),zone,
+              legacy:snapshot.company?.active?.company?.slug==="el-lithy-group"};
             if(zone&&companyCalendarEnabled)date.value=zonedDate(zone);
           }
         }catch{ /* Keep closed. */ }
@@ -109,6 +129,47 @@ export function installCompanyManagerAttendance({windowRef=globalThis.window,pro
       : tr(" · توقيت الشركة مش متأكد. اختار يوم العمل؛ الأوقات معروضة بـ UTC."," · Company time zone unconfirmed. Choose the work date; times shown in UTC.");
     download.textContent=tr("نزّل الحضور CSV","Download attendance CSV");
     submit.textContent=tr("اعرض التقرير","Load report");previous.textContent=tr("السابق","Previous");next.textContent=tr("التالي","Next");
+  }
+  function clearReview(){
+    reviewVersion++;
+    if(!review)return;
+    review.card.hidden=true;review.state.textContent="";review.list.replaceChildren();
+    review.refresh.disabled=false;
+  }
+  async function loadReview(){
+    if(!review||closed||!managerCurrent(scope)||!visible()||!panel.open||scope.legacy||!scope.zone||review.refresh.disabled)return;
+    const ticket=++reviewVersion,captured=scope;
+    const current=()=>!closed&&ticket===reviewVersion&&scope===captured&&managerCurrent(captured)&&visible()&&panel.open;
+    const readToken=async()=>{
+      const {data,error}=await supabase.auth.getSession();
+      const session=data?.session;
+      return !error&&current()&&session?.user?.id===captured.userId&&session.user.is_anonymous!==true&&
+        typeof session.access_token==="string"&&session.access_token.trim()?session.access_token:null;
+    };
+    review.heading.textContent=tr("الورديات اللي محتاجة مراجعة","Shifts needing review");
+    review.refresh.textContent=tr("حدّث الأعداد الحالية","Refresh current counts");
+    review.card.hidden=false;review.list.replaceChildren();review.refresh.disabled=true;
+    review.state.textContent=tr("جارٍ التحقق من الورديات…","Checking open shifts…");
+    const unavailable=()=>{if(current())review.state.textContent=tr("أعداد الورديات مش متاحة دلوقتي.","Open-shift counts are unavailable.");};
+    try{
+      const token=await readToken();
+      if(!token||!current()){unavailable();return;}
+      const {data,error}=await supabase.functions.invoke("company-manager-open-shift-review",{
+        headers:{Authorization:"Bearer "+token},body:{company_id:captured.secure.companyId},
+      });
+      if(!current())return;
+      if(await readToken()!==token||!current()){unavailable();return;}
+      const result=error?null:projectManagerOpenShiftReview(data,captured.secure.companyId);
+      if(!result){unavailable();return;}
+      review.state.textContent=tr("يوم العمل الحالي: ","Current work date: ")+result.workDate+
+        tr(" · مستقل عن تاريخ التقرير المعروض."," · Independent of the selected report date.");
+      const value=(n,capped)=>capped?tr("أكتر من ٥٠٠","More than 500"):String(n);
+      const first=build("li"),second=build("li");
+      first.textContent=tr("مفتوحة من أيام سابقة: ","Open from earlier dates: ")+value(result.earlier,result.earlierCapped);
+      second.textContent=tr("تاريخها محتاج مراجعة: ","Unresolved dates: ")+value(result.unresolved,result.unresolvedCapped);
+      review.list.replaceChildren(first,second);
+    }catch{unavailable();}
+    finally{if(current())review.refresh.disabled=false;}
   }
   const stateLabels=()=>({
       checked_out:tr("انصرف","Checked out"),on_break:tr("في راحة","On break"),offsite:tr("مأمورية","Offsite"),
@@ -191,7 +252,11 @@ export function installCompanyManagerAttendance({windowRef=globalThis.window,pro
       if(current())exportStatus.textContent=tr("مقدرناش نتحقق من الحضور للتصدير.","Could not verify attendance for export.");
     }finally{if(current())download.disabled=false;}
   });
-  panel.addEventListener("toggle",()=>panel.open?void load():clear());
+  panel.addEventListener("toggle",()=>{
+    if(panel.open){void load();void loadReview();}
+    else{clear();clearReview();}
+  });
+  review?.refresh.addEventListener("click",()=>void loadReview());
   submit.addEventListener("click",()=>void load());
   date.addEventListener("change",clear);
   previous.addEventListener("click",()=>{if(panel.open&&visible()&&scope?.secure.isCurrent()&&!previous.hidden){page--;render();}});
@@ -200,6 +265,6 @@ export function installCompanyManagerAttendance({windowRef=globalThis.window,pro
   observer?.observe(section,{attributes:true,attributeFilter:["class","hidden"]});
   if(doc.body)observer?.observe(doc.body,{attributes:true,attributeFilter:["data-preview"]});
   windowRef.addEventListener("teamhub:company-context-change",sync);sync();
-  return Object.freeze({destroy(){closed=true;clear();observer?.disconnect();panel.remove();
+  return Object.freeze({destroy(){closed=true;clear();clearReview();observer?.disconnect();panel.remove();
     windowRef.removeEventListener("teamhub:company-context-change",sync);}});
 }
