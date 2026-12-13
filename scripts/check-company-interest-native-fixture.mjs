@@ -64,4 +64,5 @@ export async function checkCompanyInterest({db,session,fixtureOwner,appOrigin,op
   assert.equal((await db.query("select count(*)::int as n from private.company_interest_requests")).rows[0].n,2);
   assert.equal((await call(cv,{...replace,fields}))[0],200); // Leave the original CV for the invitation rehearsal.
   console.log("Real Auth, PostgREST and interest handlers: message-only or consented snapshot, exact replay, separate two-company inboxes, and no membership.");
+  return {north,south,owners};
 }

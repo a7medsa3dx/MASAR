@@ -212,3 +212,12 @@ latest CV. A stale selection requires review, a repeated submission
 cannot change consent, and neither request grants membership. The two
 additional synthetic owners use local Auth, without sending invitations
 or contacting a real company.
+
+The confirmed-account fixture also checks the finance settings route
+with actual Supabase Auth bearer tokens, the SDK, and local PostgREST.
+Only the fixture grants access to the draft summary and append RPCs.
+The test uses the same draft parser and returned-summary projection as
+the browser preview. It verifies saved flat and tier versions, exact
+receipt and readback, stale baselines, and separate sales-only and
+other-company accounts. This is not a hosted rollout or a real payroll
+calculation.
