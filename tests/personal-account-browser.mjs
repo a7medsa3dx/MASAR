@@ -10,7 +10,7 @@ const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIG
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
 const settings={appOrigin,backendOrigin,publishableKey:"sb_publishable_synthetic_personal_browser_fixture"};
-const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withCommission=join(artifacts,"commission"),withCommissionReview=join(artifacts,"commission-review"),withTargets=join(artifacts,"targets"),withEditor=join(artifacts,"editor"),withSaleTypes=join(artifacts,"sale-types"),withInbox=join(artifacts,"inbox"),withSharedCv=join(artifacts,"sharedcv"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
+const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withCommission=join(artifacts,"commission"),withCommissionReview=join(artifacts,"commission-review"),withTargets=join(artifacts,"targets"),withTargetSave=join(artifacts,"target-save"),withEditor=join(artifacts,"editor"),withSaleTypes=join(artifacts,"sale-types"),withInbox=join(artifacts,"inbox"),withSharedCv=join(artifacts,"sharedcv"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
 const sdkUrl="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 const sdk=`
 export function createClient(url,key,{auth}){
@@ -149,6 +149,16 @@ export function createClient(url,key,{auth}){
         sessionStorage.setItem(key,JSON.stringify(page));
         return {data:page};
       }
+      if(name==="company-monthly-target-save"){
+        fixtureCalls.push(["target-save",body]);
+        if(body.confirmed!==true||Object.keys(body).sort().join(",")!=="company_id,confirmed,employee_id,expected_amount,month,proposed_amount")
+          throw Error("Unexpected target save request");
+        if(window.fixtureTargetSaveDelay)await window.fixtureTargetSaveDelay;
+        if(window.fixtureTargetSaveConflict)return {error:{context:Response.json({code:"TARGET_REVIEW_REQUIRED"},{status:409})}};
+        if(window.fixtureTargetSaveUnconfirmed)return {error:new Error("Fixture lost reply")};
+        return {data:{company_id:body.company_id,employee_id:body.employee_id,month:body.month,
+          amount:body.proposed_amount,changed:body.expected_amount!==body.proposed_amount}};
+      }
       if(name==="company-monthly-target-review"){
         const north=body.company_id.endsWith("002"),south=body.company_id.endsWith("004");
         if(!north&&!south)throw Error("Unexpected target scope");
@@ -258,6 +268,8 @@ try{
     personalWorkspaceCommissionSummaryEnabled:true,personalWorkspaceCommissionReviewEnabled:true,...settings});
   await buildStagingPreview({outDir:withTargets,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceTargetReviewEnabled:true,personalWorkspaceEmployeeTargetReviewEnabled:true,...settings});
+  await buildStagingPreview({outDir:withTargetSave,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
+    personalWorkspaceTargetReviewEnabled:true,personalWorkspaceEmployeeTargetReviewEnabled:true,personalWorkspaceTargetSaveEnabled:true,...settings});
   await buildStagingPreview({outDir:withEditor,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceModulesEnabled:true,personalWorkspacePublicEditorEnabled:true,...settings});
   await buildStagingPreview({outDir:withSaleTypes,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
@@ -548,8 +560,52 @@ try{
   assert.equal(await staffSelect.isVisible(),false);
   assert.equal(await page.getByText("234.56",{exact:true}).count(),0);
   console.log("Employee targets: minimal roster in each company, exact employee cents, late roster and switched employee response discarded, month change clears selection.");
+  assert.equal(await page.getByRole("button",{name:"راجع الرقم الجديد",exact:true}).count(),0);
+  artifact=withTargetSave;await page.reload();
+  await northTarget.click();await targetMonth.fill("2027-01");await viewTarget.click();
+  const proposed=page.getByLabel("التارجت الجديد",{exact:true});
+  const reviewTarget=page.getByRole("button",{name:"راجع الرقم الجديد",exact:true});
+  const saveTarget=page.getByRole("button",{name:"أكّد حفظ التارجت",exact:true});
+  await proposed.waitFor();
+  assert.equal(await proposed.inputValue(),"");
+  const writes=()=>page.evaluate(()=>fixtureCalls.filter(([k])=>k==="target-save").map(([,value])=>value));
+  await proposed.fill("10e2");await reviewTarget.click();
+  assert.equal(await saveTarget.count(),0);
+  await proposed.fill("42.7");await reviewTarget.click();
+  await page.getByText(/Fixture company 2.*2027-01.*999999999999\.99.*42\.70/).waitFor();
+  assert.deepEqual(await writes(),[]);
+  await saveTarget.click();await page.getByText("اتأكد حفظ التارجت: 42.70",{exact:true}).waitFor();
+  assert.deepEqual(await writes(),[{company_id:"00000000-0000-4000-8000-000000000002",month:"2027-01-01",
+    employee_id:null,expected_amount:"999999999999.99",proposed_amount:"42.70",confirmed:true}]);
+  await listStaff.click();await staffSelect.selectOption({label:"Fixture Target Employee"});
+  await viewTarget.click();await proposed.fill("150.12");await reviewTarget.click();
+  await page.getByText(/Fixture Target Employee.*123\.45.*150\.12/).waitFor();
+  await staffSelect.selectOption({label:"Fixture Second Employee"});
+  assert.equal(await saveTarget.count(),0);
+  await viewTarget.click();await proposed.fill("160.34");await reviewTarget.click();
+  await page.evaluate(()=>{window.fixtureTargetSaveConflict=true;});
+  await saveTarget.click();
+  await page.getByText(/التارجت اتغيّر أو الشهر اتقفل/).waitFor();
+  assert.equal(await saveTarget.count(),0);
+  assert.equal((await writes()).at(-1).employee_id,"00000000-0000-4000-8000-000000000011");
+  await viewTarget.click();await proposed.fill("200.05");await reviewTarget.click();
+  await page.evaluate(()=>{window.fixtureTargetSaveConflict=false;window.fixtureTargetSaveUnconfirmed=true;});
+  await saveTarget.click();
+  await page.getByText(/مقدرناش نأكد الحفظ/).waitFor();
+  assert.equal((await writes()).length,3);
+  assert.equal(await page.getByText(/اتأكد حفظ التارجت/).count(),0);
+  await viewTarget.click();await proposed.fill("200.06");await reviewTarget.click();
+  await page.evaluate(()=>{window.fixtureTargetSaveUnconfirmed=false;
+    window.fixtureTargetSaveDelay=new Promise(done=>window.releaseSave=done);});
+  await saveTarget.click();
+  await page.waitForFunction(()=>fixtureCalls.filter(([k])=>k==="target-save").length===4);
+  await southTarget.click();
+  await page.evaluate(()=>window.releaseSave());
+  assert.equal(await page.getByText(/اتأكد حفظ التارجت/).count(),0);
+  assert.equal(await saveTarget.count(),0);
+  console.log("Target confirmation UI: no save before review, verified scoped receipt, optional employee review, conflict and uncertain replies require fresh read, stale save never updates another company.");
   await page.setViewportSize(originalViewport);
-  console.log("Company target review in mobile Chromium: exact cents, two owner companies, no staff, stale selection discarded, closed and denied states, no writes.");
+  console.log("Company target read-only phase in mobile Chromium: exact cents, two owner companies, no staff, stale selection discarded, closed and denied states.");
   artifact=withEditor;
   await page.reload();
   const northEdit=page.getByRole("button",{name:"إدارة الصفحة: Fixture company 2",exact:true});

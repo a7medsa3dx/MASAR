@@ -12,7 +12,7 @@ export function projectCompanyMonthlyTargetReview(data,companyId,month,employeeI
   return {state:data.state,amount:data.amount};
 }
 
-export function mountPersonalCompanyMonthlyTargetReview({root,supabase,company,locale,isCurrent,sessionToken,showEmployeeReview=false}){
+export function mountPersonalCompanyMonthlyTargetReview({root,supabase,company,locale,isCurrent,sessionToken,showEmployeeReview=false,mountSave}){
   const doc=root.ownerDocument,t=(ar,en)=>locale==="en"?en:ar;
   const panel=doc.createElement("section"),heading=doc.createElement("h3"),label=doc.createElement("label"),month=doc.createElement("input");
   const retry=doc.createElement("button"),status=doc.createElement("p"),note=doc.createElement("p");
@@ -20,16 +20,22 @@ export function mountPersonalCompanyMonthlyTargetReview({root,supabase,company,l
   heading.textContent=t("تارجت الشركة: ","Company target: ")+company.name;
   label.textContent=t("شهر التارجت","Target month");month.type="month";month.min="2026-01";month.max="2027-12";label.append(month);
   retry.type="button";retry.textContent=t("اعرض التارجت","View target");
-  note.textContent=t("عرض فقط. مفيش تعديل من الشاشة دي.","Read only. This screen does not change targets.");
+  note.textContent=mountSave?t("الحفظ محتاج مراجعة الرقم وتأكيدك.","Saving requires a review and your confirmation."):
+    t("عرض فقط. مفيش تعديل من الشاشة دي.","Read only. This screen does not change targets.");
   status.setAttribute("role","status");
   const staffLabel=doc.createElement("label"),staff=doc.createElement("select");
   const chooseStaff=doc.createElement("button"),more=doc.createElement("button");
   staffLabel.textContent=t("الموظف","Employee");staff.setAttribute("aria-label",staffLabel.textContent);staffLabel.append(staff);
   chooseStaff.type=more.type="button";
   chooseStaff.textContent=t("اعرض الموظفين","Show employees");more.textContent=t("الموظفين التاليين","Next employees");
-  panel.replaceChildren(heading,label,...(showEmployeeReview?[chooseStaff,staffLabel,more]:[]),retry,note,status);
+  const editor=doc.createElement("section");
+  panel.replaceChildren(heading,label,...(showEmployeeReview?[chooseStaff,staffLabel,more]:[]),retry,note,status,...(mountSave?[editor]:[]));
   root.replaceChildren(panel);
-  let closed=false,version=0,pinnedToken=null,next=null,eligible=new Set();
+  let closed=false,version=0,pinnedToken=null,next=null,eligible=new Set(),saveView=null,savePending=false;
+  const clearSave=()=>{
+    saveView?.destroy();saveView=null;savePending=false;editor.replaceChildren();
+    retry.disabled=chooseStaff.disabled=more.disabled=false;
+  };
   const resetPicker=()=>{
     eligible.clear();next=null;more.hidden=true;
     const option=doc.createElement("option");
@@ -40,7 +46,8 @@ export function mountPersonalCompanyMonthlyTargetReview({root,supabase,company,l
   const missing=()=>{status.textContent=t("عرض التارجت مش متاح للشركة والشهر دول.","Target review is unavailable for this company and month.");};
   const choose=()=>{status.textContent=t("اختار شهر التارجت.","Choose a target month.");};
   async function loadEmployees(after=null){
-    if(!showEmployeeReview)return;
+    if(!showEmployeeReview||savePending)return;
+    clearSave();
     const value=month.value,ticket=++version;
     const current=()=>!closed&&isCurrent()&&version===ticket&&month.value===value;
     if(!current())return;
@@ -85,6 +92,8 @@ export function mountPersonalCompanyMonthlyTargetReview({root,supabase,company,l
     finally{if(current())chooseStaff.disabled=false;}
   }
   async function read(){
+    if(savePending)return;
+    clearSave();
     const value=month.value,ticket=++version;
     const employee=showEmployeeReview?staff.value||null:null;
     const current=()=>!closed&&isCurrent()&&version===ticket&&month.value===value&&(!showEmployeeReview||(staff.value||null)===employee);
@@ -107,14 +116,26 @@ export function mountPersonalCompanyMonthlyTargetReview({root,supabase,company,l
       const data=result.error?null:projectCompanyMonthlyTargetReview(result.data,company.id,value,employee);
       if(!data||data.state==="unavailable"){missing();return;}
       if(data.state==="closed"){status.textContent=t("الشهر ده مقفول.","This month is closed.");return;}
-      if(data.state==="unset"){status.textContent=t("مفيش تارجت متحدد للشهر ده.","No target set for this month.");return;}
-      status.textContent=t("التارجت الحالي: ","Current target: ");
-      const amount=doc.createElement("bdi");amount.dir="ltr";amount.textContent=data.amount;status.append(amount);
+      if(data.state==="unset")status.textContent=t("مفيش تارجت متحدد للشهر ده.","No target set for this month.");
+      else{
+        status.textContent=t("التارجت الحالي: ","Current target: ");
+        const amount=doc.createElement("bdi");amount.dir="ltr";amount.textContent=data.amount;status.append(amount);
+      }
+      if(mountSave){
+        saveView=mountSave({root:editor,supabase,company,date:value+"-01",employee,
+          employeeLabel:employee?staff.selectedOptions[0]?.textContent:null,baseline:data.amount,
+          locale,isCurrent:current,sessionToken,pinnedToken:token,
+          setPending:pending=>{
+            if(!current())return;savePending=pending;
+            retry.disabled=chooseStaff.disabled=more.disabled=pending;
+          },
+          forgetReview:()=>{if(current())status.textContent="";}});
+      }
     }catch{if(current())missing();}
     finally{if(current())retry.disabled=false;}
   }
-  month.oninput=()=>{++version;retry.disabled=chooseStaff.disabled=false;resetPicker();choose();};
-  staff.onchange=()=>{++version;retry.disabled=chooseStaff.disabled=false;
+  month.oninput=()=>{++version;clearSave();retry.disabled=chooseStaff.disabled=false;resetPicker();choose();};
+  staff.onchange=()=>{++version;clearSave();retry.disabled=chooseStaff.disabled=false;
     status.textContent=t("اضغط «اعرض التارجت».","Select View target.");};
   chooseStaff.onclick=()=>void loadEmployees();
   more.onclick=()=>{if(next)void loadEmployees(next);};
@@ -123,8 +144,8 @@ export function mountPersonalCompanyMonthlyTargetReview({root,supabase,company,l
   const subscription=supabase.auth.onAuthStateChange?.((event,session)=>{
     if(closed||!isCurrent()||event==="INITIAL_SESSION")return;
     if(event==="SIGNED_OUT"||event==="USER_UPDATED"||(pinnedToken&&session?.access_token!==pinnedToken)){
-      pinnedToken=null;++version;retry.disabled=chooseStaff.disabled=false;resetPicker();missing();
+      pinnedToken=null;++version;clearSave();retry.disabled=chooseStaff.disabled=false;resetPicker();missing();
     }
   });
-  return {destroy(){closed=true;++version;subscription?.data?.subscription?.unsubscribe();panel.remove();}};
+  return {destroy(){closed=true;++version;clearSave();subscription?.data?.subscription?.unsubscribe();panel.remove();}};
 }

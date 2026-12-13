@@ -74,3 +74,12 @@ has no grants and rechecks scope and period through the private writer,
 then verifies the persisted value in the same transaction. A stale or
 closed review must be refreshed; a lost reply is unconfirmed, not safe to
 retry automatically. There is no browser save button in this stage.
+
+The isolated preview can opt in to the save UI separately, using
+`TEAMHUB_PERSONAL_WORKSPACE_TARGET_SAVE_ENABLED` together with the workspace
+review flags. The owner/admin first loads a target, then reviews the exact
+company, month, optional employee, and old/new values before a second
+explicit confirmation. Switching selection or session drops pending review
+state. An unconfirmed reply or stale period clears the previous review and
+requires a fresh read; there is no automatic retry. This is not a release
+approval or a hosted activation.
