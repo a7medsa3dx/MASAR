@@ -2,10 +2,12 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
+import {buildCompanyEmployeePendingSaleSubmit} from "../supabase/functions/company-employee-pending-sale-submit/handler.mjs";
 const base=process.env.TEAMHUB_PGLITE_MODULE;
 const read=name=>readFile(new URL("../supabase/drafts/"+name+".sql.draft",import.meta.url),"utf8");
 const identity=await read("20261213_pending_sale_request_identities");
 const writer=await read("20261213_submit_reviewed_company_pending_sale_request");
+const adapter=await read("20261213_company_pending_sale_submit_gateway");
 const id=n=>`12345678-1234-1234-1234-${String(n).padStart(12,"0")}`;
 const fixtures=`create role anon;create role authenticated;create role service_role;create schema private;
   create table public.companies(id uuid primary key,slug text not null,status text not null);
@@ -41,7 +43,7 @@ test("local scoped pending writer pins catalogue, terms and retry identity witho
  try{
   await pg.exec(fixtures);
   for(const script of [await read("20261213_company_sale_type_identity"),await read("20261211_company_sale_pending_catalog"),
-    await read("20261213_company_pending_sale_terms"),identity,writer]) await pg.exec(script);
+    await read("20261213_company_pending_sale_terms"),identity,writer,adapter]) await pg.exec(script);
   await pg.exec(`insert into private.company_sale_pending_application_allowlist values('${id(10)}','${id(60)}','North authorized'),
     ('${id(20)}','${id(61)}','South authorized'),('${id(30)}','${id(60)}','North authorized');
     insert into private.company_sale_types(company_id,id,code,label) values('${id(10)}','${id(80)}','north','North custom'),
@@ -65,8 +67,28 @@ test("local scoped pending writer pins catalogue, terms and retry identity witho
   await denied(run({company:30,category:null}),"42501");
   await denied(run({amount:"1.001"}),"22023");
   await denied(run({phone:null,whatsapp:null}),"22023");
-  const first=await run();assert.equal(first.replayed,false);
-  assert.deepEqual(await run({amount:"120.4",note:"  fixture "}),{...first,replayed:true});
+  const gatewayPriv=(await pg.query("select has_function_privilege('service_role','public.submit_company_pending_sale_after_review(uuid,uuid,uuid,uuid,uuid,date,numeric,text,text,text,text)','EXECUTE') allowed")).rows[0];
+  assert.equal(gatewayPriv.allowed,false);
+  const origin="https://fixture.invalid";
+  const handler=buildCompanyEmployeePendingSaleSubmit({origin,enabled:()=>true,readListsReady:()=>true,getAuth:()=>({
+    getUser:async()=>({data:{user:{id:id(1),is_anonymous:false,email_confirmed_at:"2026-12-12T00:00:00Z"}}})
+  }),getService:()=>({async rpc(name,p){
+    assert.equal(name,"submit_company_pending_sale_after_review");
+    try {
+      return {data:(await pg.query("select public.submit_company_pending_sale_after_review($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) result",
+        [p.p_actor,p.p_company,p.p_submission,p.p_application,p.p_category,p.p_sale_date,p.p_amount,p.p_phone,p.p_whatsapp,p.p_customer_name,p.p_note])).rows[0].result};
+    }catch(error){return {error};}
+  }})});
+  const edge=body=>handler(new Request(origin,{method:"POST",headers:{Origin:origin,Authorization:"Bearer fixture"},body:JSON.stringify({
+    company_id:id(10),submission_id:id(50),application_id:id(60),category_id:id(80),sale_date:args.date,
+    amount:args.amount,phone:args.phone,whatsapp:null,customer_name:null,note:args.note,confirmed:true,...body
+  })}));
+  const response=await edge();
+  assert.equal(response.status,200);
+  const first=await response.json();assert.equal(first.replayed,false);assert.equal(first.submission_id,id(50));
+  assert.deepEqual(await (await edge({amount:"120.4",note:"  fixture "})).json(),{...first,replayed:true});
+  assert.equal((await edge({application_id:id(61)})).status,403);
+  assert.equal((await edge({amount:"120.41"})).status,409);
   await denied(run({amount:"120.41"}),"PT409");
   const second=await run({company:20,app:61,category:null,phone:null,whatsapp:"@fixture"});
   assert.equal(second.replayed,false);assert.notEqual(second.request_id,first.request_id);

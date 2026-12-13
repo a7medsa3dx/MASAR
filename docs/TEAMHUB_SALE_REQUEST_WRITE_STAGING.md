@@ -214,3 +214,19 @@ The employee sees only their own date/classification/status; the manager
 keeps the existing authorised entries and request amount. Scope or read
 failure never falls back to a legacy query in v2. This changes neither
 submitted data nor the existing read routes when the flag is off.
+
+The isolated `company-employee-pending-sale-submit` gateway is off unless
+**both** `TENANT_COMPANY_PENDING_SALE_SUBMIT_ENABLED` and
+`TENANT_COMPANY_SALE_REQUEST_LISTS_V2_READY` are true and the verified
+preview's exact origin matches. The SQL catalog seal is still independently
+required. The HTTP request carries company, submission, and application UUIDs,
+nullable category UUID, sale date, decimal-string amount, nullable phone,
+WhatsApp handle, customer name and note, and explicit confirmation. The
+server obtains the employee from the verified session and enforces MFA
+when enrolled. The acknowledgement carries only company, employee,
+submission and request IDs plus a replay flag. It never echoes contact,
+free-text input or database errors. An uncertain response does not mean
+the request failed; any later explicit retry must retain the same
+submission ID and exact input until the outcome is reconciled.
+The SQL service adapter is ungranted, the fixture executes it locally,
+and the employee form has not yet been wired.
