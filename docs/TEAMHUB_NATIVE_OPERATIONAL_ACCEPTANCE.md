@@ -170,6 +170,20 @@ changed delete action. Unreviewed parent scope is reported separately. A
 matching fingerprint does not prove row integrity, compatibility of the
 additional composite triggers with legacy delete actions, or release approval.
 
+## Additive writer-key bridge
+
+The native suite rehearses
+`supabase/drafts/20261213_pre_cutover_legacy_writer_keys.sql.draft` with the
+legacy smart-message, company target, employee target and leave settings
+keys still installed. Legacy and company-scoped conflict targets both work
+in the original company during this bridge. A differently shaped index or
+another active company aborts the bridge; the old constraints still prohibit
+cross-company duplicate keys. The later uniqueness draft reuses these four
+indexes when attaching the scoped constraints. The native fixture tests only
+those four attachment blocks, and shows that the old conflict targets stop
+working after retirement. Move and prove the affected production writers
+first. Neither draft is applied or a rollout instruction.
+
 ## Legacy foreign-key actions
 
 The native suite installs the exact 90-link company-scoped draft on a

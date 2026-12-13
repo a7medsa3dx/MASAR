@@ -1,0 +1,88 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Additive staging for only four current legacy ON CONFLICT targets.
+-- Requires populated company_id, workspace foundation and one legacy workspace.
+-- Keep legacy keys and all write paths; this is not permission to enable another workspace.
+begin;
+
+lock table public.companies, public.company_settings, public.company_memberships in share row exclusive mode;
+
+do $stage_legacy_writer_keys$
+declare
+  r record;
+  v_legacy_company_id uuid;
+  v_tab regclass;
+  v_existing_index regclass;
+  v_key_sql text;
+begin
+  begin
+    select c.id into strict v_legacy_company_id
+    from public.companies c join public.company_settings s on s.id is true
+      and c.name=coalesce(nullif(btrim(s.company_name),''),'Existing Workspace')
+    where c.status='active';
+  exception when no_data_found or too_many_rows then
+    raise exception 'Legacy workspace is missing or ambiguous for additive writer keys';
+  end;
+  if exists(select 1 from public.company_memberships m
+     where m.company_id<>v_legacy_company_id and m.status='active') then
+    raise exception 'Additive writer-key stage is legacy-only';
+  end if;
+
+  for r in select * from (values
+      ('employee_leave_settings','employee_leave_settings_pkey','p',
+        array['employee_id'], 'employee_leave_settings_company_employee_stage_uidx', array['company_id','employee_id']),
+      ('employee_smart_messages','employee_smart_messages_employee_id_event_key_key','u',
+        array['employee_id','event_key'], 'employee_smart_messages_company_employee_event_key', array['company_id','employee_id','event_key']),
+      ('monthly_company_targets','monthly_company_targets_month_start_key','u',
+        array['month_start'], 'monthly_company_targets_company_month_key', array['company_id','month_start']),
+      ('monthly_employee_targets','monthly_employee_targets_employee_id_month_start_key','u',
+        array['employee_id','month_start'], 'monthly_employee_targets_company_employee_month_key', array['company_id','employee_id','month_start'])
+    ) as shape(table_name,old_name,old_kind,old_cols,new_name,new_cols)
+  loop
+    execute format('lock table public.%I in share row exclusive mode',r.table_name);
+    v_tab:=format('public.%I',r.table_name)::regclass;
+
+    if not exists(select 1 from pg_catalog.pg_attribute a
+      where a.attrelid=v_tab and a.attname='company_id' and a.atttypid='pg_catalog.uuid'::regtype
+        and a.attnotnull and a.attnum>0 and not a.attisdropped)
+      or not exists(select 1 from pg_catalog.pg_constraint c
+        join pg_catalog.pg_index i on i.indexrelid=c.conindid
+        where c.conrelid=v_tab and c.conname=r.old_name and c.contype::text=r.old_kind
+          and c.convalidated and not c.condeferrable and i.indisvalid and i.indisready
+          and i.indisunique and i.indimmediate and i.indpred is null and i.indexprs is null
+          and not i.indnullsnotdistinct and i.indnkeyatts=i.indnatts
+          and ARRAY(select a.attname::text from unnest(c.conkey) with ordinality k(attnum,ord)
+            join pg_catalog.pg_attribute a on a.attrelid=v_tab and a.attnum=k.attnum
+            order by k.ord)=r.old_cols) then
+      raise exception 'Legacy writer key or company_id shape changed on public.%',r.table_name;
+    end if;
+    v_existing_index:=to_regclass(format('public.%I',r.new_name));
+    if v_existing_index is null then
+      select string_agg(format('%I',col),', ' order by ord) into v_key_sql
+      from unnest(r.new_cols) with ordinality as k(col,ord);
+      execute format('create unique index %I on public.%I (%s)',r.new_name,r.table_name,v_key_sql);
+      v_existing_index:=to_regclass(format('public.%I',r.new_name));
+    end if;
+
+    -- Never accept a same-named, partial, expression, invalid or reordered index.
+    if not exists(select 1 from pg_catalog.pg_index i
+      join pg_catalog.pg_class c on c.oid=i.indexrelid
+      join pg_catalog.pg_am am on am.oid=c.relam
+      where i.indexrelid=v_existing_index and i.indrelid=v_tab and am.amname='btree'
+        and i.indisvalid and i.indisready and i.indislive and i.indisunique and i.indimmediate
+        and i.indpred is null and i.indexprs is null and not i.indnullsnotdistinct
+        and i.indnkeyatts=i.indnatts and i.indnkeyatts=cardinality(r.new_cols)
+        and not exists(select 1 from unnest(i.indoption) x(opt) where x.opt<>0)
+        and not exists(select 1 from unnest(i.indkey,i.indcollation,i.indclass) k(attnum,collation_oid,operator_oid)
+          join pg_catalog.pg_attribute a on a.attrelid=v_tab and a.attnum=k.attnum
+          join pg_catalog.pg_opclass op on op.oid=k.operator_oid
+          where k.collation_oid<>a.attcollation or not op.opcdefault)
+        and ARRAY(select a.attname::text from unnest(i.indkey) with ordinality k(attnum,ord)
+          join pg_catalog.pg_attribute a on a.attrelid=v_tab and a.attnum=k.attnum
+          order by k.ord)=r.new_cols) then
+      raise exception 'Staged writer key shape changed on public.%',r.table_name;
+    end if;
+  end loop;
+end
+$stage_legacy_writer_keys$;
+
+commit;
