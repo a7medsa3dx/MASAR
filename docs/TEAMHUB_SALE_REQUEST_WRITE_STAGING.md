@@ -85,3 +85,20 @@ grant, the catalog lists only the current company's active categories.
 The choice stays optional and is never inferred. The staged SQL does not
 grant app access by default. This controls no amount, customer, request or
 approval data, and does not enable submission.
+
+## Verified locally vs. still required for writing
+
+The disposable Auth/PostgREST rehearsal checks the actual employee
+catalogs and preflight handler: one synthetic member can read its
+company's approved app and active category, can omit the category,
+and receives denial for another company's choices, a retired category
+or disabled Sales. The fixture verifies that neither requests nor ledger
+rows are written. The read grants exist only inside the fixture.
+
+The historical schema-only reference covers approval logic, constraints
+and the absence of non-internal hooks at the time it was taken. It does
+not provide the complete target table definition and verified INSERT
+behavior for the isolated rollout candidate. Before adding a writer,
+obtain a matching schema-only definition and verify the hooks/dependencies
+on that isolated candidate. Do not infer any missing default or use the
+live employee database for this rehearsal.

@@ -82,6 +82,7 @@ export async function checkPersonalInvitation({db,session,sdkModule,authOrigin,o
       [{company_id:north,role:"member",status:"active"}]);
     assert.deepEqual((await db.query("select company_id,accepted_user_id,status from public.company_invitations")).rows,
       [{company_id:north,accepted_user_id:id,status:"accepted"}]);
+    return {north,south};
   }finally{
     globalThis.fetch=rawFetch;
     if(previousDeno===undefined)delete globalThis.Deno;else globalThis.Deno=previousDeno;

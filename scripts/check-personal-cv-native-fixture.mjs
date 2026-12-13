@@ -13,6 +13,8 @@ import {prepareCompanyInterest,checkCompanyInterest} from "./check-company-inter
 
 import {prepareCompanyCommissionHttp,checkCompanyCommissionHttp} from "./check-company-commission-http-fixture.mjs";
 
+import {prepareSalePreflightHttp,checkSalePreflightHttp} from "./check-company-sale-preflight-http-fixture.mjs";
+
 const draft=name=>readFile(new URL("../supabase/drafts/20261212_"+name+".sql.draft",import.meta.url),"utf8");
 const json64=value=>Buffer.from(JSON.stringify(value)).toString("base64url");
 
@@ -36,6 +38,7 @@ export async function checkPersonalCvNative({db,dbPort,database,authOrigin,appOr
   await preparePersonalInvitation(db);
   await prepareCompanyInterest(db);
   await prepareCompanyCommissionHttp(db);
+  await prepareSalePreflightHttp(db);
   const port=await loopbackPort(),origin="http://127.0.0.1:"+port;
   const server=spawn(postgrestBinary,[],{env:{
     PGRST_DB_URI:"postgresql://fixture_cv_gateway:"+password+"@127.0.0.1:"+dbPort+"/"+database,
@@ -99,7 +102,8 @@ export async function checkPersonalCvNative({db,dbPort,database,authOrigin,appOr
     assert.equal((await db.query("select count(*)::int n from public.company_memberships")).rows[0].n,0);
     const companies=await checkCompanyInterest({db,session,fixtureOwner,appOrigin,options,client,cv,call,fields});
     await checkCompanyCommissionHttp({db,session,createUserClient,...companies});
-    await checkPersonalInvitation({db,session,sdkModule,authOrigin,origin,serviceToken});
+    const membership=await checkPersonalInvitation({db,session,sdkModule,authOrigin,origin,serviceToken});
+    await checkSalePreflightHttp({db,session,appOrigin,options,client,createUserClient,...membership});
     assert.deepEqual(await call(cv,{action:"get"}),expected);
     assert.deepEqual(await call(cv,{action:"public",profile_id:session.user.id}),[200,{success:true,profile:null}]);
     assert.deepEqual(await call(identity,{}),verify);
