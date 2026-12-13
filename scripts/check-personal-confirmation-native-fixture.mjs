@@ -50,6 +50,17 @@ export async function checkPersonalConfirmationNative(options,sdkPath,postgrestB
     const callback=appOrigin+"/personal/confirm";
     await withDisposableGoTrue({...options,mail:{port:mail.port,appOrigin}},async({authOrigin,request,database})=>{
       const {createClient}=await import(pathToFileURL(await realpath(sdkPath)));
+      if(options.browserScenario){
+        await options.connected(database,db=>options.browserScenario({db,database,createClient,authOrigin,appOrigin,request,recipient,
+          getConfirmationLink:()=>{
+            assert.equal(mail.messages.length,1);
+            const html=mail.messages[0].replace(/=\r\n/g,"").replace(/=3D/g,"=").replace(/&amp;/g,"&");
+            const href=html.match(/href="([^"]+\/verify\?[^"]+)"/)?.[1];
+            assert.ok(href,"No verification link was captured");
+            return new URL(href);
+          }}));
+        return;
+      }
       const storage=new Map();
       const supabase=createPersonalAccountClient((url,key,config)=>createClient(url,key,{
         ...config,auth:{...config.auth,autoRefreshToken:false,storage:{

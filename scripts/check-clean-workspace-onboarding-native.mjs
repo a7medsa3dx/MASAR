@@ -12,6 +12,7 @@ import {setTimeout as wait} from "node:timers/promises";
 import {checkPersonalConfirmationNative} from "./check-personal-confirmation-native-fixture.mjs";
 import {buildPersonalIdentityHandler} from "../supabase/functions/personal-identity/handler.mjs";
 import {loadPersonalWorkspaces} from "../platform/personal-workspace-list.mjs";
+import {checkCleanWorkspaceBrowser} from "./check-clean-workspace-browser-native.mjs";
 const file=async name=>realpath(process.env[name]??"/missing-local-dependency");
 const [embed,postgrest,binary,sdk]=await Promise.all(["TEAMHUB_TEST_EMBEDDED_POSTGRES_MODULE","TEAMHUB_TEST_POSTGREST_BINARY","TEAMHUB_TEST_GOTRUE_BINARY","TEAMHUB_TEST_SUPABASE_SDK_MODULE"].map(file));
 if(process.getuid?.()===0)throw Error("Run as an unprivileged user.");
@@ -33,8 +34,9 @@ let started=false;
 try{
  await cluster.initialise();await cluster.start();started=true;
  await connected("postgres",db=>db.query("create role anon;create role authenticated;create role service_role bypassrls;"));
- await checkPersonalConfirmationNative({binary,connected,loopbackPort,dbPort,dbPassword,secret,scratchDir:dir},sdk,postgrest,
- async({db,database,session,createClient,authOrigin,appOrigin,request})=>{
+ const browser=process.argv.includes("--browser");
+ const options={binary,connected,loopbackPort,dbPort,dbPassword,secret,scratchDir:dir};
+ const scenario=async({db,database,session,createClient,authOrigin,appOrigin,request,...extra})=>{
   for(const name of ["workspace_foundation","verified_workspace_onboarding"]){
    await db.query(await readFile(new URL("../supabase/clean-start/"+name+".sql",import.meta.url),"utf8"));
   }
@@ -83,6 +85,11 @@ try{
     if(!ready)await wait(150);
    }
    assert.ok(ready,log);
+   if(browser){
+    await checkCleanWorkspaceBrowser({dir,db,sdk,authOrigin,appOrigin,restOrigin:origin,serviceToken,
+      identityHandler:handler,createClient,request,...extra});
+    return;
+   }
    assert.equal((await provision(session.access_token,"https://unapproved.example.invalid")).status,403);
    assert.equal((await provision("fixture-unverified-token")).status,401);
    const a=await provision(session.access_token);
@@ -107,5 +114,6 @@ try{
    assert.deepEqual((await asUser(otherSession.access_token).from("companies").select("id").eq("id",company.id)).data,[]);
    console.log("Clean startup verified: SMTP capture and PKCE confirmation, existing identity handler, independent workspace list, one neutral owner workspace, no anonymous access or cross-account reads (all loopback).");
   }finally{if(!failed&&rest.exitCode===null&&rest.signalCode===null){const done=once(rest,"exit");rest.kill();await done;}}
- });
+ };
+ await checkPersonalConfirmationNative({...options,...(browser?{browserScenario:scenario}:{})},sdk,postgrest,scenario);
 }finally{if(started)await cluster.stop();await rm(dir,{recursive:true,force:true});}
