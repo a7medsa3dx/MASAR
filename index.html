@@ -4682,7 +4682,9 @@ html[data-el-theme="dark"] #employeeNotebookCard .el-nb-daily-status.is-active{b
       💾 حفظ إعدادات الرسالة
     </button>
     
-<button id="deleteSmartMessageButton"
+<button type="button" id="reloadCompanySmartMessageButton" hidden>إعادة تحميل الإعدادات</button>
+
+    <button id="deleteSmartMessageButton"
   type="button"
   style="
     width:100%;
@@ -4699,7 +4701,7 @@ html[data-el-theme="dark"] #employeeNotebookCard .el-nb-daily-status.is-active{b
   🗑️ حذف الرسالة نهائيًا
 </button>
     
-    <p id="smartMessageStatus"
+    <p id="smartMessageStatus" role="status" aria-live="polite"
       style="margin:13px 0 0;text-align:center;color:#718096;font-size:13px;line-height:1.8">
     </p>
 
@@ -6044,8 +6046,40 @@ async function playSmartMessageSound() {
 }
 
 
+// A pending or enabled company bootstrap must not fall back to the old global tables.
+function legacySmartMessagesAllowed() {
+  return window.teamHubCompanyContextBootstrapEnabled === false && !tenantShellEnabled();
+}
+let companySmartMessageView, companySmartMessageMountEpoch = 0;
+async function openCompanySmartMessageSettings() {
+  const ticket = ++companySmartMessageMountEpoch;
+  const current = () => ticket === companySmartMessageMountEpoch && canOpenCompanySmartMessages() &&
+    !$("smartMessagesSection").classList.contains("hidden");
+  if (!current()) return;
+  $("saveSmartMessageButton").disabled = true;
+  $("deleteSmartMessageButton").hidden = true;
+  try {
+    const {installCompanySmartMessageSettingsView} = await import("./platform/company-smart-message-settings-view.mjs");
+    if (!current()) return;
+    companySmartMessageView ??= installCompanySmartMessageSettingsView({
+      windowRef:window, supabase:db, preview:updateSmartMessagePreview,
+      getProvider:()=>window.teamHubCompanyContextProvider, routeAllowed:canOpenCompanySmartMessages,
+      loadEmployees:viewCurrent=>loadCompanyAdminEmployeeChoices({activeOnly:true,viewCurrent})
+    });
+    await companySmartMessageView.open();
+  } catch {
+    if (current()) $("smartMessageStatus").textContent = getAppLocale() === "en" ?
+      "Settings could not load. Reopen this section." : "تعذر التحميل. افتح القسم مرة تانية.";
+  }
+}
+function clearCompanySmartMessageSettings() {
+  ++companySmartMessageMountEpoch;
+  companySmartMessageView?.clear();
+}
+
 // تحميل رسالة الموظف والمناسبة
 async function loadSelectedSmartMessage() {
+  if (!legacySmartMessagesAllowed()) return companySmartMessageView?.read();
 
   const employeeId = $("smartMessageEmployee").value;
   const eventKey = $("smartMessageEvent").value;
@@ -6082,6 +6116,7 @@ async function loadSelectedSmartMessage() {
       .eq("event_key", eventKey)
       .maybeSingle();
 
+    if (!legacySmartMessagesAllowed()) return;
     if (error) throw error;
 
     if (message) {
@@ -6176,6 +6211,7 @@ async function loadCompanyAdminEmployeeChoices({ activeOnly = false, viewCurrent
 }
 
 async function loadSmartMessageEmployees() {
+  if (!legacySmartMessagesAllowed()) return;
 
   const select = $("smartMessageEmployee");
 
@@ -6184,7 +6220,8 @@ async function loadSmartMessageEmployees() {
 
   try {
 
-    const employees = await loadCompanyAdminEmployeeChoices();
+    const employees = await loadCompanyAdminEmployeeChoices({viewCurrent:legacySmartMessagesAllowed});
+    if (!legacySmartMessagesAllowed()) return;
 
     select.replaceChildren();
 
@@ -6224,6 +6261,7 @@ async function loadSmartMessageEmployees() {
 
 // حفظ إعدادات الرسالة
 async function saveSmartMessage() {
+  if (!legacySmartMessagesAllowed()) return companySmartMessageView?.submit();
 
   const employeeId = $("smartMessageEmployee").value;
   const eventKey = $("smartMessageEvent").value;
@@ -8394,6 +8432,7 @@ async function playEmployeeSmartMessageSound(soundType) {
 
 // إرسال رد الموظف أو تسجيل الشكر الاختياري
 async function submitEmployeeSmartMessageReply(thanksOnly = false) {
+  if (!legacySmartMessagesAllowed()) return;
   const deliveryId = activeEmployeeSmartMessageDeliveryId;
   const input = $("smartEmployeeReplyText");
   const status = $("smartEmployeeReplyStatus");
@@ -8405,6 +8444,7 @@ async function submitEmployeeSmartMessageReply(thanksOnly = false) {
     const { data: authData, error: authError } = await db.auth.getUser();
     if (authError) throw authError;
     if (!authData?.user) throw new Error("انتهت جلسة الدخول، سجّل الدخول مرة أخرى.");
+    if (!legacySmartMessagesAllowed()) return;
     const update = { employee_reply: thanksOnly ? null : replyText, employee_thanks: !!thanksOnly, employee_replied_at: new Date().toISOString(), manager_reply_seen: false };
     const { error } = await db.from("employee_smart_message_deliveries").update(update).eq("id",deliveryId).eq("employee_id",authData.user.id);
     if (error) throw error;
@@ -8431,14 +8471,14 @@ async function closeEmployeeSmartMessage() {
 
   try {
 
-    if (deliveryId) {
+    if (deliveryId && legacySmartMessagesAllowed()) {
 
       const { data: authData, error: authError } =
         await db.auth.getUser();
 
       if (authError) throw authError;
 
-      if (authData?.user) {
+      if (authData?.user && legacySmartMessagesAllowed()) {
 
         const { error } = await db
           .from("employee_smart_message_deliveries")
@@ -8660,6 +8700,7 @@ async function showNextQueuedEmployeeSmartMessage() {
 // عرض الرسالة الخاصة بالموظف
 // عرض الرسالة الخاصة بالموظف مع استعادة الرسائل غير المقروءة
 async function showEmployeeSmartMessage(eventKey) {
+  if (!legacySmartMessagesAllowed()) return;
 
   const employeeId = window.EL?.A?.profile?.id;
   if (employeeId && !window.EL.employeeTaskEnabled(employeeId, 'notifications_enabled', true)) return;
@@ -8685,7 +8726,7 @@ async function showEmployeeSmartMessage(eventKey) {
 
     const user = authData?.user;
 
-    if (!user) return;
+    if (!user || !legacySmartMessagesAllowed()) return;
 
     // حساب الفترة حسب توقيت القاهرة
     const cairoDate = new Intl.DateTimeFormat("en-CA", {
@@ -8708,6 +8749,7 @@ async function showEmployeeSmartMessage(eventKey) {
       .eq("enabled", true)
       .maybeSingle();
 
+    if (!legacySmartMessagesAllowed()) return;
     if (messageError) throw messageError;
 
     if (!message || !message.message_body?.trim()) {
@@ -9860,6 +9902,7 @@ if (employmentBackButton) {
 $("openSmartMessagesButton").addEventListener("click", async () => {
 
   showSection("smartMessagesSection");
+  if (!legacySmartMessagesAllowed()) return;
 
   await loadSmartMessageEmployees();
   await loadManagerSmartMessageReplies("managerSmartMessageReplies");
@@ -9964,6 +10007,7 @@ $("saveSmartMessageButton").addEventListener("click", async () => {
 
     // حذف رسالة الموظف المحدد
 $("deleteSmartMessageButton").addEventListener("click", async () => {
+  if (!legacySmartMessagesAllowed()) return;
 
   const employeeId = $("smartMessageEmployee").value;
   const eventKey = $("smartMessageEvent").value;
@@ -11845,12 +11889,19 @@ async function renderDayOffHistory(viewCurrent = () => true) {
 async function loadManagerSmartMessageReplies(hostId = "managerSmartMessageReplies") {
   const host = $(hostId);
   if (!host) return;
+  if (!legacySmartMessagesAllowed()) {
+    host.onclick = null;
+    host.textContent = getAppLocale() === "en" ? "Message replies are not available in company mode." : "ردود الرسائل غير متاحة في وضع الشركات.";
+    return;
+  }
   host.innerHTML = '<p>جارٍ تحميل الردود...</p>';
   const { data, error } = await db.from("employee_smart_message_deliveries").select("id,employee_id,message_title,message_body,employee_reply,employee_thanks,employee_replied_at,manager_reply_seen").or("employee_reply.not.is.null,employee_thanks.eq.true").order("employee_replied_at",{ascending:false}).limit(100);
+  if (!legacySmartMessagesAllowed()) return;
   if (error) { host.innerHTML = `<p style="color:#b3302f">تعذر تحميل الردود: ${escapeDayOffText(error.message)}</p>`; return; }
   if (!data?.length) { host.innerHTML = '<div style="padding:16px;text-align:center;color:#718096;background:#fff;border:1px dashed #d6e2e9;border-radius:12px">لا توجد ردود من الموظفين حتى الآن.</div>'; return; }
   const employeeIds = [...new Set(data.map(r => r.employee_id))];
   const { data: profiles, error: profileError } = await db.from("profiles").select("id,full_name,employee_code").in("id",employeeIds);
+  if (!legacySmartMessagesAllowed()) return;
   if (profileError) { host.innerHTML = `<p style="color:#b3302f">تعذر تحميل أسماء الموظفين: ${escapeDayOffText(profileError.message)}</p>`; return; }
   const profileMap = new Map((profiles || []).map(p => [p.id,p]));
   host.innerHTML = data.map(r => {
@@ -11859,6 +11910,7 @@ async function loadManagerSmartMessageReplies(hostId = "managerSmartMessageRepli
     return `<article data-smart-delivery-card="${escapeDayOffText(r.id)}" style="padding:14px;margin:10px 0;background:#fff;border:1px solid #e0eaf0;border-radius:12px;box-shadow:0 4px 14px rgba(16,43,63,.04)"><div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><strong>${escapeDayOffText(employee?.full_name || 'موظف')}</strong><span class="pill ${r.manager_reply_seen ? 'p-gray':'p-amber'}">${r.manager_reply_seen ? 'تمت المراجعة':'رد جديد'}</span><span style="margin-inline-start:auto;color:#82919c;font-size:11px">${escapeDayOffText(dateText)}</span></div><p style="margin:8px 0;color:#607583;font-size:12px">${escapeDayOffText(r.message_title || 'رسالة الإدارة')}</p><div style="padding:11px;background:#f5f8fa;border-radius:9px;font-size:13px;line-height:1.8;white-space:pre-wrap">${escapeDayOffText(r.employee_reply || (r.employee_thanks ? 'شكراً ❤️' : ''))}</div>${r.manager_reply_seen ? '' : `<button type="button" data-reply-seen="${escapeDayOffText(r.id)}" style="margin-top:10px;padding:8px 14px;width:auto">تمت المراجعة</button>`}</article>`;
   }).join("");
   host.onclick = async ev => {
+    if (!legacySmartMessagesAllowed()) return;
     const btn = ev.target.closest("[data-reply-seen]"); if (!btn) return;
     btn.disabled = true; btn.textContent = "جارٍ الحفظ...";
     const { error: updateError } = await db.from("employee_smart_message_deliveries").update({manager_reply_seen:true}).eq("id",btn.dataset.replySeen);
@@ -15596,6 +15648,10 @@ function canOpenTenantManagerCustomerView(key) {
     key === "campaigns" ? window.TEAMHUB_COMPANY_MANAGER_CAMPAIGNS_ENABLED : false;
   return enabled === true && canOpenTenantManagerReportRoute();
 }
+function canOpenCompanySmartMessages() {
+  return window.TEAMHUB_COMPANY_SMART_MESSAGE_SETTINGS_ENABLED === true && canOpenTenantManagerReportRoute() &&
+    ["owner","admin"].includes(window.teamHubCompanyContextProvider?.getSnapshot()?.gate?.role);
+}
 function canOpenCompanyWorkSchedule() {
   return window.TEAMHUB_COMPANY_WORK_SCHEDULE_ENABLED === true && canOpenTenantManagerReportRoute();
 }
@@ -15705,6 +15761,7 @@ function navItems() {
     (item.key === "companyteams" && canOpenCompanyTeams()) ||
     (item.key === "companydepartments" && canOpenCompanyDepartments()) ||
     (item.key === "sales" && !!getCompanySalesRoute()) ||
+    (item.key === "smart" && canOpenCompanySmartMessages()) ||
     (item.key === "reports" && canOpenTenantManagerReports()) ||
     (item.key === "monthly" && canOpenTenantManagerMonthlyReport()) ||
     (["customers","campaigns"].includes(item.key) && canOpenTenantManagerCustomerView(item.key))) : BUILTIN.filter(item => !["workschedule","companyteams","companydepartments"].includes(item.key));
@@ -15755,6 +15812,7 @@ const origShowSection = window.showSection;
 window.showSection = function (id) {
   const tenantRole = window.teamHubCompanyContextProvider?.getSnapshot().gate?.role;
   if (id === "companyWorkScheduleSection" && !canOpenCompanyWorkSchedule()) return;
+  if (id === "smartMessagesSection" && !legacySmartMessagesAllowed() && !canOpenCompanySmartMessages()) return;
   if (id === "companyTeamsSection" && !canOpenCompanyTeams()) return;
   if (id === "companyDepartmentsSection" && !canOpenCompanyDepartments()) return;
   if (tenantShellEnabled() && id === "employeeDashboardSection" && tenantRole === "team_leader") return;
@@ -15770,7 +15828,7 @@ window.showSection = function (id) {
        (id === "campaignsSection" && !canOpenTenantManagerCustomerView("campaigns")))) return;
   if (tenantShellEnabled() && id === "salesManagementSection" && !getCompanySalesRoute()) return;
   if (tenantShellEnabled() && MGR.includes(id) &&
-      (!A.isOwner || !["dashboardSection","employeeDaysOffSection","companyStaffSection","reportsSection","monthlyReportSection","customersSection","campaignsSection","companyWorkScheduleSection","companyTeamsSection","companyDepartmentsSection","salesManagementSection"].includes(id) ||
+      (!A.isOwner || !["dashboardSection","employeeDaysOffSection","companyStaffSection","reportsSection","monthlyReportSection","customersSection","campaignsSection","companyWorkScheduleSection","companyTeamsSection","companyDepartmentsSection","salesManagementSection","smartMessagesSection"].includes(id) ||
        !["owner","admin"].includes(window.teamHubCompanyContextProvider?.getSnapshot().gate?.role))) return;
   if (tenantShellEnabled()) {
     if (id === "salesManagementSection" || !$("salesManagementSection").classList.contains("hidden")) resetCompanySalesView(true);
@@ -15781,6 +15839,7 @@ window.showSection = function (id) {
     if (id !== "campaignsSection") $("campaignsSection")?.replaceChildren();
   }
   if (id !== "companyWorkScheduleSection") clearCompanyWorkSchedule();
+  if (id !== "smartMessagesSection") clearCompanySmartMessageSettings();
   if (id !== "companyTeamsSection") $("companyTeamsSection")?.replaceChildren();
   if (id !== "companyDepartmentsSection") $("companyDepartmentsSection")?.replaceChildren();
   [...ALL_SECTIONS,"teamLeaderDashboardSection"].forEach(s => { const el = $(s); if (el) el.classList.add('hidden'); });
@@ -15799,6 +15858,10 @@ window.showSection = function (id) {
     window.scrollTo(0, 0);
   }
   if (id === "companyWorkScheduleSection") void renderCompanyWorkSchedule();
+  if (id === "smartMessagesSection" && !legacySmartMessagesAllowed()) {
+    void openCompanySmartMessageSettings();
+    void loadManagerSmartMessageReplies();
+  }
   if (id === "companyTeamsSection") void renderManagerCompanyTeams();
   if (id === "companyDepartmentsSection") void renderManagerCompanyDepartments();
   if (id === "salesManagementSection" && tenantShellEnabled()) void mountCompanySalesPerformance();
@@ -16491,6 +16554,7 @@ async function openDailyReportsForEmployee(employeeId, reportId) {
   }
 }
 async function openSmartReply(deliveryId) {
+  if (!legacySmartMessagesAllowed()) return;
   A.activeNav = 'smart';
   window.showSection('smartMessagesSection');
   await loadSmartMessageEmployees();
@@ -20961,7 +21025,9 @@ body[data-theme="dark"] #customersSection #cuBody #mtList button.mini.danger{bac
 @media(max-width:760px){#customersSection #mtChips{padding:10px}#customersSection #mtChips .chip{font-size:12px;padding:7px 10px!important}#customersSection #cuBody #mtList .tbl-wrap{max-width:100%}}
 
 
-#smartMessagesSection #smartMessageEmojiPicker[hidden]{display:none!important}
+#smartMessagesSection #smartMessageEmojiPicker[hidden],
+#smartMessagesSection #reloadCompanySmartMessageButton[hidden],
+#smartMessagesSection #deleteSmartMessageButton[hidden]{display:none!important}
 #smartMessagesSection .smart-emoji-choice:hover{background:#eaf3f7!important;transform:scale(1.08)}
 body[data-theme="dark"] #smartMessagesSection #smartMessageEmojiToggle,
 body[data-theme="dark"] #smartMessagesSection #smartMessageEmojiPicker{background:#172635!important;color:#f1f6fa!important;border-color:#3a5062!important}

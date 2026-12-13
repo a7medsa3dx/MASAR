@@ -7,6 +7,10 @@ const CHOICES = Object.freeze({
   message_size: ["large","xlarge","celebrate"],
   sound_type: ["soft","motivation","celebration"]
 });
+export function supportsCompanySmartMessageOption(field,value) {
+  if (field === "event_key") return EVENTS.includes(value);
+  return Object.hasOwn(CHOICES,field) && CHOICES[field].includes(value);
+}
 const SETTINGS = ["title","body","enabled","accent_color","sound_enabled",...Object.keys(CHOICES)];
 const SCOPE = ["company_id","employee_id","event_key"];
 const exact = (obj, keys) => !!obj && typeof obj === "object" && !Array.isArray(obj) &&
