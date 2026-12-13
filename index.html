@@ -3643,27 +3643,30 @@ html[data-el-theme="dark"] #employeeNotebookCard .el-nb-daily-status.is-active{b
              placeholder="أدخل الراتب الشهري">
 
      
+      <fieldset id="employmentLegacyFinanceFields" hidden disabled>
       <h3 style="margin-top:25px">شرائح العمولة</h3>
 
       <label for="termsTier1Min">بداية الشريحة الأولى (% من التارجت)</label>
       <input id="termsTier1Min" type="number" min="0" max="100"
-             step="0.01" value="70">
+             step="0.01">
 
       <label for="termsTier1Rate">عمولة الشريحة الأولى (% من إجمالي المبيعات)</label>
       <input id="termsTier1Rate" type="number" min="0"
-             step="0.001" value="0.5">
+             step="0.001">
 
       <label for="termsTier2Min">بداية الشريحة الثانية (% من التارجت)</label>
       <input id="termsTier2Min" type="number" min="0"
-             step="0.01" value="100">
+             step="0.01">
 
       <label for="termsTripleZeroRate">عمولة Triple Zero (%)</label>
       <input id="termsTripleZeroRate" type="number" min="0"
-             step="0.001" value="0.5">
+             step="0.001">
 
       <label for="termsPlusRate">عمولة Plus (%)</label>
       <input id="termsPlusRate" type="number" min="0"
-             step="0.001" value="1">
+             step="0.001">
+
+      </fieldset>
 
       <h3 style="margin-top:25px">مواعيد العمل</h3>
 
@@ -3674,7 +3677,7 @@ html[data-el-theme="dark"] #employeeNotebookCard .el-nb-daily-status.is-active{b
       <input id="termsWorkEnd" type="time">
 
       <label for="termsBreakMinutes">مدة الاستراحة بالدقائق</label>
-      <input id="termsBreakMinutes" type="number" min="0" value="60">
+      <input id="termsBreakMinutes" type="number" min="0">
 
       <label for="termsWeeklyDayOff">الإجازة الأسبوعية</label>
       <input id="termsWeeklyDayOff" type="text"
@@ -6462,13 +6465,42 @@ async function loadEmployeeList() {
 }
 
     
+let employmentTermsFormScope = null;
+function clearEmploymentTermsFormScope() {
+  employmentTermsFormScope = null;
+  $("employmentTermsForm")?.reset();
+  const legacy = $("employmentLegacyFinanceFields");
+  if (legacy) legacy.hidden = legacy.disabled = true;
+  $("employmentTermsPreviewContent")?.replaceChildren();
+  $("employmentTermsPreviewModal")?.classList.add("hidden");
+  const preview = $("previewEmploymentTermsButton");
+  if (preview) preview.disabled = true;
+}
+window.addEventListener("teamhub:company-context-change", () => {
+  clearEmploymentTermsFormScope();
+  if ($("termsEmployeeSelect")) $("termsEmployeeSelect").value = "";
+  if ($("employmentTermsFormContainer")) $("employmentTermsFormContainer").style.display = "none";
+  for (const id of ["employmentTermsHistory","managerEmploymentResponseDetails","managerEmploymentSignatureLink","termsEmployeeName",
+    "termsEmployeeCode","termsEmployeeJob","employeeTermsDetails","employeeTermsAdditional","employeeTermsMessage"]) $(id)?.replaceChildren();
+  if ($("employeeTermsActions")) $("employeeTermsActions").style.display = "none";
+});
+
 async function loadTenantEmploymentTermsData(employeeId) {
   const provider = window.teamHubCompanyContextProviderReady
     ? await window.teamHubCompanyContextProviderReady
     : window.teamHubCompanyContextProvider;
+  const { captureEmploymentTermsPresentation } = await import("./platform/company-employment-terms-presentation.mjs");
+  const presentation = captureEmploymentTermsPresentation({
+    provider,allowStandaloneLegacy:window.teamHubCompanyContextBootstrapEnabled === false
+  });
   if (provider?.enabled !== true) return null;
   const { loadCompanyEmploymentTerms } = await import("./platform/company-employment-terms-client.mjs");
-  return loadCompanyEmploymentTerms({ supabase: db, contextProvider: provider, employeeId });
+  if (!presentation.isCurrent()) throw new Error("اتغيرت الشركة. اختار الموظف من جديد.");
+  const result = await loadCompanyEmploymentTerms({ supabase: db, contextProvider: provider, employeeId });
+  if (!presentation.isCurrent() || result.companyId !== presentation.companyId) {
+    throw new Error("اتغيرت الشركة. اختار الموظف من جديد.");
+  }
+  return {...result,presentation};
 }
 
 async function assertEmploymentTermsTenantCutoverReady() {
@@ -6485,9 +6517,12 @@ async function assertEmploymentTermsTenantCutoverReady() {
 async function loadEmployeeTerms(employeeId) {
   const status = $("employmentTermsStatus");
 
+  clearEmploymentTermsFormScope();
+  const selected = () => $("termsEmployeeSelect")?.value === employeeId;
   try {
     status.textContent = "جارٍ تحميل الملف الوظيفي...";
     const tenantData = await loadTenantEmploymentTermsData(employeeId);
+    if (!selected()) return;
     let terms;
     if (tenantData) {
       terms = tenantData.terms[0] || null;
@@ -6503,8 +6538,18 @@ async function loadEmployeeTerms(employeeId) {
       terms = data;
     }
 
+    const {captureEmploymentTermsPresentation,paintEmploymentTermsFinance} = await import("./platform/company-employment-terms-presentation.mjs");
+    if (!selected()) return;
+    const presentation = tenantData?.presentation ?? captureEmploymentTermsPresentation({
+      provider:window.teamHubCompanyContextProvider,allowStandaloneLegacy:window.teamHubCompanyContextBootstrapEnabled === false
+    });
+    if (!presentation.isCurrent()) return;
+    employmentTermsFormScope = {employeeId,presentation};
+    paintEmploymentTermsFinance($,presentation,terms);
+
    if (!terms) {
   $("employmentTermsForm").reset();
+  paintEmploymentTermsFinance($,presentation);
 
   $("previewEmploymentTermsButton").disabled = true;
   $("publishEmploymentTermsButton").disabled = true;
@@ -6518,26 +6563,9 @@ $("deleteEmploymentTermsDraftButton").disabled = true;
     $("termsSalary").value = terms.monthly_salary ?? "";
    
 
-    $("termsTier1Min").value =
-      terms.tier1_min_target_percent ?? 70;
-
-    $("termsTier1Rate").value =
-      terms.tier1_total_sales_rate ?? 0.5;
-
-    $("termsTier2Min").value =
-      terms.tier2_min_target_percent ?? 100;
-
-    $("termsTripleZeroRate").value =
-      terms.tier2_triple_zero_rate ?? 0.5;
-
-    $("termsPlusRate").value =
-      terms.tier2_plus_rate ?? 1;
-
     $("termsWorkStart").value = terms.work_start ?? "";
     $("termsWorkEnd").value = terms.work_end ?? "";
 
-    $("termsBreakMinutes").value =
-      terms.break_minutes ?? 60;
 
     $("termsWeeklyDayOff").value =
       terms.weekly_day_off ?? "";
@@ -6565,6 +6593,7 @@ status.textContent =
       terms.version_number +
       ". يمكنك معاينتها أو نشرها بعد المراجعة.";
   } catch (error) {
+    if (!selected()) return;
     console.error(error);
     
 $("deleteEmploymentTermsDraftButton").disabled = true;
@@ -6829,24 +6858,30 @@ async function saveEmploymentTermsDraft() {
       ? await window.teamHubCompanyContextProviderReady
       : window.teamHubCompanyContextProvider;
     if (termsProvider?.enabled === true) {
+      const formScope = employmentTermsFormScope;
+      if (formScope?.employeeId !== employeeId || !formScope.presentation.isCurrent() ||
+          formScope.presentation.companyId !== termsProvider.getSnapshot().gate?.companyId) {
+        throw new Error("اختار الموظف من جديد قبل الحفظ.");
+      }
+      const { employmentTermsRatePayload } = await import("./platform/company-employment-terms-presentation.mjs");
+      const current = () => employmentTermsFormScope === formScope && $("termsEmployeeSelect").value === employeeId &&
+        formScope.presentation.isCurrent();
+      if (!current()) return;
       const { mutateCompanyEmploymentTerms } = await import("./platform/company-employment-terms-client.mjs");
       const result = await mutateCompanyEmploymentTerms({
         supabase: db, contextProvider: termsProvider, employeeId, action: "save_draft",
         payload: {
           monthly_salary: numberValue("termsSalary"),
-          tier1_min_target_percent: numberValue("termsTier1Min", 70),
-          tier1_total_sales_rate: numberValue("termsTier1Rate", 0.5),
-          tier2_min_target_percent: numberValue("termsTier2Min", 100),
-          tier2_triple_zero_rate: numberValue("termsTripleZeroRate", 0.5),
-          tier2_plus_rate: numberValue("termsPlusRate", 1),
+          ...employmentTermsRatePayload(formScope.presentation,numberValue),
           work_start: $("termsWorkStart").value || null,
           work_end: $("termsWorkEnd").value || null,
-          break_minutes: numberValue("termsBreakMinutes", 60),
+          break_minutes: numberValue("termsBreakMinutes", formScope.presentation.legacyFinance ? 60 : null),
           weekly_day_off: $("termsWeeklyDayOff").value.trim() || null,
           effective_from: $("termsEffectiveFrom").value || null,
           additional_terms: $("termsAdditionalTerms").value.trim() || null
         }
       });
+      if (!current()) return;
       $("publishEmploymentTermsButton").disabled = false;
       status.textContent = "تم حفظ المسودة بنجاح. رقم الإصدار: " + result.terms.version_number + ". لم يتم نشر العقد.";
       return;
@@ -7182,6 +7217,12 @@ function previewEmploymentTerms() {
     return;
   }
 
+  const previewScope = employmentTermsFormScope;
+  if (previewScope?.employeeId !== employeeId || !previewScope.presentation.isCurrent()) {
+    status.textContent = "اختار الموظف من جديد قبل المعاينة.";
+    return;
+  }
+  const legacyFinance = previewScope.presentation.legacyFinance;
   const employeeName =
     $("termsEmployeeName").textContent || "غير محدد";
 
@@ -7227,18 +7268,18 @@ function previewEmploymentTerms() {
 
   const salary = getNumber("termsSalary", null);
 
-  const tier1Min = getNumber("termsTier1Min", 70);
-  const tier1Rate = getNumber("termsTier1Rate", 0.5);
+  const tier1Min = legacyFinance ? getNumber("termsTier1Min", 70) : null;
+  const tier1Rate = legacyFinance ? getNumber("termsTier1Rate", 0.5) : null;
 
-  const tier2Min = getNumber("termsTier2Min", 100);
-  const tripleRate = getNumber("termsTripleZeroRate", 0.5);
-  const plusRate = getNumber("termsPlusRate", 1);
+  const tier2Min = legacyFinance ? getNumber("termsTier2Min", 100) : null;
+  const tripleRate = legacyFinance ? getNumber("termsTripleZeroRate", 0.5) : null;
+  const plusRate = legacyFinance ? getNumber("termsPlusRate", 1) : null;
 
   const start = getValue("termsWorkStart");
   const end = getValue("termsWorkEnd");
 
   const breakMinutes =
-    getNumber("termsBreakMinutes", 60);
+    getNumber("termsBreakMinutes", legacyFinance ? 60 : null);
 
   const weeklyDayOff =
     getValue("termsWeeklyDayOff");
@@ -7282,7 +7323,7 @@ function previewEmploymentTerms() {
       </div>
 
      
-<div class="terms-document-section">
+${legacyFinance ? `<div class="terms-document-section">
   <h3>ثالثاً: نظام العمولات</h3>
 
   <table class="terms-commission-table">
@@ -7331,24 +7372,24 @@ function previewEmploymentTerms() {
     عند تحقيق الشريحة الثانية تُطبق النسب المحددة لكل نوع
     من المبيعات على حدة.
   </div>
-</div>
+</div>` : ""}
 
       <div class="terms-document-section">
-        <h3>رابعاً: مواعيد العمل</h3>
+        <h3>${legacyFinance ? "رابعاً" : "ثالثاً"}: مواعيد العمل</h3>
         ${row("بداية العمل", start)}
         ${row("نهاية العمل", end)}
-        ${row("مدة الاستراحة", breakMinutes + " دقيقة")}
+        ${row("مدة الاستراحة", breakMinutes === null ? "غير محدد" : breakMinutes + " دقيقة")}
         ${row("الإجازة الأسبوعية", weeklyDayOff)}
       </div>
 
       <div class="terms-document-section">
-        <h3>خامساً: الشروط الإضافية</h3>
+        <h3>${legacyFinance ? "خامساً" : "رابعاً"}: الشروط الإضافية</h3>
         <p style="white-space:pre-wrap">${safe(additionalTerms)}</p>
         ${row("تاريخ سريان الاتفاق", effectiveDate)}
       </div>
 
       <div class="terms-document-footer">
-        <h3>سادساً: إقرار الموظف</h3>
+        <h3>${legacyFinance ? "سادساً" : "خامساً"}: إقرار الموظف</h3>
         <p>
           أقر أنا الموظف الموضحة بياناتي أعلاه بأنني اطلعت على
           بنود هذا الملف الوظيفي، وفهمت ما ورد به، وسيتم اعتماد
@@ -7391,6 +7432,8 @@ async function loadEmploymentTermsHistory(employeeId) {
 
   try {
     const tenantData = await loadTenantEmploymentTermsData(employeeId);
+    if ($("termsEmployeeSelect")?.value !== employeeId || (tenantData && !tenantData.presentation.isCurrent())) return;
+    const legacyFinance = tenantData ? tenantData.presentation.legacyFinance : window.teamHubCompanyContextBootstrapEnabled === false;
     let termsList;
     let acknowledgements;
     if (tenantData) {
@@ -7573,78 +7616,82 @@ async function loadEmploymentTermsHistory(employeeId) {
 
       financialSection.append(financialTitle, salaryBox);
 
-      // العمولات
-      const commissionSection = createElement(
-        "div",
-        "employment-history-section"
-      );
-
-      const commissionTitle = createElement(
-        "h5",
-        "employment-history-section-title",
-        "📊 نظام العمولات"
-      );
-
-      const table = createElement(
-        "table",
-        "employment-history-commission-table"
-      );
-
-      const thead = document.createElement("thead");
-      const headerRow = document.createElement("tr");
-
-      [
-        "الشريحة",
-        "تحقيق التارجت",
-        "Triple Zero",
-        "Plus"
-      ].forEach(label => {
-        headerRow.appendChild(
-          createElement("th", "", label)
+      let commissionSection = null;
+      if (legacyFinance) {
+        // العمولات
+        commissionSection = createElement(
+          "div",
+          "employment-history-section"
         );
-      });
 
-      thead.appendChild(headerRow);
+        const commissionTitle = createElement(
+          "h5",
+          "employment-history-section-title",
+          "📊 نظام العمولات"
+        );
 
-      const tbody = document.createElement("tbody");
+        const table = createElement(
+          "table",
+          "employment-history-commission-table"
+        );
 
-      const firstRow = document.createElement("tr");
+        const thead = document.createElement("thead");
+        const headerRow = document.createElement("tr");
 
-      [
-        "الشريحة الأولى",
-        "من " + (term.tier1_min_target_percent ?? 70) +
-          "% إلى أقل من " + (term.tier2_min_target_percent ?? 100) + "%",
-        (term.tier1_total_sales_rate ?? 0.5) + "% على الإجمالي",
-        "—"
-      ].forEach(value => {
-        firstRow.appendChild(createElement("td", "", value));
-      });
+        [
+          "الشريحة",
+          "تحقيق التارجت",
+          "Triple Zero",
+          "Plus"
+        ].forEach(label => {
+          headerRow.appendChild(
+            createElement("th", "", label)
+          );
+        });
 
-      const secondRow = document.createElement("tr");
+        thead.appendChild(headerRow);
 
-      [
-        "الشريحة الثانية",
-        (term.tier2_min_target_percent ?? 100) + "% فأكثر",
-        (term.tier2_triple_zero_rate ?? 0.5) + "%",
-        (term.tier2_plus_rate ?? 1) + "%"
-      ].forEach(value => {
-        secondRow.appendChild(createElement("td", "", value));
-      });
+        const tbody = document.createElement("tbody");
 
-      tbody.append(firstRow, secondRow);
-      table.append(thead, tbody);
+        const firstRow = document.createElement("tr");
 
-      const commissionNote = createElement(
-        "div",
-        "employment-history-note",
-        "لا تُجمع عمولة الشريحة الأولى مع الشريحة الثانية."
-      );
+        [
+          "الشريحة الأولى",
+          "من " + (term.tier1_min_target_percent ?? 70) +
+            "% إلى أقل من " + (term.tier2_min_target_percent ?? 100) + "%",
+          (term.tier1_total_sales_rate ?? 0.5) + "% على الإجمالي",
+          "—"
+        ].forEach(value => {
+          firstRow.appendChild(createElement("td", "", value));
+        });
 
-      commissionSection.append(
-        commissionTitle,
-        table,
-        commissionNote
-      );
+        const secondRow = document.createElement("tr");
+
+        [
+          "الشريحة الثانية",
+          (term.tier2_min_target_percent ?? 100) + "% فأكثر",
+          (term.tier2_triple_zero_rate ?? 0.5) + "%",
+          (term.tier2_plus_rate ?? 1) + "%"
+        ].forEach(value => {
+          secondRow.appendChild(createElement("td", "", value));
+        });
+
+        tbody.append(firstRow, secondRow);
+        table.append(thead, tbody);
+
+        const commissionNote = createElement(
+          "div",
+          "employment-history-note",
+          "لا تُجمع عمولة الشريحة الأولى مع الشريحة الثانية."
+        );
+
+        commissionSection.append(
+          commissionTitle,
+          table,
+          commissionNote
+        );
+
+      }
 
       // مواعيد العمل
       const workSection = createElement(
@@ -7665,7 +7712,7 @@ async function loadEmploymentTermsHistory(employeeId) {
 
       addInfo(workGrid, "بداية العمل", formatTime(term.work_start));
       addInfo(workGrid, "نهاية العمل", formatTime(term.work_end));
-      addInfo(workGrid, "مدة الاستراحة", term.break_minutes + " دقيقة");
+      addInfo(workGrid, "مدة الاستراحة", term.break_minutes == null ? "غير محدد" : term.break_minutes + " دقيقة");
       addInfo(workGrid, "الإجازة الأسبوعية", term.weekly_day_off);
 
       workSection.append(workTitle, workGrid);
@@ -7757,7 +7804,7 @@ async function loadEmploymentTermsHistory(employeeId) {
 
       card.append(
         financialSection,
-        commissionSection,
+        ...(commissionSection ? [commissionSection] : []),
         workSection,
         extraSection,
         ackSection
@@ -7805,6 +7852,7 @@ async function loadEmployeeEmploymentTerms(profile) {
     statusBadge.textContent = "جارٍ التحميل";
 
     let terms = null;
+    let legacyFinance = window.teamHubCompanyContextBootstrapEnabled === false;
     let acknowledgement = null;
     let response = null;
     const termsProvider = window.teamHubCompanyContextProviderReady
@@ -7812,6 +7860,7 @@ async function loadEmployeeEmploymentTerms(profile) {
       : window.teamHubCompanyContextProvider;
     if (termsProvider?.enabled === true) {
       const tenantData = await loadTenantEmploymentTermsData(profile.id);
+      legacyFinance = tenantData.presentation.legacyFinance;
       terms = tenantData.terms.find(item => item.status === "published") || null;
       if (terms) {
         acknowledgement = tenantData.acknowledgements.find(item => item.terms_id === terms.id) || null;
@@ -7882,14 +7931,16 @@ async function loadEmployeeEmploymentTerms(profile) {
 
     addDetail("المسمى الوظيفي", terms.job_title);
     addDetail("الراتب الشهري", formatMoney(terms.monthly_salary));
-    addDetail("بداية الشريحة الأولى", terms.tier1_min_target_percent + "%");
-    addDetail("عمولة الشريحة الأولى", terms.tier1_total_sales_rate + "%");
-    addDetail("بداية الشريحة الثانية", terms.tier2_min_target_percent + "%");
-    addDetail("عمولة Triple Zero", terms.tier2_triple_zero_rate + "%");
-    addDetail("عمولة Plus", terms.tier2_plus_rate + "%");
+    if (legacyFinance) {
+      addDetail("بداية الشريحة الأولى", terms.tier1_min_target_percent + "%");
+      addDetail("عمولة الشريحة الأولى", terms.tier1_total_sales_rate + "%");
+      addDetail("بداية الشريحة الثانية", terms.tier2_min_target_percent + "%");
+      addDetail("عمولة Triple Zero", terms.tier2_triple_zero_rate + "%");
+      addDetail("عمولة Plus", terms.tier2_plus_rate + "%");
+    }
     addDetail("بداية الدوام", terms.work_start);
     addDetail("نهاية الدوام", terms.work_end);
-    addDetail("مدة الاستراحة", terms.break_minutes + " دقيقة");
+    addDetail("مدة الاستراحة", terms.break_minutes == null ? "غير محدد" : terms.break_minutes + " دقيقة");
     addDetail("الإجازة الأسبوعية", terms.weekly_day_off);
     addDetail("تاريخ سريان الاتفاق", terms.effective_from);
 
