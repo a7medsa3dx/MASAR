@@ -192,6 +192,50 @@ export async function checkAttendanceThroughEntry({db,sdkModule,authOrigin,restO
     await db.query("update public.attendance set work_date=$2 where id=$1",[baseline[0].id,baseline[0].work_date]);
     await schedule("00:00","23:59");
     console.log("Company attendance shift guard: overnight/equal starts and offsite denied, 24:00 end accepted, existing same-date receipts and checkout preserved.");
+    // Exact company midnight: UTC 10:00 is already the next date in Kiritimati.
+    const RealDate=globalThis.Date,pinned="2026-11-30T10:00:00.000Z",localDay="2026-12-01";
+    function FixtureDate(...args){
+      if(!new.target)return new RealDate(pinned).toString();
+      return Reflect.construct(RealDate,args.length?args:[pinned],new.target);
+    }
+    Object.setPrototypeOf(FixtureDate,RealDate);FixtureDate.prototype=RealDate.prototype;
+    await schedule("00:00","24:00");
+    const seedShift=(company,employee,day,start)=>db.query(
+      "insert into public.attendance(company_id,employee_id,work_date,check_in,attendance_type) values($1,$2,$3,$4,'offsite') returning id",
+      [company,sessions[employee].userId,day,start]).then(r=>r.rows[0].id);
+    const prev=await seedShift(south,1,"2026-11-30","2026-11-30T09:59:00Z");
+    const elsewhere=await seedShift(north,1,"2026-11-28","2026-11-28T09:00:00Z");
+    const otherEmployee=await seedShift(south,0,"2026-11-28","2026-11-28T09:00:00Z");
+    const states=()=>db.query("select id,work_date::text,check_out from public.attendance where id in ($1,$2,$3) order by id",
+      [prev,elsewhere,otherEmployee]).then(r=>r.rows);
+    const priorSnapshot=await states();
+    globalThis.Date=FixtureDate;
+    try{
+      const prior=await call("status",south,1);
+      assert.equal(prior.status,200);
+      assert.deepEqual(await prior.json(),{success:true,company_id:south,work_date:localDay,
+        prior_shift_review_required:true,offsite_check_in_available:false,checkout_reminder_due:false});
+      for(const action of ["check_in","offsite_check_in"]){
+        const response=await call(action,south,1,localDay);
+        assert.equal(response.status,409);assert.equal((await response.json()).code,"COMPANY_ATTENDANCE_OPEN_SHIFT_REQUIRES_REVIEW");
+      }
+      assert.equal((await call("status",north,1)).status,403);
+      assert.deepEqual(await states(),priorSnapshot);
+      assert.equal((await db.query("select count(*)::int n from public.attendance where company_id=$1 and work_date=$2",[south,localDay])).rows[0].n,0);
+      await db.query("update public.attendance set work_date=null where id=$1",[prev]);
+      const unresolved=await call("check_in",south,1,localDay);
+      assert.equal(unresolved.status,409);assert.equal((await unresolved.json()).code,"COMPANY_ATTENDANCE_OPEN_SHIFT_REQUIRES_REVIEW");
+      const todayRow=await seedShift(south,1,localDay,pinned);
+      assert.equal((await (await call("check_in",south,1,localDay)).json()).already_recorded,true);
+      assert.equal((await call("check_out",south,1,localDay)).status,200);
+      assert.equal((await db.query("select check_out from public.attendance where id=$1",[prev])).rows[0].check_out,null);
+      await db.query("delete from public.attendance where id in ($1,$2)",[todayRow,prev]);
+      const clear=await (await call("status",south,1)).json();
+      assert.equal("prior_shift_review_required" in clear,false); // Same actor elsewhere, different actor here.
+    } finally{globalThis.Date=RealDate;}
+    await db.query("delete from public.attendance where id in ($1,$2)",[elsewhere,otherEmployee]);
+    await schedule("00:00","23:59");
+    console.log("Company attendance earlier shift guard: exact company midnight, prior or unknown date blocks new starts, no automatic close, same-day replay/checkout and tenant scope preserved.");
     await db.query("update public.companies set slug='el-lithy-group' where id=$1",[north]);
     await db.query("update public.company_workspace_settings set timezone=null where company_id=$1",[north]);
     const legacyBefore=new Date();

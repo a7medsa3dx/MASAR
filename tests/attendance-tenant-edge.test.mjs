@@ -62,7 +62,7 @@ test("attendance status returns only reminder fields after company shift and com
 });
 
 test("offsite availability uses server task permission, approved leave, today's record and shift cutoff",()=>{
-  assert.match(source,/offsite_check_in_available: Boolean\(!unsupportedSchedule && offsiteAllowed && taskEnabled\("attendance_enabled", true\) &&\s*!dayOff && !record\?\.check_in && Number\.isFinite\(endMinutes\) && minutes <= endMinutes\)/);
+  assert.match(source,/offsite_check_in_available: Boolean\(!shiftReviewRequired && !unsupportedSchedule && offsiteAllowed && taskEnabled\("attendance_enabled", true\) &&\s*!dayOff && !record\?\.check_in && Number\.isFinite\(endMinutes\) && minutes <= endMinutes\)/);
 });
 
 test("opt-in company Attendance check depends on verified actor/company before settings and requires true",()=>{
@@ -85,4 +85,12 @@ test("company-calendar unsupported shift suppresses starts, reminders and guesse
   assert.match(source,/startsAttendance && unsupportedSchedule && !\(action === "check_in" && record\?\.check_in\)[\s\S]*?COMPANY_ATTENDANCE_SHIFT_REQUIRES_REVIEW/);
   assert.match(source,/checkout_reminder_due: Boolean\(record\?\.check_in && !record\?\.check_out && !unsupportedSchedule/);
   assert.match(source,/earlyMinutes = !unsupportedSchedule && minutes/);
+});
+
+test("company day guard only checks the verified employee when no exact-day record exists",()=>{
+  const section=source.slice(source.indexOf("let shiftReviewRequired"),source.indexOf("const now = (useCompanyCalendar"));
+  assert.match(section,/if \(useCompanyCalendar && !record && \(startsAttendance \|\| action === "status"\)\)/);
+  assert.match(section,/\.eq\("company_id", actor\.companyId\)[\s\S]*?\.eq\("employee_id", profile\.id\)[\s\S]*?\.is\("check_out", null\)/);
+  assert.match(section,/COMPANY_ATTENDANCE_OPEN_SHIFT_UNCONFIRMED/);
+  assert.match(section,/shiftReviewRequired && startsAttendance[\s\S]*?COMPANY_ATTENDANCE_OPEN_SHIFT_REQUIRES_REVIEW/);
 });

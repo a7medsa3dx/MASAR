@@ -511,13 +511,41 @@ Deno.serve(async (req) => {
       }, 500);
     }
 
+    // A prior or unresolved open row is not today's row. Only block a new
+    // start; completing or replaying an existing exact-day row is unchanged.
+    let shiftReviewRequired = false;
+    if (useCompanyCalendar && !record && (startsAttendance || action === "status")) {
+      const { data: otherOpen, error: otherOpenError } = await admin.from("attendance")
+        .select("id")
+        .eq("company_id", actor.companyId)
+        .eq("employee_id", profile.id)
+        .not("check_in", "is", null)
+        .is("check_out", null)
+        .or(`work_date.neq.${date},work_date.is.null`)
+        .limit(1);
+      if (otherOpenError || !Array.isArray(otherOpen)) {
+        return respond({
+          code: "COMPANY_ATTENDANCE_OPEN_SHIFT_UNCONFIRMED",
+          error: "تعذر التأكد من عدم وجود وردية مفتوحة. حدّث الصفحة وحاول مرة أخرى.",
+        }, 503);
+      }
+      shiftReviewRequired = otherOpen.length > 0;
+      if (shiftReviewRequired && startsAttendance) {
+        return respond({
+          code: "COMPANY_ATTENDANCE_OPEN_SHIFT_REQUIRES_REVIEW",
+          error: "فيه وردية سابقة مفتوحة. اطلب من الإدارة مراجعتها قبل تسجيل حضور جديد.",
+        }, 409);
+      }
+    }
+
     if (action === "status") {
       const endMinutes = timeMinutes(workEnd);
       return respond({
         success: true,
         company_id: actor.companyId,
         work_date: date,
-        offsite_check_in_available: Boolean(!unsupportedSchedule && offsiteAllowed && taskEnabled("attendance_enabled", true) &&
+        ...(shiftReviewRequired ? { prior_shift_review_required: true } : {}),
+        offsite_check_in_available: Boolean(!shiftReviewRequired && !unsupportedSchedule && offsiteAllowed && taskEnabled("attendance_enabled", true) &&
           !dayOff && !record?.check_in && Number.isFinite(endMinutes) && minutes <= endMinutes),
         checkout_reminder_due: Boolean(record?.check_in && !record?.check_out && !unsupportedSchedule &&
           Number.isFinite(endMinutes) && minutes >= endMinutes),

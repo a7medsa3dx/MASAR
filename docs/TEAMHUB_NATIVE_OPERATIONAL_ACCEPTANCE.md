@@ -342,6 +342,14 @@ check-in replay, breaks and checkout after the schedule is changed to an
 unsupported range. Its unverified cutoff produces no automatic reminder or
 early-checkout deduction. This does not close an open row from the previous
 date. Manager notifications and scheduled jobs are not enabled by these calendar changes.
+Under the same opt-in non-legacy calendar, if today has no row, the employee
+status also checks for an open shift with a different or missing date in
+that company. It returns only a review flag and the start paths refuse that
+known conflict; if the check cannot be verified, they do not write. It
+never closes that row or guesses a date. This is a separate scoped read,
+not a database-wide concurrency guarantee: a full cutover must also
+address concurrent old/new writers and the actual overnight checkout flow.
+
 Hosted Auth, RLS and Storage are still outside the local evidence. No
 production flags, data, or grants should be changed as part of this check.
 
