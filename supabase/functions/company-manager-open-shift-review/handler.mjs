@@ -14,7 +14,7 @@ function summary(data,company){
     earlier_capped:data.earlier_capped,unresolved_capped:data.unresolved_capped};
 }
 
-export function buildCompanyManagerOpenShiftReview({origin=null,enabled=()=>false,getAuth,getService}){
+export function buildCompanyManagerOpenShiftReview({origin=/** @type {string | null} */ (null),enabled=()=>false,getAuth,getService}){
   return async request=>{
     const headers={"Cache-Control":"private, no-store","Vary":"Origin, Authorization","X-Content-Type-Options":"nosniff",
       "Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-supabase-api-version"};

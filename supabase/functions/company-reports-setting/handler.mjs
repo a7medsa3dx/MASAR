@@ -13,7 +13,7 @@ function timestamp(value){
 const reviewed=(enabled,at)=>enabled===null?at===null:boolean(enabled)&&timestamp(at);
 const readKeys=["action","company_id"],writeKeys=[...readKeys,"expected_enabled","expected_changed_at","enabled","confirmed"];
 
-export function buildCompanyReportsSetting({origin=null,enabled=()=>false,getAuth,getService}){
+export function buildCompanyReportsSetting({origin=/** @type {string | null} */ (null),enabled=()=>false,getAuth,getService}){
   return async request=>{
     const headers={"Cache-Control":"private, no-store","Vary":"Origin, Authorization","X-Content-Type-Options":"nosniff",
       "Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-supabase-api-version"};

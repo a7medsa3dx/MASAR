@@ -14,7 +14,7 @@ function archiveTimestamp(value){
   return day.toISOString().slice(0,10)===match[1];
 }
 
-export function buildCompanyCampaignArchive({origin=null,enabled=()=>false,getAuth,getUserClient}){
+export function buildCompanyCampaignArchive({origin=/** @type {string | null} */ (null),enabled=()=>false,getAuth,getUserClient}){
   return async req=>{
     const headers={"Cache-Control":"private, no-store","Vary":"Origin, Authorization","X-Content-Type-Options":"nosniff",
       "Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-supabase-api-version"};

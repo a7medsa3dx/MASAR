@@ -2,7 +2,7 @@ import {readLimitedRequestBody} from "../_shared/read-limited-request-body.mjs";
 const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const id=x=>typeof x==="string"&&UUID.test(x);
 const iso=x=>typeof x==="string"&&/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(x)&&Number.isFinite(Date.parse(x));
-export function buildCompanyEmployeeTaskCompletion({enabled=()=>false,origin=null,getAuth,getService}){
+export function buildCompanyEmployeeTaskCompletion({enabled=()=>false,origin=/** @type {string | null} */ (null),getAuth,getService}){
   return async req=>{
     const headers={"Cache-Control":"private, no-store","Vary":"Origin, Authorization","X-Content-Type-Options":"nosniff",
       "Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-supabase-api-version"};

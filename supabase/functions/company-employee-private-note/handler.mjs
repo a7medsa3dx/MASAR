@@ -6,7 +6,7 @@ const id=value=>typeof value==="string"&&uuid.test(value);
 const validText=(value,max,empty=false)=>typeof value==="string"&&value.isWellFormed()&&
   !value.includes("\u0000")&&(empty||value.trim().length>0)&&[...value.trim()].length<=max;
 
-export function buildCompanyEmployeePrivateNote({origin=null,enabled=()=>false,getAuth,getUserClient}){
+export function buildCompanyEmployeePrivateNote({origin=/** @type {string | null} */ (null),enabled=()=>false,getAuth,getUserClient}){
   return async req=>{
     const headers={"Cache-Control":"private, no-store","Vary":"Origin, Authorization","X-Content-Type-Options":"nosniff",
       "Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-supabase-api-version"};

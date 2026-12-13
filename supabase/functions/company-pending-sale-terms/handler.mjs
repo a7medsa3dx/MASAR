@@ -3,7 +3,7 @@ const UUID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const id=x=>typeof x==="string"&&UUID.test(x);
 const item=(x,expected)=>x?.id===expected&&typeof x.label==="string"&&x.label.trim()===x.label&&x.label.length>0&&[...x.label].length<=120
   ?{id:x.id,label:x.label}:null;
-export function buildCompanyPendingSaleTerms({enabled=()=>false,origin=null,getAuth,getService}){
+export function buildCompanyPendingSaleTerms({enabled=()=>false,origin=/** @type {string | null} */ (null),getAuth,getService}){
   return async req=>{
     const headers={"Cache-Control":"private, no-store","Vary":"Origin, Authorization","X-Content-Type-Options":"nosniff",
       "Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-supabase-api-version"};

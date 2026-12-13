@@ -22,7 +22,8 @@ Deno.test("employee account lifecycle through the real Edge entrypoint and local
     if(path===`/auth/v1/admin/users/${id}`&&req.method==="GET")return Response.json({id});
     if(path===`/auth/v1/admin/users/${id}`&&req.method==="DELETE"){
       assert.equal((await req.json()).should_soft_delete,false);
-      return failure==="cleanup"?Response.json({msg:"Synthetic Auth cleanup failure"},{status:500}):Response.json({id});
+      // The SDK only uses status for a successful delete; don't send an unused body.
+      return failure==="cleanup"?Response.json({msg:"Synthetic Auth cleanup failure"},{status:500}):new Response(null,{status:204});
     }
     if(path==="/rest/v1/companies")return Response.json([{id:company,status:"active"}]);
     if(path==="/rest/v1/profiles"){
@@ -62,9 +63,12 @@ Deno.test("employee account lifecycle through the real Edge entrypoint and local
       await import("../supabase/functions/admin-create-employee/index.ts");
     }finally{Object.assign(Deno,{serve});}
     assert.ok(handler);
-    const run=(company_id:string)=>handler!(new Request("http://127.0.0.1/create",{
+    const run=async(company_id:string)=>{
+      const response=await handler!(new Request("http://127.0.0.1/create",{
       method:"POST",headers:{authorization:"Bearer fixture-admin"},body:JSON.stringify({
         company_id,full_name:"Fixture Name",employee_code:" emp999 ",username:"Fixture.User",password:"FixturePass123"})}));
+      return {status:response.status,body:await response.json()};
+    };
     assert.equal((await run(north)).status,403);assert.equal(ops.length,0);
     Deno.env.set("TENANT_MEMBER_ADMIN_ENABLED","true");
     assert.equal((await run(outside)).status,403);
@@ -78,12 +82,12 @@ Deno.test("employee account lifecycle through the real Edge entrypoint and local
       const r=await run(north);assert.equal(r.status,status);
       assert.ok(ops.includes("DELETE /rest/v1/profiles"));
       assert.ok(ops.includes("DELETE /auth/v1/admin/users/"+id));
-      if(mode==="cleanup")assert.equal((await r.json()).code,"EMPLOYEE_CREATION_UNCONFIRMED");
+      if(mode==="cleanup")assert.equal(r.body.code,"EMPLOYEE_CREATION_UNCONFIRMED");
       assert.equal(members.size,0);
     }
     failure="";company=south;
     const created=await run(south);assert.equal(created.status,200);
-    const receipt=await created.json();assert.equal(receipt.company_id,south);
+    const receipt=created.body;assert.equal(receipt.company_id,south);
     assert.equal(receipt.employee_id,id);assert.ok(!("password" in receipt)&&!("auth_email" in receipt));
     assert.equal(members.has(north),false);assert.equal(members.has(south),true);
   }finally{

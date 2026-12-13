@@ -21,7 +21,7 @@ function projectMembers(data,company,date,after){
   return {company_id:company,month:date,after,state:data.state,members,next_after:data.next_after};
 }
 
-export function buildCompanyMonthlyTargetReview({origin=null,enabled=()=>false,membersEnabled=()=>false,getAuth,getUserClient}){
+export function buildCompanyMonthlyTargetReview({origin=/** @type {string | null} */ (null),enabled=()=>false,membersEnabled=()=>false,getAuth,getUserClient}){
   return async req=>{
     const headers={"Cache-Control":"private, no-store","Vary":"Origin, Authorization","X-Content-Type-Options":"nosniff",
       "Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-supabase-api-version"};

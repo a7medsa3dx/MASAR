@@ -13,7 +13,7 @@ function calendar(data,company){
   return {company_id:company,report_date:day,time_zone:zone};
 }
 
-export function buildCompanyEmployeeReportCalendar({origin=null,enabled=()=>false,getAuth,getService}){
+export function buildCompanyEmployeeReportCalendar({origin=/** @type {string | null} */ (null),enabled=()=>false,getAuth,getService}){
   return async request=>{
     const headers={"Cache-Control":"private, no-store","Vary":"Origin, Authorization","X-Content-Type-Options":"nosniff",
       "Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-supabase-api-version"};

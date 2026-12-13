@@ -292,13 +292,26 @@ Deno.serve(async (req) => {
     const attendanceSettingsFields = useCompanyCalendar
       ? "latitude, longitude, work_start, work_end, grace_minutes, late_check_in_enabled, late_check_in_amount, early_check_out_enabled, early_check_out_amount, timezone"
       : "latitude, longitude, work_start, work_end, grace_minutes, late_check_in_enabled, late_check_in_amount, early_check_out_enabled, early_check_out_amount";
+    type AttendanceSettings = {
+      latitude: number | null;
+      longitude: number | null;
+      work_start: string | null;
+      work_end: string | null;
+      grace_minutes: number | null;
+      late_check_in_enabled: boolean | null;
+      late_check_in_amount: number | string | null;
+      early_check_out_enabled: boolean | null;
+      early_check_out_amount: number | string | null;
+      timezone?: unknown;
+    };
 
     // تحميل إعدادات الشركة
     const { data: settings, error: settingsError } = await admin
       .from("company_workspace_settings")
       .select(attendanceSettingsFields)
       .eq("company_id", actor.companyId)
-      .maybeSingle();
+      .maybeSingle()
+      .overrideTypes<AttendanceSettings | null, { merge: false }>();
 
     if (settingsError || !settings) {
       console.error("Settings error:", settingsError);

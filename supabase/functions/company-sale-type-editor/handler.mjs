@@ -7,7 +7,7 @@ const fields={list:[],create:["code","label"],rename:["type_id","revision","labe
 const project=x=>id(x?.id)&&id(x.revision)&&code(x.code)&&label(x.label)&&typeof x.active==="boolean"
   ?{id:x.id,revision:x.revision,code:x.code,label:x.label,active:x.active}:null;
 
-export function buildCompanySaleTypeEditor({enabled=()=>false,origin=null,getAuth,getService}){
+export function buildCompanySaleTypeEditor({enabled=()=>false,origin=/** @type {string | null} */ (null),getAuth,getService}){
   return async req=>{
     const headers={"Cache-Control":"private, no-store","Vary":"Origin, Authorization","X-Content-Type-Options":"nosniff",
       "Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-supabase-api-version"};

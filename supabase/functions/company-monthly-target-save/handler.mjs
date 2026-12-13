@@ -6,7 +6,7 @@ const id=value=>typeof value==="string"&&uuid.test(value);
 const amount=value=>typeof value==="string"&&money.test(value)&&value!=="0.00";
 const fields=["company_id","month","employee_id","expected_amount","proposed_amount","confirmed"];
 
-export function buildCompanyMonthlyTargetSave({origin=null,enabled=()=>false,getAuth,getUserClient}){
+export function buildCompanyMonthlyTargetSave({origin=/** @type {string | null} */ (null),enabled=()=>false,getAuth,getUserClient}){
   return async req=>{
     const headers={"Cache-Control":"private, no-store","Vary":"Origin, Authorization","X-Content-Type-Options":"nosniff",
       "Access-Control-Allow-Methods":"POST, OPTIONS","Access-Control-Allow-Headers":"authorization,apikey,content-type,x-client-info,x-supabase-api-version"};

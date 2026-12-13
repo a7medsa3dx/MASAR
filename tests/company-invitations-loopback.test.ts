@@ -33,6 +33,7 @@ async function loadDrafts(db: PGlite) {
     create role authenticated;
     create role service_role;
     create table public.company_settings (id boolean primary key, company_name text);
+    insert into public.company_settings (id, company_name) values (true, 'Fixture Legacy');
     create table public.profiles (
       id uuid primary key, role text not null, active boolean not null,
       employee_code text, full_name text, job_title text, created_at timestamptz not null default now()
