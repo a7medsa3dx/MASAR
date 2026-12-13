@@ -22,6 +22,7 @@ window.teamHubCompanyContextProvider={enabled:true,getSnapshot:()=>({userId:owne
 window.teamHubCompanyDashboardEntry={getRoute:()=>({shell:"manager",companyId:company,role})};
 window.TEAMHUB_COMPANY_MANAGER_SALES_ENABLED=true;
 window.TEAMHUB_COMPANY_SALE_REQUEST_REVIEW_ENABLED=location.search==="?on";
+window.TEAMHUB_COMPANY_SALE_REQUEST_LISTS_V2_ENABLED=location.search==="?lists-v2";
 window.calls=[];window.queueCalls=[];window.conflict=false;window.changed=false;
 window.choose=(c)=>{company=c==="south"?south:north;active={};window.dispatchEvent(new CustomEvent("teamhub:company-context-change",{detail:{enabled:true}}));};
 window.pauseRead=false;
@@ -42,6 +43,12 @@ const db={auth:{onAuthStateChange(fn){listener=fn;return {data:{subscription:{un
     records.set(c,"rejected");
     return {data:{company_id:c,request_id:r,updated_at:next,status:"rejected"}};
   }},
+  async rpc(name,args){
+    assertScope(window.TEAMHUB_COMPANY_SALE_REQUEST_LISTS_V2_ENABLED&&name==="get_company_manager_sale_request_queue_v2"&&
+      args.p_company_id===company&&args.p_month==="2026-12-01"&&args.p_status==="pending"&&args.p_page===0);
+    return {data:[{company_id:company,id:requestId(company),sale_date:rowDate,sale_type:null,
+      category_label:company===north?"North wholesale":null,amount:"120.40",status:"pending",employee_name:"Fixture for new lists"}]};
+  },
   from(name){
     assertScope(["company_sale_request_queue","monthly_company_sales_performance","monthly_employee_sales_performance"].includes(name));
     const where={};
@@ -78,6 +85,11 @@ try{
  await page.goto(origin+"/?off");
  await queue.getByText("North worker").waitFor();assert.equal(await queue.getByRole("button",{name:"Review request"}).count(),0);
  assert.equal(await page.evaluate(()=>calls.length),0);
+ await page.goto(origin+"/?lists-v2");
+ await queue.getByText("North wholesale").waitFor();assert.equal(await queue.getByText("Triple Zero").count(),0);
+ await page.evaluate(()=>choose("south"));await queue.getByText("No category").waitFor();
+ assert.equal(await queue.getByText("North wholesale").count(),0);
+ assert.equal(await queue.getByRole("button",{name:"Review request"}).count(),0);
  await page.goto(origin+"/?on");await queue.getByText("North worker").waitFor();
  await page.evaluate(()=>{window.pauseRead=true;});
  await open();await page.waitForFunction(()=>typeof window.releaseRead==="function");
@@ -101,5 +113,5 @@ try{
  const writes=await page.evaluate(()=>calls.filter(x=>x.action==="reject"));
  assert.equal(writes.length,2);assert.equal(writes[0].comment,"Fixture reason");
  assert.equal(writes[0].request_id,writes[1].request_id);assert.deepEqual(errors,[]);
- console.log("Chromium: exact manager queue branch, default-off, dated/amount review, stale company and session, explicit reject, conflict, and confirmed refresh.");
+ console.log("Chromium: legacy and v2 manager queue, custom/no category, default-off, dated/amount review, stale company and session, explicit reject, conflict, and confirmed refresh.");
 }finally{await browser.close();}

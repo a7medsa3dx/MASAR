@@ -1,0 +1,73 @@
+-- DRAFT ONLY, no client grants, replaces neither old list, no writes.
+-- Requires the identity draft and the exact reviewed company catalog.
+begin;
+create view private.company_sale_request_list_projection_v2
+with (security_invoker=true)
+as
+select r.company_id,r.employee_id,r.id,r.sale_date,
+ case when r.application_type_id is null then r.sale_type::text else null::text end as sale_type,
+ case when r.application_type_id is not null then t.label else null::text end as category_label,
+ r.status::text as status,r.amount
+from public.employee_sale_requests r
+left join private.company_sale_types t on t.company_id=r.company_id and t.id=r.company_sale_type_id
+where r.status in ('pending','recorded','rejected')
+ and r.sale_date between date '1900-01-01' and date '9999-12-31'
+ and (
+   (r.application_type_id is null and r.company_sale_type_id is null and r.sale_type in ('plus','triple_zero'))
+   or (r.application_type_id is not null and r.sale_type is null
+      and (r.company_sale_type_id is null or
+        (t.id is not null and pg_catalog.char_length(t.label) between 1 and 120)))
+ );
+revoke all on private.company_sale_request_list_projection_v2 from public,anon,authenticated,service_role;
+
+create function public.get_company_employee_sale_request_history_v2(p_company_id uuid,p_page integer)
+returns table(company_id uuid,employee_id uuid,request_id text,sale_date date,sale_type text,category_label text,status text)
+language plpgsql stable security definer set search_path='' set row_security=off as $fn$
+declare actor uuid := (select auth.uid());
+begin
+ if p_page is null or p_page not between 0 and 999 then raise invalid_parameter_value; end if;
+ if actor is null or p_company_id is null or (select auth.jwt()->>'is_anonymous') is distinct from 'false'
+  or not exists(select 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id and c.status='active'
+    join public.profiles caller on caller.id=m.user_id and caller.active is true and caller.account_status='active'
+    join public.company_enabled_modules s on s.company_id=m.company_id and s.module_key='sales' and s.enabled
+    where m.company_id=p_company_id and m.user_id=actor and m.role='member' and m.status='active')
+ then raise insufficient_privilege using message='Company sale list unavailable'; end if;
+ return query select v.company_id,v.employee_id,v.id::text,v.sale_date,v.sale_type,v.category_label,v.status
+  from private.company_sale_request_list_projection_v2 v
+  where v.company_id=p_company_id and v.employee_id=actor
+  order by v.sale_date desc,v.id desc limit 26 offset p_page*25;
+end;
+$fn$;
+
+create function public.get_company_manager_sale_request_queue_v2(p_company_id uuid,p_month date,p_status text,p_page integer)
+returns table(company_id uuid,id uuid,sale_date date,sale_type text,category_label text,amount text,status text,employee_name text)
+language plpgsql stable security definer set search_path='' set row_security=off as $fn$
+declare actor uuid := (select auth.uid());
+begin
+ if p_page is null or p_page not between 0 and 999 or p_status is null or p_status not in ('pending','recorded','rejected')
+    or p_month is null or not pg_catalog.isfinite(p_month) or p_month not between date '1900-01-01' and date '9999-12-01'
+    or extract(day from p_month)<>1 then raise invalid_parameter_value; end if;
+ if actor is null or p_company_id is null or (select auth.jwt()->>'is_anonymous') is distinct from 'false'
+  or not exists(select 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id and c.status='active'
+    join public.profiles caller on caller.id=m.user_id and caller.active is true and caller.account_status='active'
+    join public.company_enabled_modules s on s.company_id=m.company_id and s.module_key='sales' and s.enabled
+    where m.company_id=p_company_id and m.user_id=actor and m.role in ('owner','admin') and m.status='active')
+ then raise insufficient_privilege using message='Company sale list unavailable'; end if;
+ return query select v.company_id,v.id,v.sale_date,v.sale_type,v.category_label,v.amount::text,v.status,
+  coalesce(target.display_name,p.full_name)::text
+  from private.company_sale_request_list_projection_v2 v
+  join public.company_memberships target on target.company_id=v.company_id and target.user_id=v.employee_id
+    and target.role='member' and target.status in ('active','suspended')
+  join public.profiles p on p.id=target.user_id and p.active is true and p.account_status='active'
+  where v.company_id=p_company_id and v.status=p_status
+    and v.sale_date>=p_month and v.sale_date<p_month+interval '1 month'
+    and v.amount between 0.01 and 999999999999.99 and v.amount=pg_catalog.round(v.amount,2)
+  order by v.sale_date desc,v.id desc limit 41 offset p_page*40;
+end;
+$fn$;
+revoke all on function public.get_company_employee_sale_request_history_v2(uuid,integer),
+ public.get_company_manager_sale_request_queue_v2(uuid,date,text,integer)
+ from public,anon,authenticated,service_role;
+commit;

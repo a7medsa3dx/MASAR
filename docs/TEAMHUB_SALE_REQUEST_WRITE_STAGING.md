@@ -140,8 +140,8 @@ explicit standalone `TENANT_COMPANY_SALE_REQUEST_REVIEW_ENABLED=true`
 flag and the exact verified isolated origin. It derives the actor from Auth
 and requires verified MFA when enrolled. A failed or unconfirmed decision
 is not retried automatically. Test-only fixtures invoke the exact SQL;
-they don't enable the Edge Function or install real app grants, and there
-isn't yet a button connected to it.
+they don't enable the Edge Function or install real app grants. The
+manager queue has a separate default-off review/confirm button.
 
 ### Pending insert compatibility gate
 
@@ -201,3 +201,16 @@ records one pending request and the private receipt. No customer, sale,
 execution, approval, notification, or commission is created. It must stay
 off until the scoped lists support these UUID-bearing rows and the complete
 isolated app exercise passes.
+
+
+The default-off `TEAMHUB_COMPANY_SALE_REQUEST_LISTS_V2_ENABLED` routes
+the existing employee history and manager queue to parallel read models.
+The two new SQL routines are ungranted. Their minimal company-scoped
+projection retains the legacy Plus/Triple Zero label for old rows,
+shows a company category when selected, or shows “No category”.
+The category comes from the exact company/category pair, including retired
+categories for history; it does not look up contacts or a global offer.
+The employee sees only their own date/classification/status; the manager
+keeps the existing authorised entries and request amount. Scope or read
+failure never falls back to a legacy query in v2. This changes neither
+submitted data nor the existing read routes when the flag is off.

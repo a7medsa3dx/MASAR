@@ -9701,9 +9701,11 @@ async function mountCompanySalesPerformance() {
       queueFeedback.textContent=keep?tr("جارٍ تحديث طلبات البيع…","Refreshing sale requests…"):
         tr("جارٍ تحميل طلبات البيع…","Loading sale requests…");
       try {
-        const {loadCompanySaleRequestQueue}=await import("./platform/company-sale-request-queue-client.mjs");
+        const [{loadCompanySaleRequestQueue},{companySaleRequestTypeLabel}]=await Promise.all([
+          import("./platform/company-sale-request-queue-client.mjs"),import("./platform/company-sale-request-type.mjs")]);
         if (!current()) return;
-        const data=await loadCompanySaleRequestQueue({supabase:db,contextProvider:provider,month:appliedMonth,status,page});
+        const data=await loadCompanySaleRequestQueue({supabase:db,contextProvider:provider,month:appliedMonth,status,page,
+          includeCompanyTypes:window.TEAMHUB_COMPANY_SALE_REQUEST_LISTS_V2_ENABLED===true});
         if (!current()) return;
         if (!data?.isCurrent()) {
           lastQueue=null;queueBox.replaceChildren();queueFeedback.textContent='';
@@ -9724,7 +9726,7 @@ async function mountCompanySalesPerformance() {
           for (const item of data.rows) {
             const row=body.insertRow();
             for (const value of [item.employee_name||"—",item.sale_date,
-                item.sale_type==="plus"?"Plus":"Triple Zero",money(item.amount),statuses[item.status]]) {
+                companySaleRequestTypeLabel(item.sale_type,item.category_label??null,tr),money(item.amount),statuses[item.status]]) {
               row.insertCell().textContent=value;
             }
             if (review && status==="pending") {

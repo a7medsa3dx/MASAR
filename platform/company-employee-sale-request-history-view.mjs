@@ -3,11 +3,12 @@ import {
   loadEmployeeSaleRequestHistory,
 } from "./company-employee-sale-request-history-client.mjs";
 
+import {companySaleRequestTypeLabel} from "./company-sale-request-type.mjs";
+
 const CONTEXT_EVENT = "teamhub:company-context-change";
 const LABELS = {
   pending: ["معلّق", "Pending"], recorded: ["اتسجّل", "Recorded"], rejected: ["مرفوض", "Rejected"],
 };
-const TYPES = {plus: "Plus", triple_zero: "Triple Zero"};
 
 export function installEmployeeSaleRequestHistory({
   windowRef = globalThis.window, provider, supabase,
@@ -61,12 +62,13 @@ export function installEmployeeSaleRequestHistory({
     status.textContent = tr("جارٍ تحميل طلباتك…", "Loading your sale requests…");
     reload.disabled = true;
     try {
-      const result = await loadEmployeeSaleRequestHistory({supabase, scope: activeScope, page: target, current});
+      const result = await loadEmployeeSaleRequestHistory({supabase, scope: activeScope, page: target, current,
+        includeCompanyTypes:windowRef.TEAMHUB_COMPANY_SALE_REQUEST_LISTS_V2_ENABLED===true});
       if (!current() || !result) return;
       page = result.page;
       for (const item of result.items) {
         const line = el("li");
-        line.textContent = item.date + " · " + TYPES[item.type] + " · " + tr(...LABELS[item.status]);
+        line.textContent = item.date + " · " + companySaleRequestTypeLabel(item.type,item.categoryLabel??null,tr) + " · " + tr(...LABELS[item.status]);
         list.append(line);
       }
       status.textContent = result.items.length ? "" : tr("لا توجد طلبات بيع في الصفحة دي.", "No sale requests on this page.");
