@@ -1,0 +1,50 @@
+name: Isolated native Auth and PostgREST
+on:
+  workflow_dispatch:
+  push:
+    branches: [naghm/continuous-development]
+    paths: ['.github/workflows/isolated-native-auth.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated dependencies
+        run: npm install --prefix "$RUNNER_TEMP/native" --no-audit --no-fund embedded-postgres@17.12.0-beta.19 pg@8.16.3 @supabase/supabase-js@2.120.0 jpeg-js@0.4.4
+      - name: Fetch and verify official release archives
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/native/postgrest" "$RUNNER_TEMP/native/auth"
+          fetch_verified() {
+            local repo="$1" tag="$2" digest="$3" dest="$4" url
+            url=$(gh api "repos/$repo/releases/tags/$tag" | jq -er --arg digest "sha256:$digest" '.assets[] | select(.digest == $digest) | .browser_download_url' | head -n 1)
+            test -n "$url"
+            curl --fail --location --retry 2 "$url" -o "$dest/archive"
+            echo "$digest  $dest/archive" | sha256sum -c -
+            tar -xf "$dest/archive" -C "$dest"
+          }
+          fetch_verified PostgREST/postgrest v14.10 7b8ae9d2beebcc96625dd139ea9a400ff8900f489203bd20f1696a39e5da29a5 "$RUNNER_TEMP/native/postgrest"
+          fetch_verified supabase/auth v2.185.0 17480f9fbe0edd7b8819aa7422815ed1428aaf97a26fcbb0ff128cbcf93ca874 "$RUNNER_TEMP/native/auth"
+      - name: Run disposable Auth and PostgREST acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TEAMHUB_TEST_EMBEDDED_POSTGRES_MODULE="$RUNNER_TEMP/native/node_modules/embedded-postgres/dist/index.js"
+          export TEAMHUB_TEST_PG_MODULE="$RUNNER_TEMP/native/node_modules/pg/lib/index.js"
+          export TEAMHUB_TEST_POSTGREST_BINARY="$(find "$RUNNER_TEMP/native/postgrest" -type f -name postgrest -print -quit)"
+          export TEAMHUB_TEST_GOTRUE_BINARY="$(find "$RUNNER_TEMP/native/auth" -type f -name auth -print -quit)"
+          test -x "$TEAMHUB_TEST_POSTGREST_BINARY"
+          test -x "$TEAMHUB_TEST_GOTRUE_BINARY"
+          export TEAMHUB_TEST_SUPABASE_SDK_MODULE="$RUNNER_TEMP/native/node_modules/@supabase/supabase-js/dist/index.mjs"
+          export TEAMHUB_TEST_JPEG_JS_MODULE="$RUNNER_TEMP/native/node_modules/jpeg-js/index.js"
+          export TEAMHUB_TEST_PERSONAL_CONFIRMATION=1
+          node scripts/check-operational-postgres-isolated.mjs
