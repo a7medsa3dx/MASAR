@@ -66,6 +66,35 @@ export function assertLocalCandidate({cwd,base,candidate}) {
   return {base,candidate,commits_ahead:commitsAhead};
 }
 
+// A parent suite can exit successfully while skipping an optional child fixture.
+const targetProof = Object.freeze({
+  mobile_review_and_confirmation: "Target confirmation UI: no save before review, verified scoped receipt, optional employee review, conflict and uncertain replies require fresh read, stale save never updates another company.",
+  native_reviewed_save: "Real local user bearer target save: one concurrent reviewed write, stale and closed denied, exact cents, and no cross-company changes.",
+  native_private_audit_and_rollback: "Private target audit: one entry per real change, no rewrite, no grants; audit failure rolls back the target.",
+  native_targets_only_and_no_legacy_writes: "Reviewed monthly targets: Targets-only company, exactly one concurrent update, stale and closed months denied, employee eligibility, no legacy or grants.",
+});
+
+export function targetFixtureEvidence(staff,native=null) {
+  const prove=(execution,line)=>{
+    if(execution===null)return "not_requested";
+    const lines=(execution.stdout??"").split(/\r?\n/);
+    return execution.status===0&&lines.includes(line)?"pass":"not_confirmed";
+  };
+  return {
+    mobile_review_and_confirmation:prove(staff,targetProof.mobile_review_and_confirmation),
+    native_reviewed_save:prove(native,targetProof.native_reviewed_save),
+    native_private_audit_and_rollback:prove(native,targetProof.native_private_audit_and_rollback),
+    native_targets_only_and_no_legacy_writes:prove(native,targetProof.native_targets_only_and_no_legacy_writes),
+    scope:"local_fixtures_only",
+  };
+}
+
+function echoFixtureOutput(execution){
+  process.stderr.write(execution.stdout??"");
+  process.stderr.write(execution.stderr??"");
+  if(execution.error)console.error(execution.error.message);
+}
+
 function run(base,candidate) {
   const pinned=assertLocalCandidate({cwd:root,base,candidate});
   const tests=readdirSync(new URL("../tests/",import.meta.url))
@@ -81,34 +110,45 @@ function run(base,candidate) {
       hosted_auth_rls_storage:"not_verified",
       employee_sale_writer_matching_schema_and_behavior:"not_verified",
       tenant_attendance_calendar_hosted:"not_verified",
+      monthly_target_hosted_schema_defaults_precision_and_legacy_triggers:"not_verified",
+      monthly_target_browser_and_api_activation:"not_attempted",
+      monthly_target_all_enabled_writers_use_reviewed_gateway:"not_verified",
       existing_overnight_shifts_at_cutover:"not_verified",
       tenant_attendance_manager_notifications:"not_enabled",
       production_rollout:"not_attempted",
     },
     merge_or_release_ready:false};
 
+  let staffExecution,nativeExecution=null;
   for(const [key,args] of checks){
     console.error("\nLocal candidate check: "+key);
     const execution=spawnSync(process.execPath,key==="node"?[...args,...tests]:args,{
-      cwd:root,env,stdio:["ignore",2,2],timeout:key==="staff"?600000:120000,killSignal:"SIGKILL",
+      cwd:root,env,stdio:key==="staff"?["ignore","pipe","pipe"]:["ignore",2,2],
+      encoding:"utf8",maxBuffer:8*1024*1024,timeout:key==="staff"?600000:120000,killSignal:"SIGKILL",
     });
+    if(key==="staff"){staffExecution=execution;echoFixtureOutput(execution);}
     evidence.suites[key]=execution.status===0?"pass":"fail";
   }
   if(nativeEnv){
     console.error("\nLocal candidate check: native disposable Auth + PostgREST");
-    const execution=spawnSync(process.execPath,["scripts/check-operational-postgres-isolated.mjs"],{
-      cwd:root,env:nativeEnv,stdio:["ignore",2,2],timeout:180000,killSignal:"SIGKILL",
+    nativeExecution=spawnSync(process.execPath,["scripts/check-operational-postgres-isolated.mjs"],{
+      cwd:root,env:nativeEnv,stdio:["ignore","pipe","pipe"],encoding:"utf8",
+      maxBuffer:8*1024*1024,timeout:180000,killSignal:"SIGKILL",
     });
-    evidence.suites.native_auth_postgrest=execution.status===0?"pass":"fail";
+    echoFixtureOutput(nativeExecution);
+    evidence.suites.native_auth_postgrest=nativeExecution.status===0?"pass":"fail";
   }else evidence.suites.native_auth_postgrest="not_requested";
   evidence.attendance_calendar_evidence={
     browser_employee_manager_and_history:evidence.suites.staff==="pass"?"pass":"not_confirmed",
     native_employee_edge:evidence.suites.native_auth_postgrest,
     scope:"local_fixtures_only",
   };
+  evidence.monthly_target_evidence=targetFixtureEvidence(staffExecution,nativeExecution);
+  const missingTargetEvidence=Object.values(evidence.monthly_target_evidence).includes("not_confirmed");
+  if(missingTargetEvidence)console.error("Required fixture evidence for monthly targets was not confirmed.");
   assertLocalCandidate({cwd:root,base,candidate});
   console.log(JSON.stringify(evidence,null,2));
-  if(Object.values(evidence.suites).includes("fail"))process.exitCode=1;
+  if(missingTargetEvidence||Object.values(evidence.suites).includes("fail"))process.exitCode=1;
 }
 
 if(process.argv[1]===fileURLToPath(import.meta.url)){

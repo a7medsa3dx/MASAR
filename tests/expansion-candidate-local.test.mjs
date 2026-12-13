@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { assertLocalCandidate,localExpansionNativeEnv } from "../scripts/check-expansion-candidate-local.mjs";
+import { assertLocalCandidate,localExpansionNativeEnv,targetFixtureEvidence } from "../scripts/check-expansion-candidate-local.mjs";
 
 function fixture(t) {
   const cwd=mkdtempSync(join(tmpdir(),"th-expansion-test-"));
@@ -49,4 +49,22 @@ test("native acceptance is explicit and fails closed without absolute fixture bi
   assert.deepEqual(localExpansionNativeEnv(src),{...local,PATH:"/usr/bin",TEAMHUB_TEST_PERSONAL_CONFIRMATION:"1"});
   for(const value of [undefined,"https://remote.invalid","./relative","/this-fixture-does-not-exist"])
     assert.throws(()=>localExpansionNativeEnv({...src,TEAMHUB_TEST_GOTRUE_BINARY:value}),/TEAMHUB_TEST_GOTRUE_BINARY/);
+});
+
+
+test("target checkpoint requires the exact child proof, not a green parent alone",()=>{
+  const mobile="Target confirmation UI: no save before review, verified scoped receipt, optional employee review, conflict and uncertain replies require fresh read, stale save never updates another company.";
+  const audit="Private target audit: one entry per real change, no rewrite, no grants; audit failure rolls back the target.";
+  assert.deepEqual(targetFixtureEvidence({status:0,stdout:mobile+"\r\n"}),{
+    mobile_review_and_confirmation:"pass",
+    native_reviewed_save:"not_requested",
+    native_private_audit_and_rollback:"not_requested",
+    native_targets_only_and_no_legacy_writes:"not_requested",
+    scope:"local_fixtures_only",
+  });
+  const mixed=targetFixtureEvidence({status:1,stdout:mobile},{status:0,stdout:audit});
+  assert.equal(mixed.mobile_review_and_confirmation,"not_confirmed");
+  assert.equal(mixed.native_private_audit_and_rollback,"pass");
+  assert.equal(mixed.native_reviewed_save,"not_confirmed");
+  assert.equal(targetFixtureEvidence({status:0,stdout:"SKIPPED: "+mobile}).mobile_review_and_confirmation,"not_confirmed");
 });
