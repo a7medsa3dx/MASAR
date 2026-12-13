@@ -76,6 +76,7 @@ const companies=[
 const campaigns=companies.map((_,i)=>"00000000-0000-4000-8000-0000000002"+String(i+1).padStart(2,"0"));
 const firstReportId="00000000-0000-4000-8000-000000000042";
 const reportEditCalls=[];let reportRevision=0,forceEditConflict=true;
+const reportModules=new Map(),reportModuleReads=[],reportCatalogReads=[];let holdReportModule=false,releaseReportModule=()=>{},onReportModuleHeld=()=>{};
 const firstReportCalls=[];let firstReportMode=false,submittedFirstReport=null,reportUnconfirmed=linkedReportFixture;
 const profile={id:employee,full_name:"Synthetic employee",username:"fixture",employee_code:"TEST001",
   role:"owner",job_title:"Test only",active:true,avatar_url:null};
@@ -312,6 +313,7 @@ try{
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       const body=JSON.parse(Buffer.concat(chunks).toString());
       if(body.action==="catalog"){
+        reportCatalogReads.push(body.company_id);
         const valid=firstReportMode&&linkedReportFixture&&auth==="Bearer "+token&&method==="POST";
         if(!valid)return reply(403,{code:"FIXTURE_SCOPE_MISMATCH"});
         const scope=body.company_id,labels=scope===companies[0].id?[{id:"1",label:"North Application"}]:
@@ -621,6 +623,20 @@ try{
       const rows=(items)=>reply(200,(req.headers.accept??"").includes("vnd.pgrst.object")?items[0]??null:items);
       const scope=q.get("company_id")?.replace(/^eq\./,"");
       const company=companies.find(row=>row.id===scope);
+      if(table==="company_enabled_modules"&&initialReportFixture){
+        if(!company||method!=="GET"||auth!=="Bearer "+token||q.get("module_key")!=="eq.reports"||q.get("limit")!=="2")
+          return reply(400,{message:"Report settings fixture mismatch"});
+        reportModuleReads.push(scope);
+        if(holdReportModule&&company===companies[1]){
+          holdReportModule=false;
+          await new Promise(resolve=>{releaseReportModule=resolve;onReportModuleHeld();});
+          return rows([{company_id:scope,module_key:"reports",enabled:true}]);
+        }
+        const mode=reportModules.get(scope)??"on";
+        if(mode==="error")return reply(503,{message:"Disconnected"});
+        if(mode==="missing")return rows([]);
+        return rows([{company_id:mode==="wrong"?companies.find(row=>row.id!==scope).id:scope,module_key:"reports",enabled:mode!=="off"}]);
+      }
       if(staffScenario&&["company_custom_departments","company_custom_department_fields"].includes(table)){
         const offset=Number(q.get("offset")??0),limit=Number(q.get("limit")??31);
         const section=q.get("section_id")?.replace(/^eq\./,"");
@@ -1384,6 +1400,34 @@ try{
     }
     await choose(companies[1].name);
     await box.getByText("No report submitted today.").waitFor();
+    const south=companies[1].id;
+    const offText="Reporting is turned off for this company.";
+    const unknownText="Could not verify reporting is enabled.";
+    const refreshEditor=first.locator("[data-refresh-initial-report]");
+    const sendEditor=first.locator("[data-confirm-initial-report]");
+    reportModules.set(south,"off");
+    await first.locator("summary").click();
+    await first.getByRole("status").filter({hasText:offText}).waitFor();
+    await sendEditor.waitFor({state:"hidden"});
+    await box.getByText("No report submitted today.").waitFor();
+    assert.equal(firstReportCalls.length,0);
+    for(const [mode,hint] of [["missing",offText],["wrong",unknownText],["error",unknownText]]){
+      reportModules.set(south,mode);
+      await refreshEditor.click();
+      await first.getByRole("status").filter({hasText:hint}).waitFor();
+      await sendEditor.waitFor({state:"hidden"});
+    }
+    const held=new Promise(resolve=>{onReportModuleHeld=resolve;});
+    holdReportModule=true;
+    await refreshEditor.click();await held;
+    await choose(companies[0].name);
+    await choose(companies[1].name);
+    const late=page.waitForResponse(r=>r.url().includes("/rest/v1/company_enabled_modules")&&r.status()===200);
+    releaseReportModule();await late;
+    await sendEditor.waitFor({state:"hidden"});
+    assert.equal(await first.getByLabel("Notes",{exact:true}).inputValue(),"");
+    assert.equal(reportCatalogReads.includes(south),false);
+    reportModules.delete(south);
     await first.locator("summary").click();
     await first.getByText(/Campaign: Fixture South campaign/).waitFor();
     const unsent=first.locator('[data-report-count="interested"]');
@@ -1441,11 +1485,22 @@ try{
       total_messages:linkedReportFixture?7:6,interested:3,no_reply:2,not_interested:1,with_them:linkedReportFixture?1:0,
       notes:"Fixture first report note",...(linkedReportFixture?{customers:[{phone:"01000000001",whatsapp_username:null,is_foreign:false,
         notes:null,apps:[{application_type_id:"2",amount:25.5}]}]}:{})};
+    assert.ok(reportModuleReads.every(id=>companies.some(c=>c.id===id)));
     assert.deepEqual(firstReportCalls,linkedReportFixture?[expected,expected]:[expected]);
     await send.waitFor({state:"hidden"});
     if(editReportFixture){
       const refresh=first.locator("[data-refresh-initial-report]");
       const locked=first.locator("[data-report-locked-customer-count]");
+      await refresh.click();await locked.filter({hasText:/1$/}).waitFor();
+      reportModules.set(south,"off");
+      page.once("dialog",d=>d.accept());await send.click();
+      await first.getByRole("status").filter({hasText:offText}).waitFor();
+      await send.waitFor({state:"hidden"});
+      await box.getByText("Fixture first report note",{exact:true}).waitFor();
+      assert.equal(reportEditCalls.length,0);
+      reportModules.delete(south);
+      console.log("Report editor module gate: missing, disabled, error, foreign row, late workspace reply and disable before edit all stay read only.");
+
       await refresh.click();await locked.filter({hasText:/1$/}).waitFor();
       await linkedRows.waitFor({state:"hidden"});
       const field=first.locator('[data-report-count="interested"]');

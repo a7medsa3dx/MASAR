@@ -111,13 +111,45 @@ export function installCompanyEmployeeInitialReport({windowRef=globalThis.window
       typeof session.access_token!=="string"||!session.access_token)throw new Error("Verify employee session.");
     return session.access_token;
   }
+  async function reportModule(still,captured,token){
+    const snapshot=provider.getSnapshot(), selected=snapshot.company?.active;
+    const company=selected?.company, actor=selected?.actor;
+    if(!still()||!token||snapshot.authStatus!=="authenticated"||company?.id!==captured.companyId||
+      actor?.user_id!==captured.employeeId||actor.company_id!==captured.companyId||actor.role!=="member"||
+      typeof company.slug!=="string"||!company.slug.trim())return null;
+    // Match the locked SQL rule for the explicitly verified legacy workspace.
+    if(company.slug==="el-lithy-group")return true;
+    try{
+      const {data,error}=await supabase.from("company_enabled_modules").select("company_id,module_key,enabled")
+        .eq("company_id",captured.companyId).eq("module_key","reports").limit(2);
+      if(!still()||provider.getSnapshot().company?.active!==selected||
+        await session(still,captured.employeeId)!==token||!still())return null;
+      if(error||!Array.isArray(data)||data.length>1)return null;
+      if(!data.length)return false;
+      const row=data[0];
+      return row?.company_id===captured.companyId&&row.module_key==="reports"&&typeof row.enabled==="boolean"
+        ?row.enabled:null;
+    }catch{return null;}
+  }
+  function showModuleBlocked(enabled){
+    unsentCounts=null;clear();
+    status.textContent=enabled===false?
+      tr("التقارير مقفولة في الشركة دي. تقدر تشوف التقارير القديمة.","Reporting is turned off for this company. You can still view past reports."):
+      tr("مقدرناش نتأكد إن التقارير مفعّلة. حدّث التقرير وحاول تاني.","Could not verify reporting is enabled. Refresh and try again.");
+  }
   async function load(notice=""){
     if(!current(revision)||busy)return;
     clear();const ticket=revision,captured=scope,date=day();
     const still=()=>current(ticket)&&scope===captured&&day()===date;
     busy=true;refresh.disabled=true;status.textContent=tr("جارٍ مراجعة تقرير اليوم…","Checking today’s report…");
     try{
-      if(!await session(still,captured.employeeId)||!still())return;
+      const token=await session(still,captured.employeeId);
+      if(!token||!still())return;
+      if(!notice){
+        const permitted=await reportModule(still,captured,token);
+        if(!still())return;
+        if(permitted!==true){showModuleBlocked(permitted);return;}
+      }
       const info=await loadCompanyEmployeeReports({supabase,contextProvider:provider,employeeId:captured.employeeId,today:date});
       if(!still()||!info?.isCurrent()||!await session(still,captured.employeeId)||!still())return;
       if(unsentCounts?.date!==date)unsentCounts=null;
@@ -193,6 +225,9 @@ export function installCompanyEmployeeInitialReport({windowRef=globalThis.window
     try{
       const token=await session(still,captured.employeeId);
       if(!token||!still())return;
+      const permitted=await reportModule(still,captured,token);
+      if(!still())return;
+      if(permitted!==true){showModuleBlocked(permitted);return;}
       const options={supabase,scope:captured,current:still,token};
       const receipt=editable?await updateCompanySameDayEdit({...options,date:chosen.date,opened:editable,counts:report,notes:report.notes}):
         await submitCompanyInitialReport({...options,report});
