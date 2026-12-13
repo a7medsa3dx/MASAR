@@ -369,3 +369,22 @@ Reconcile blockers separately and rerun close to cutover when new writes are
 paused through the approved maintenance procedure; a passing snapshot does not
 authorize activation, verify app/host timezone parity, or prove overnight or
 DST transition behavior.
+
+#### Attendance start writer metadata
+
+`supabase/checks/company_attendance_start_schema_preflight.sql` is a
+read-only operator inventory for isolated Staging. It reads no attendance
+rows. It checks the already-used office/offsite insert columns, generated
+ID, immediate full company/employee/day uniqueness, older unscoped indexes,
+unknown insert hooks/rules and direct signed-in INSERT privileges. Run the
+calendar preflight separately to find existing open shifts. Even a
+clear shape is not a safe-to-write result: column defaults and constraints,
+ordinary and scheduled legacy writers, policies and any deduction/alert
+triggers must be verified against the isolated schema.
+
+In this checkout both office and offsite starts still use the separate
+scoped Edge check then a direct insert; GPS, schedule, leave and authorization
+precede it, and deductions follow it. The locally rehearsed identity/default
+shape does not establish the production table or trigger definitions. No
+serialized writer is installed, and no payroll, leave, checkout or legacy
+path is changed by this check.
