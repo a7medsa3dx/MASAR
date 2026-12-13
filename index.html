@@ -15568,13 +15568,22 @@ async function renderCompanyWorkSchedule() {
     add(card, "p", copy("دي مواعيد الشركة الافتراضية. المواعيد الفردية ممكن تختلف.",
       "These are the company defaults. Individual shifts can differ."));
     const list = add(card, "dl", "");
+    const displayedValues = [];
     for (const [ar, en, value] of [
       ["بداية الشغل", "Work starts", schedule.start], ["نهاية الشغل", "Work ends", schedule.end],
       ["المنطقة الزمنية", "Time zone", schedule.zone], ["فترة السماح بالدقايق", "Grace period (minutes)", schedule.grace],
       ["الاستراحة بالدقايق", "Break (minutes)", schedule.rest]
     ]) {
       add(list, "dt", copy(ar, en));
-      add(list, "dd", value ?? copy("غير متاح", "Not available"));
+      displayedValues.push(add(list, "dd", value ?? copy("غير متاح", "Not available")));
+    }
+    if (window.TEAMHUB_COMPANY_WORK_SCHEDULE_EDITOR_ENABLED === true) {
+      const { mountCompanyWorkScheduleEditor } = await import("./platform/company-work-schedule-editor.mjs");
+      if (!current()) return;
+      mountCompanyWorkScheduleEditor({host:card,provider,supabase:db,userId,copy,
+        isCurrent:()=>current() && window.TEAMHUB_COMPANY_WORK_SCHEDULE_EDITOR_ENABLED === true,
+        onSaved(start,end){displayedValues[0].textContent=start;displayedValues[1].textContent=end;}
+      });
     }
     if (current()) section.replaceChildren(card);
   } catch {

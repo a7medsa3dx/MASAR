@@ -32,12 +32,14 @@ const staticPreview=async(req,res)=>{
       if(html.split(marker).length!==2)throw new Error("Company bootstrap test anchor missing");
       // Enable only in this temporary, loopback-served browser fixture.
       file=html.replace(marker,
-        "window.TEAMHUB_COMPANY_OFFSITE_ATTENDANCE_ENABLED = true; window.TEAMHUB_EMPLOYEE_REPORT_COMPANY_SELECTOR_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_CUSTOMERS_ENABLED = true; window.TEAMHUB_EMPLOYEE_PENDING_ASSIGNMENTS_ENABLED = true; window.TEAMHUB_PRIVATE_EMPLOYEE_RATINGS_ENABLED = true; "+(attendanceWorkDateFixture?"window.TEAMHUB_COMPANY_ATTENDANCE_WORK_DATE_ENABLED = true; ":"")+(platformRegistryFixture?"window.TEAMHUB_PLATFORM_REGISTRY_ENABLED = true; ":"")+(leadDashboardFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED = true; ":"")+(leadAttendanceFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_ATTENDANCE_ENABLED = true; ":"")+(notebookFixture?"window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; ":"")+(firstInviteFixture?"window.TEAMHUB_FIRST_COMPANY_INVITE_SIGNIN_ENABLED = true; ":"")+(inviteLinkFixture?"window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED = true; ":"")+(saleAppsFixture?"window.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED = true; ":"")+(saleTermsFixture?"window.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED = true; ":"")+(saleCategoryFixture?"window.TEAMHUB_EMPLOYEE_SALE_CATEGORIES_ENABLED = true; ":"")+(employeeSalesFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_MONTHLY_SALES_ENABLED = true; ":"")+(assignmentReplyFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_ASSIGNMENT_RESPONSE_ENABLED = true; ":"")+(directCustomerFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_DIRECT_CUSTOMER_ENABLED = true; ":"")+(editReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_SAME_DAY_EDIT_ENABLED = true; ":"")+(linkedReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_LINKED_REPORT_ENABLED = true; ":"")+(initialReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_INITIAL_REPORT_ENABLED = true; ":"")+(badgeFixture?"window.TEAMHUB_EMPLOYEE_RATING_BADGE_PUBLICATION_ENABLED = true; ":"")+(leaveRequestFixture?"window.TEAMHUB_EMPLOYEE_LEAVE_REQUESTS_ENABLED = true; ":"")+marker.replace("false","true"));
+        (scheduleEditorFixture?"window.TEAMHUB_COMPANY_WORK_SCHEDULE_EDITOR_ENABLED = true; ":"")+"window.TEAMHUB_COMPANY_OFFSITE_ATTENDANCE_ENABLED = true; window.TEAMHUB_EMPLOYEE_REPORT_COMPANY_SELECTOR_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_CUSTOMERS_ENABLED = true; window.TEAMHUB_EMPLOYEE_PENDING_ASSIGNMENTS_ENABLED = true; window.TEAMHUB_PRIVATE_EMPLOYEE_RATINGS_ENABLED = true; "+(attendanceWorkDateFixture?"window.TEAMHUB_COMPANY_ATTENDANCE_WORK_DATE_ENABLED = true; ":"")+(platformRegistryFixture?"window.TEAMHUB_PLATFORM_REGISTRY_ENABLED = true; ":"")+(leadDashboardFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED = true; ":"")+(leadAttendanceFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_ATTENDANCE_ENABLED = true; ":"")+(notebookFixture?"window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; ":"")+(firstInviteFixture?"window.TEAMHUB_FIRST_COMPANY_INVITE_SIGNIN_ENABLED = true; ":"")+(inviteLinkFixture?"window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED = true; ":"")+(saleAppsFixture?"window.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED = true; ":"")+(saleTermsFixture?"window.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED = true; ":"")+(saleCategoryFixture?"window.TEAMHUB_EMPLOYEE_SALE_CATEGORIES_ENABLED = true; ":"")+(employeeSalesFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_MONTHLY_SALES_ENABLED = true; ":"")+(assignmentReplyFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_ASSIGNMENT_RESPONSE_ENABLED = true; ":"")+(directCustomerFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_DIRECT_CUSTOMER_ENABLED = true; ":"")+(editReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_SAME_DAY_EDIT_ENABLED = true; ":"")+(linkedReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_LINKED_REPORT_ENABLED = true; ":"")+(initialReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_INITIAL_REPORT_ENABLED = true; ":"")+(badgeFixture?"window.TEAMHUB_EMPLOYEE_RATING_BADGE_PUBLICATION_ENABLED = true; ":"")+(leaveRequestFixture?"window.TEAMHUB_EMPLOYEE_LEAVE_REQUESTS_ENABLED = true; ":"")+marker.replace("false","true"));
     }
     const mime={".mjs":"text/javascript",".html":"text/html; charset=utf-8",".png":"image/png",".ico":"image/x-icon"};
     res.writeHead(200,{"Content-Type":mime[extname(name)]??"application/octet-stream","Cache-Control":"no-store"}).end(file);
   }catch{res.writeHead(404).end();}
 };
+const scheduleEditorFixture=process.env.TEAMHUB_TEST_SCHEDULE_EDITOR==="1";
+const scheduleEditorCalls=[];
 const attendanceWorkDateFixture=process.env.TEAMHUB_TEST_ATTENDANCE_WORK_DATE==="1";
 const fixtureAttendanceDay=(companyId)=>attendanceWorkDateFixture ? (companyId===companies[0].id?"2031-01-01":"2031-01-02") : cairoDay;
 const platformRegistryFixture=process.env.TEAMHUB_TEST_PLATFORM_REGISTRY==="1";
@@ -444,9 +446,23 @@ try{
       if(!company)return reply(403,{code:"COMPANY_ACCESS_DENIED"});
       const role=leadScenario?company.role:(company.id===companies[0].id?northRole:staffScenario?"admin":"member");
       return reply(200,{success:true,actor:{user_id:employee,company_id:company.id,role,employee_code:company.employee_code},
-        company:{...company,role,job_title:company.id===companies[1].id?southTitle:company.job_title},company_settings:staffScenario?(company.id===companies[0].id?
+        company:{...company,slug:company===outsideStaffCompany?"fixture-outer":"fixture-"+company.id.slice(-2),role,job_title:company.id===companies[1].id?southTitle:company.job_title},company_settings:staffScenario?(company.id===companies[0].id?
         {work_start:"09:15:00",work_end:"18:45:00",timezone:"Africa/Cairo",grace_minutes:0,break_minutes:45,address:"Private North address"}:
         {work_start:"11:30:00",work_end:"20:00:00",timezone:"Europe/Paris",grace_minutes:15,break_minutes:0,address:"Private South address"}):{},available_companies:available});
+    }
+    if(url.pathname==="/functions/v1/admin-update-company-settings"){
+      const parts=[];for await(const chunk of req)parts.push(chunk);
+      const body=JSON.parse(Buffer.concat(parts).toString());
+      scheduleEditorCalls.push(body);
+      assert.ok(scheduleEditorFixture&&staffScenario);
+      assert.equal(auth,"Bearer "+token);
+      const north=body.company_id===companies[0].id;
+      assert.deepEqual(body.expected_work_schedule,north?
+        {work_start:"09:15:00",work_end:"18:45:00",timezone:"Africa/Cairo"}:
+        {work_start:"11:30:00",work_end:"20:00:00",timezone:"Europe/Paris"});
+      if(!north)return reply(409,{code:"COMPANY_WORK_SCHEDULE_STALE"});
+      return reply(200,{success:true,work_schedule:{company_id:body.company_id,
+        work_start:body.work_start+":00",work_end:body.work_end+":00",timezone:"Africa/Cairo"}});
     }
     if(staffScenario&&["/functions/v1/company-member-leave-settings","/functions/v1/company-leave-request-review"].includes(url.pathname)){
       const parts=[];for await(const chunk of req)parts.push(chunk);
@@ -1952,7 +1968,20 @@ try{
   await workSchedule.getByText("Fixture North",{exact:true}).waitFor();
   assert.deepEqual(await workSchedule.locator("dd").allTextContents(),["09:15","18:45","Africa/Cairo","0","45"]);
   assert.doesNotMatch(await workSchedule.textContent(),/Private North address|Fixture South/);
-  assert.equal(await workSchedule.locator("input,button,form").count(),0);
+  if(scheduleEditorFixture){
+    const editor=workSchedule.locator("[data-company-schedule-editor]");
+    await editor.getByLabel("New end").fill("07:00");
+    await editor.getByRole("button",{name:"Review hours"}).click();
+    await editor.getByRole("status").getByText("Choose a same-day end after the start.").waitFor();
+    await editor.getByLabel("New end").fill("24:00");
+    await editor.getByRole("button",{name:"Review hours"}).click();
+    await editor.getByRole("status").getByText(/Fixture North: 09:15:00/).waitFor();
+    assert.equal(scheduleEditorCalls.length,0);
+    await editor.getByRole("button",{name:"Confirm hours"}).click();
+    await editor.getByRole("status").getByText(/Hours saved/).waitFor();
+    assert.equal(scheduleEditorCalls.length,1);
+    assert.equal((await workSchedule.locator("dd").allTextContents())[1],"24:00");
+  }else assert.equal(await workSchedule.locator("input,button,form").count(),0);
   await switcher.locator("summary").click();
   await switcher.getByText(companies[0].name,{exact:true}).waitFor();
   assert.equal(await switcher.getByRole("button",{name:outsideStaffCompany.name}).count(),0);
@@ -1996,6 +2025,18 @@ try{
   await workSchedule.getByText("Fixture South",{exact:true}).waitFor();
   assert.deepEqual(await workSchedule.locator("dd").allTextContents(),["11:30","20:00","Europe/Paris","15","0"]);
   assert.doesNotMatch(await workSchedule.textContent(),/Private South address|Fixture North/);
+  if(scheduleEditorFixture){
+    const editor=workSchedule.locator("[data-company-schedule-editor]");
+    await editor.getByLabel("New start").fill("12:00");
+    await editor.getByRole("button",{name:"Review hours"}).click();
+    await editor.getByRole("button",{name:"Confirm hours"}).click();
+    await editor.getByRole("status").getByText(/Save not confirmed/).waitFor();
+    assert.equal(await editor.getByRole("button",{name:"Review hours"}).isDisabled(),true);
+    assert.equal(scheduleEditorCalls.length,2);
+    assert.equal((await workSchedule.locator("dd").allTextContents())[0],"11:30");
+    console.log("Owner work-schedule browser: reviewed exact hours, explicit midnight end, company separation and stale-save lock.");
+  }
+
   releaseManagerDetail();
   await reportNav.evaluate(button=>button.click());
   await managerReports.getByText("Fixture South daily campaign",{exact:true}).waitFor();

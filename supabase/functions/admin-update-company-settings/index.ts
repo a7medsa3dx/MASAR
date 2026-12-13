@@ -3,6 +3,8 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 import { readLimitedRequestBody } from "../_shared/read-limited-request-body.mjs";
 import { requireTenantRole, resolveTenantActor } from "../_shared/tenant-auth.ts";
 
+import { allowStagingPreviewOrigin } from "../_shared/staging-preview-origin.mjs";
+
 const ALLOWED_ORIGINS = new Set([
   "https://teamhub-pro.pages.dev",
   "https://el-lithy-group.pages.dev",
@@ -17,14 +19,19 @@ const ALLOWED_FIELDS = new Set([
   "daily_report_deduction_amount",
 ]);
 
-function corsHeaders(req: Request) {
+function reviewedPreviewOrigin() {
+  return Deno.env.get("TENANT_COMPANY_WORK_SCHEDULE_REVIEW_ENABLED") === "true" &&
+    Deno.env.get("TENANT_EMPLOYEE_ATTENDANCE_COMPANY_CALENDAR_ENABLED") === "true"
+    ? allowStagingPreviewOrigin((name) => Deno.env.get(name)) : null;
+}
+function corsHeaders(req: Request, pairedPreview: string | null) {
   const origin = req.headers.get("Origin") ?? "";
   const headers: Record<string, string> = {
     "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info, x-supabase-api-version",
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Vary": "Origin",
   };
-  if (ALLOWED_ORIGINS.has(origin)) headers["Access-Control-Allow-Origin"] = origin;
+  if (ALLOWED_ORIGINS.has(origin) || origin === pairedPreview) headers["Access-Control-Allow-Origin"] = origin;
   return headers;
 }
 
@@ -71,7 +78,8 @@ function validLogoUrl(value: unknown, supabaseUrl: string) {
 }
 
 Deno.serve(async (req) => {
-  const cors = corsHeaders(req);
+  const pairedPreview = reviewedPreviewOrigin();
+  const cors = corsHeaders(req, pairedPreview);
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   const respond = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
     status,
@@ -114,6 +122,9 @@ Deno.serve(async (req) => {
     ) return respond({ error: "Invalid company selection." }, 400);
 
     const hasScheduleReview = Object.hasOwn(body, "expected_work_schedule");
+    if (pairedPreview && req.headers.get("Origin") === pairedPreview && !hasScheduleReview) {
+      return respond({ code: "COMPANY_WORK_SCHEDULE_REVIEW_REQUIRED", error: "Only reviewed schedule changes are available from this preview." }, 403);
+    }
     const updates: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(body ?? {})) {
       if (key === "company_id" || key === "expected_work_schedule") continue;
