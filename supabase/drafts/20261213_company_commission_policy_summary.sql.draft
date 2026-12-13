@@ -1,0 +1,48 @@
+-- DRAFT ONLY. Requires workspace access, enabled modules and monthly commission drafts.
+-- Read-only and service/API access remains locked pending a separately reviewed route.
+begin;
+
+create function public.read_company_commission_policy_summary(p_company uuid,p_month date)
+returns jsonb language plpgsql stable security definer
+set search_path='' set row_security=off as $fn$
+declare
+  policy public.company_commission_policies%rowtype;
+  summary jsonb;
+  sales boolean;
+  targets boolean;
+  commissions boolean;
+begin
+  if auth.uid() is null or not private.has_company_role(p_company,array['owner','admin']::text[]) then
+    raise insufficient_privilege using message='Company administration required';
+  end if;
+  if p_month is null or not pg_catalog.isfinite(p_month) or extract(day from p_month)<>1 then
+    raise invalid_parameter_value using message='A month start is required';
+  end if;
+
+  sales:=private.company_module_enabled(p_company,'sales');
+  targets:=private.company_module_enabled(p_company,'targets');
+  commissions:=private.company_module_enabled(p_company,'commissions');
+  summary:=pg_catalog.jsonb_build_object('company_id',p_company,'month',p_month,'sales_enabled',sales,
+    'targets_enabled',targets,'commissions_enabled',commissions);
+
+  if not sales or not commissions then
+    return summary || pg_catalog.jsonb_build_object('policy','disabled');
+  end if;
+
+  select p.* into policy from public.company_commission_policies p
+    where p.company_id=p_company and p.effective_month<=p_month
+    order by p.effective_month desc limit 1;
+  if not found then return summary || pg_catalog.jsonb_build_object('policy','unconfigured'); end if;
+  if policy.mode='legacy' then
+    -- Never project legacy contracts, percentages, employee overrides or sale buckets.
+    return summary || pg_catalog.jsonb_build_object('policy','legacy_managed');
+  end if;
+  summary:=summary || pg_catalog.jsonb_build_object('policy',policy.mode,'effective_month',policy.effective_month);
+  if policy.mode='flat' then return summary || pg_catalog.jsonb_build_object('rate',policy.rate); end if;
+  if policy.mode='tiered' then return summary || pg_catalog.jsonb_build_object('tiers',policy.tiers); end if;
+  return summary;
+end;
+$fn$;
+revoke all on function public.read_company_commission_policy_summary(uuid,date)
+  from public,anon,authenticated,service_role;
+commit;

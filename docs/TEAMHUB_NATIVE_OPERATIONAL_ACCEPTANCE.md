@@ -19,7 +19,13 @@ TEAMHUB_TEST_PG_MODULE="$deps/node_modules/pg/lib/index.js" \
 
 The suites verify selected-company attendance, days off and sales/target SQL
 guards; reporting controls; and report/customer assignment outcomes using two
-synthetic companies. The attendance rehearsal rolls back a transaction, then
+synthetic companies. The commission settings rehearsal also verifies
+which optional modules a selected company enabled and which commission
+policy version applies to a given month. It grants read execution only in
+the fixture, confirms owner/admin scope and revocation, and never returns
+company legacy rate or contract details. This is a settings summary, not
+a calculation or a closed-month report.
+The attendance rehearsal rolls back a transaction, then
 restores an earlier snapshot into another database in the same disposable
 cluster. It verifies both the restored rows and the restored policy's results
 when read as a fixture employee. The runner removes its cluster when done.
