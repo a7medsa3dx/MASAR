@@ -26,3 +26,15 @@ test("reviewed target depends on Targets only and fences stale or closed periods
   assert.doesNotMatch(draft,/module_key\s*=\s*'(sales|commissions)'|grant execute|security definer/i);
   assert.match(draft,/revoke all on function private\.save_reviewed_company_monthly_target[\s\S]*from public,anon,authenticated,service_role/);
 });
+
+test("monthly target review is read-only and returns decimals only for editable targets",()=>{
+  const draft=readFileSync(new URL("../supabase/drafts/20261213_reviewed_company_monthly_target.sql.draft",import.meta.url),"utf8");
+  const read=draft.slice(draft.indexOf("create function private.read_company_monthly_target_review("));
+  assert.match(read,/stable\s*security invoker/);
+  assert.doesNotMatch(read,/\b(?:insert into|delete from|for update|for share|grant execute|security definer)\b/i);
+  assert.match(read,/'state':'unavailable'|"state":"unavailable"/);
+  assert.match(read,/"state":"closed","amount":null/);
+  assert.match(read,/"state":"unset","amount":null/);
+  assert.match(read,/pg_catalog.round\(current_amount,2\)\)::text/);
+  assert.match(read,/revoke all[\s\S]*from public,anon,authenticated,service_role/);
+});

@@ -23,3 +23,12 @@ is still private and does not acquire this lock; a future rollout must verify
 that all enabled writers route through the reviewed transaction before
 activation. Existing staging checks for table precision, defaults and
 statement-level triggers are still required.
+
+The matching private review function does not write or lock a target. It
+returns only company ID, explicitly selected month, optional exact employee
+ID, review state, and the amount as a decimal string when editable. A missing
+target (`unset`) is not zero. Disabled, legacy, invalid stored values and
+ineligible employee scopes return `unavailable` without an amount; a closed
+month returns `closed` without its snapshot. The reviewed transaction must
+still check the current amount and permissions when saving. Neither helper
+has an API role grant or an application caller.

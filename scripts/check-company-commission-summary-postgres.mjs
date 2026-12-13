@@ -136,27 +136,51 @@ try{
   await db.query(await draft("20261211_company_monthly_target_mutations"));
   await db.query(await draft("20261213_reviewed_company_monthly_target"));
   const targetFn="private.save_reviewed_company_monthly_target(uuid,date,uuid,numeric,numeric)";
+  const reviewFn="private.read_company_monthly_target_review(uuid,date,uuid)";
   for(const role of ["anon","authenticated","service_role"]){
-    assert.equal((await db.query("select has_function_privilege($1,$2,'execute') allowed",[role,targetFn])).rows[0].allowed,false);
+    for(const signature of [targetFn,reviewFn])
+      assert.equal((await db.query("select has_function_privilege($1,$2,'execute') allowed",[role,signature])).rows[0].allowed,false);
   }
+  const review=(company,month,employee=null)=>db.query(
+    "select private.read_company_monthly_target_review($1,$2,$3) state",
+    [company,month,employee]).then(r=>r.rows[0].state);
   const target=(company,month,old,next,employee=null,conn=db)=>conn.query(
     "select private.save_reviewed_company_monthly_target($1,$2,$3,$4,$5) changed",
     [company,month,employee,old,next]).then(r=>r.rows[0].changed);
   const targetActor=id=>db.query("select set_config('fixture.actor',$1,false)",[id??""]);
   const targetMonth="2027-06-01";
+  await targetActor(null);
+  await assert.rejects(review(south,targetMonth),{code:"42501"});
   await targetActor(member); // South owner, North employee.
+  assert.deepEqual(await review(south,targetMonth),{company_id:south,employee_id:null,month:targetMonth,state:"unavailable",amount:null});
+  await assert.rejects(review(north,targetMonth),{code:"42501"});
   await assert.rejects(target(south,targetMonth,null,"2000"),{code:"42501"});
   await assert.rejects(target(north,targetMonth,null,"2000"),{code:"42501"});
   await db.query("update public.company_enabled_modules set enabled=false where company_id=$1",[south]);
   await db.query("update public.company_enabled_modules set enabled=true where company_id=$1 and module_key='targets'",[south]);
+  assert.deepEqual(await review(south,targetMonth),{company_id:south,employee_id:null,month:targetMonth,state:"unset",amount:null});
+  await assert.rejects(review(south,"2027-06-02"),{code:"22023"});
+  await assert.rejects(review(south,"2028-01-01"),{code:"22023"});
   assert.equal(await target(south,targetMonth,null,"2000"),true); // Targets only.
+  assert.deepEqual(await review(south,targetMonth),{company_id:south,employee_id:null,month:targetMonth,state:"ready",amount:"2000.00"});
+  assert.deepEqual(await review(south,"2027-04-01"),{company_id:south,employee_id:null,month:"2027-04-01",state:"closed",amount:null});
+  assert.equal((await review(south,targetMonth,owner)).state,"unavailable");
   assert.equal(await target(south,targetMonth,"2000","2000"),false);
   await assert.rejects(target(south,targetMonth,null,"2200"),{code:"PT409"});
   for(const amount of ["0","NaN","Infinity","1.123"])await assert.rejects(target(south,targetMonth,"2000",amount),{code:"22023"});
   await assert.rejects(target(south,"2027-04-01",null,"2000"),{code:"PT409"}); // Closed, even while commissions now off.
   await assert.rejects(target(south,targetMonth,null,"500",owner),{code:"42501"}); // North staff not eligible.
   await db.query("insert into public.company_memberships values($1,$2,'member','active')",[south,owner]);
+  assert.equal((await review(south,targetMonth,owner)).state,"unset");
   assert.equal(await target(south,targetMonth,null,"600.25",owner),true);
+  const before=(await review(south,targetMonth,owner)).amount;
+  assert.equal(before,"600.25");
+  assert.equal(await target(south,targetMonth,before,"999999999999.99",owner),true);
+  assert.equal((await review(south,targetMonth,owner)).amount,"999999999999.99");
+  assert.equal(await target(south,targetMonth,(await review(south,targetMonth,owner)).amount,"600.25",owner),true);
+  await db.query("insert into public.employee_task_settings(company_id,employee_id,setting_key,setting_value,effective_from) values($1,$2,'sales_target_enabled','false','2027-06-01')",[south,owner]);
+  assert.equal((await review(south,targetMonth,owner)).state,"unavailable");
+  await db.query("delete from public.employee_task_settings where company_id=$1 and employee_id=$2",[south,owner]);
   await db.query("update public.profiles set active=false where id=$1",[owner]);
   await assert.rejects(target(south,targetMonth,"600.25","700",owner),{code:"42501"});
   await db.query("update public.profiles set active=true where id=$1",[owner]);
@@ -165,6 +189,7 @@ try{
   await targetActor(owner);
   await db.query("insert into public.company_enabled_modules(company_id,module_key,enabled,changed_by) values($1,'targets',true,$2)",[north,owner]);
   await assert.rejects(target(north,targetMonth,null,"2000"),{code:"PT409"}); // Explicit legacy policy.
+  assert.equal((await review(north,targetMonth)).state,"unavailable");
   // Independently check the legacy workspace marker with no recorded legacy policy.
   await db.query("update public.companies set slug='el-lithy-group' where id=$1",[south]);
   await targetActor(member);
@@ -183,6 +208,7 @@ try{
   const finalTargets=(await db.query("select company_id,target_amount::int as amount from public.monthly_company_targets")).rows;
   assert.equal(finalTargets.length,1);assert.equal(finalTargets[0].company_id,south);
   assert.ok([3000,4000].includes(finalTargets[0].amount));
+  console.log("Target review read: exact plain decimal, unset versus closed, correct employee and tenant, no legacy values or API grant.");
   console.log("Reviewed monthly targets: Targets-only company, exactly one concurrent update, stale and closed months denied, employee eligibility, no legacy or grants.");
   console.log("Reviewed commission policy writes: one winner for concurrent intent; no legacy, implicit targets, closed-month writes or API grants.");
   console.log("Commission policy summary: isolated owner/admin read; optional modules, versions and no legacy policy details.");
