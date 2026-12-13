@@ -170,6 +170,18 @@ changed delete action. Unreviewed parent scope is reported separately. A
 matching fingerprint does not prove row integrity, compatibility of the
 additional composite triggers with legacy delete actions, or release approval.
 
+## Legacy foreign-key actions
+
+The native suite installs the exact 90-link company-scoped draft on a
+representative synthetic catalog, with 32 operational parent links and 58
+membership links. It runs the same SET NULL, CASCADE, RESTRICT and NO ACTION
+scenarios on both sides of the migration, including an Auth-to-profile
+delete. It also verifies that assigning an independent identity without
+the required membership or deleting a membership still linked to history
+is denied. Unused fixture links satisfy the reviewed count; this does not
+establish current hosted rows, all production foreign-key combinations,
+or compatibility of the separate uniqueness cutover.
+
 ## Atomic first-wave rehearsal
 
 On a disposable loopback database only, the native suite checks the exact

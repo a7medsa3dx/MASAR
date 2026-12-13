@@ -61,6 +61,7 @@ try {
     first_wave_catalog:"check-workspace-first-wave-catalog-postgres.mjs",
     first_wave_atomic:"check-workspace-first-wave-atomic-postgres.mjs",
     legacy_relationships:"check-workspace-legacy-relationship-postgres.mjs",
+    legacy_reference_actions:"check-tenant-reference-actions-postgres.mjs",
     report_controls:"check-company-report-controls-postgres.mjs",
     reports_module_owner:"check-company-reports-module-owner-postgres.mjs",
     report_day:"check-company-employee-report-day-postgres.mjs",
