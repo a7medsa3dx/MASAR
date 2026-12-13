@@ -74,3 +74,12 @@ or approval input is accepted. The preview flag is
 A future writer must repeat this check inside the same transaction as the
 pending insert. The existing request table and hooks still require an
 independent staged schema review; no parallel request queue is introduced.
+
+The separately gated Today-screen preflight
+(`TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED` plus the approved application
+catalog flag) asks the employee to check the selected UUID explicitly.
+It discards previous confirmations on selection or workspace changes and
+shows only the currently approved application's label. Until an employee
+category catalog is separately scoped, the optional sale type is always
+omitted, not inferred. This controls no amount, customer, request or
+approval data, and does not enable submission.

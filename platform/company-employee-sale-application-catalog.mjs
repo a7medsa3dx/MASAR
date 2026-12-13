@@ -1,5 +1,8 @@
 import {captureEmployeeSaleRequestHistoryScope} from "./company-employee-sale-request-history-client.mjs";
 
+import {loadEmployeeSaleTerms} from "./company-employee-sale-terms-client.mjs";
+
+const UUID=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const KEY = /^[A-Za-z0-9_-]{1,40}$/;
 const AUTH = "teamhub:company-context-change";
 const MAX_APPLICATIONS = 100;
@@ -33,7 +36,8 @@ export async function loadEmployeeSaleApplications({supabase,scope,current=()=>t
 }
 
 export function installEmployeeSaleApplicationCatalog({windowRef=globalThis.window,provider,supabase,
-  enabled=windowRef?.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED===true}={}){
+  enabled=windowRef?.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED===true,
+  termsEnabled=windowRef?.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED===true}={}){
   if(enabled!==true||provider?.enabled!==true||!supabase?.auth?.getSession||typeof supabase.rpc!=="function")return null;
   const doc=windowRef.document,section=doc?.getElementById("employeeDashboardSection"),
     tab=section?.querySelector('.emp-tab[data-tab="today"]');
@@ -44,18 +48,41 @@ export function installEmployeeSaleApplicationCatalog({windowRef=globalThis.wind
   status.setAttribute("role","status");retry.type="button";retry.className="btn sec";
   picker.id="employeeSaleApplicationChoice";label.htmlFor=picker.id;
   panel.append(title,status,label,picker,retry);tab.append(panel);
-  let scope=null,revision=0,disposed=false,locale;
+  const showTerms=termsEnabled===true&&typeof supabase.functions?.invoke==="function";
+  const check=el("button"),terms=el("p");
+  check.type="button";check.className="btn sec";terms.setAttribute("role","status");
+  if(showTerms)panel.append(check,terms);
+  let scope=null,revision=0,termRevision=0,disposed=false,locale;
   const language=()=>doc.documentElement.lang==="en"?"en":"ar";
   const tr=(ar,en)=>language()==="en"?en:ar;
   const visible=()=>!section.hidden&&!section.classList.contains("hidden")&&tab.classList.contains("on")&&doc.body?.dataset.preview!=="1";
   const eligible=()=>visible()&&scope?.isCurrent()&&windowRef.APP?.profile?.id===scope.employeeId;
   const option=(value,label)=>{const node=el("option");node.value=value;node.textContent=label;return node;};
+  function clearTerms(){
+    ++termRevision;terms.textContent="";
+    check.disabled=!UUID.test(picker.value)||picker.disabled;
+  }
+  async function verifyTerms(){
+    clearTerms();
+    if(!panel.open||!eligible()||check.disabled)return;
+    const ticket=termRevision,captured=scope,applicationId=picker.value;
+    const current=()=>!disposed&&termRevision===ticket&&scope===captured&&panel.open&&eligible()&&picker.value===applicationId;
+    check.disabled=true;terms.textContent=tr("جارٍ التحقق من التطبيق…","Checking the application…");
+    try{
+      const result=await loadEmployeeSaleTerms({supabase,scope:captured,applicationId,current});
+      if(!current())return;
+      if(!result)throw Error("Session changed");
+      terms.textContent=tr("التطبيق ما زال معتمد: ","Application is still approved: ")+result.label+
+        tr("، لم يتم إرسال أي طلب بيع.","; no sale request was sent.");
+    }catch{if(current())terms.textContent=tr("التطبيق مش متاح دلوقتي. حدّث القائمة.","The application is unavailable. Refresh the list.");}
+    finally{if(current())check.disabled=false;}
+  }
   function clear(){
     ++revision;
     picker.disabled=true;
     picker.replaceChildren(option("",tr("اختار تطبيق","Choose an application")));
     status.textContent="";
-    retry.disabled=false;
+    retry.disabled=false;clearTerms();
   }
   async function load(){
     clear();
@@ -89,17 +116,22 @@ export function installEmployeeSaleApplicationCatalog({windowRef=globalThis.wind
     if(next!==locale){
       locale=next;title.textContent=tr("التطبيقات المعتمدة لطلب البيع","Approved sale applications");
       label.textContent=tr("التطبيق","Application");retry.textContent=tr("حدّث التطبيقات","Refresh applications");
+      check.textContent=tr("تحقّق من التطبيق","Check application");
       if(panel.open&&show)void load();
       else clear();
     }
   }
   panel.addEventListener("toggle",()=>panel.open?void load():clear());
   retry.addEventListener("click",()=>{if(!retry.disabled)void load();});
+  if(showTerms){picker.addEventListener("change",clearTerms);check.addEventListener("click",()=>{if(!check.disabled)void verifyTerms();});}
+  const authListener=showTerms?supabase.auth.onAuthStateChange?.(event=>{
+    if(event!=="INITIAL_SESSION")clearTerms();
+  }):null;
   const observer=typeof windowRef.MutationObserver==="function"?new windowRef.MutationObserver(sync):null;
   observer?.observe(section,{attributes:true,attributeFilter:["hidden","class"]});
   observer?.observe(tab,{attributes:true,attributeFilter:["class"]});
   if(doc.body)observer?.observe(doc.body,{attributes:true,attributeFilter:["data-preview"]});
   observer?.observe(doc.documentElement,{attributes:true,attributeFilter:["lang"]});
   windowRef.addEventListener(AUTH,sync);sync();
-  return Object.freeze({destroy(){disposed=true;clear();observer?.disconnect();windowRef.removeEventListener(AUTH,sync);panel.remove();}});
+  return Object.freeze({destroy(){disposed=true;clear();observer?.disconnect();authListener?.data?.subscription?.unsubscribe();windowRef.removeEventListener(AUTH,sync);panel.remove();}});
 }
