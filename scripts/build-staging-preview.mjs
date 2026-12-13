@@ -86,7 +86,7 @@ export function rewriteStagingEntry(source,rawConfig){
   return {html,config};
 }
 
-export async function buildStagingPreview({outDir,sourceDir=ROOT,employeeTaskCompletionEnabled=false,personalSignupEnabled=false,personalWorkspaceListEnabled=false,personalWorkspaceSaleTypesEnabled=false,personalCompanyCreateEnabled=false,personalWorkspaceModulesEnabled=false,publicCompanyDirectoryEnabled=false,personalWorkspacePublicEditorEnabled=false,personalWorkspaceInterestInboxEnabled=false,personalWorkspaceInterestSharedCvEnabled=false,personalCompanyInterestSendEnabled=false,personalCompanyInterestCvEnabled=false,...config}={}){
+export async function buildStagingPreview({outDir,sourceDir=ROOT,employeeTaskCompletionEnabled=false,personalSignupEnabled=false,personalWorkspaceListEnabled=false,personalWorkspaceSaleTypesEnabled=false,personalWorkspaceCommissionSummaryEnabled=false,personalCompanyCreateEnabled=false,personalWorkspaceModulesEnabled=false,publicCompanyDirectoryEnabled=false,personalWorkspacePublicEditorEnabled=false,personalWorkspaceInterestInboxEnabled=false,personalWorkspaceInterestSharedCvEnabled=false,personalCompanyInterestSendEnabled=false,personalCompanyInterestCvEnabled=false,...config}={}){
   if(typeof outDir!=="string"||!outDir)throw new Error("An explicit new output directory is required");
   const source=await realpath(sourceDir);
   const target=resolve(outDir);
@@ -110,6 +110,7 @@ export async function buildStagingPreview({outDir,sourceDir=ROOT,employeeTaskCom
     unique(personalSource,configAnchor,"personal preview configuration");
     unique(personalSource,policyAnchor,"personal preview connection policy");
     const personalConfig={enabled:true,appOrigin,backendOrigin,publishableKey,workspaceListEnabled:personalWorkspaceListEnabled===true,
+      workspaceCommissionSummaryEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceCommissionSummaryEnabled===true,
       workspaceSaleTypesEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceSaleTypesEnabled===true,
       workspaceCreateEnabled:personalWorkspaceListEnabled===true&&personalCompanyCreateEnabled===true,
       workspaceModulesEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceModulesEnabled===true,
@@ -180,6 +181,7 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
       verifiedStagingRef:process.env.TEAMHUB_VERIFIED_STAGING_SUPABASE_REF,
       employeeTaskCompletionEnabled:process.env.TEAMHUB_EMPLOYEE_COMPANY_TASK_COMPLETION_ENABLED==="true",
       personalSignupEnabled:process.env.TEAMHUB_PERSONAL_SIGNUP_CV_ENABLED==="true",
+      personalWorkspaceCommissionSummaryEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_COMMISSION_SUMMARY_ENABLED==="true",
       personalWorkspaceSaleTypesEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_SALE_TYPES_ENABLED==="true",
       personalWorkspaceListEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_LIST_ENABLED==="true",
       personalCompanyCreateEnabled:process.env.TEAMHUB_PERSONAL_COMPANY_CREATE_ENABLED==="true",

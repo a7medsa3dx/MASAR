@@ -10,7 +10,7 @@ const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIG
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
 const settings={appOrigin,backendOrigin,publishableKey:"sb_publishable_synthetic_personal_browser_fixture"};
-const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withEditor=join(artifacts,"editor"),withSaleTypes=join(artifacts,"sale-types"),withInbox=join(artifacts,"inbox"),withSharedCv=join(artifacts,"sharedcv"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
+const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withCommission=join(artifacts,"commission"),withEditor=join(artifacts,"editor"),withSaleTypes=join(artifacts,"sale-types"),withInbox=join(artifacts,"inbox"),withSharedCv=join(artifacts,"sharedcv"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
 const sdkUrl="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 const sdk=`
 export function createClient(url,key,{auth}){
@@ -18,14 +18,16 @@ export function createClient(url,key,{auth}){
     auth.storageKey!=="teamhub-personal-auth-127.0.0.1:19302"||auth.flowType!=="pkce")throw new Error("Unexpected auth configuration");
   const userId="00000000-0000-4000-8000-000000000001";
   const user={id:userId,is_anonymous:false};
-  let session=JSON.parse(sessionStorage.getItem("fixture-session")??"null"),subscribed=()=>{},
+  const listeners=new Set(),subscribed=(...args)=>listeners.forEach(fn=>fn(...args));
+  let session=JSON.parse(sessionStorage.getItem("fixture-session")??"null"),
     provisioned=sessionStorage.getItem("fixture-provisioned")==="true";
   const loadCv=()=>JSON.parse(localStorage.getItem("fixture-cv")??'{"fields":{},"public_fields":[],"has_image":false,"image_public":false}');
   window.fixtureCalls=[];
   window.fixtureSaleTypeCalls=[];
+  window.refreshFixtureCommissionSession=()=>{session={...session,access_token:"fixture-refreshed"};subscribed("TOKEN_REFRESHED",session);};
   return {auth:{
     async getSession(){return {data:{session}};},
-    onAuthStateChange(fn){subscribed=fn;return {data:{subscription:{unsubscribe(){}}}};},
+    onAuthStateChange(fn){listeners.add(fn);return {data:{subscription:{unsubscribe(){listeners.delete(fn);}}}};},
     async signUp(opts){
       fixtureCalls.push(["signup",opts.options]);
       sessionStorage.setItem("fixture-confirmation","pending");
@@ -42,6 +44,15 @@ export function createClient(url,key,{auth}){
       return {data:{session}};
     },
     async signOut(){sessionStorage.removeItem("fixture-session");session=null;subscribed("SIGNED_OUT",null);return {};},
+  }, async rpc(name,{p_company,p_month}){
+    if(name!=="read_company_commission_policy_summary"||!session)throw Error("Unexpected commission request");
+    fixtureCalls.push(["commission-summary",p_company,p_month]);
+    const north=p_company.endsWith("002");
+    if(north&&window.fixtureCommissionDelay)await window.fixtureCommissionDelay;
+    if(window.fixtureCommissionDenied)return {error:{code:"42501"}};
+    const enabled=north;
+    return {data:{company_id:p_company,month:p_month,sales_enabled:true,targets_enabled:false,commissions_enabled:enabled,
+      ...(enabled?{policy:"flat",effective_month:p_month,rate:p_month==="2027-01-01"?1.5:2.5}:{policy:"disabled"})}};
   }, from(table){
     if(table!=="company_memberships")throw new Error("Unexpected table: "+table);
     const filters=[];let projection,roles;
@@ -212,6 +223,8 @@ try{
     personalCompanyCreateEnabled:true,...settings});
   await buildStagingPreview({outDir:withModules,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalCompanyCreateEnabled:true,personalWorkspaceModulesEnabled:true,...settings});
+  await buildStagingPreview({outDir:withCommission,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
+    personalWorkspaceCommissionSummaryEnabled:true,...settings});
   await buildStagingPreview({outDir:withEditor,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceModulesEnabled:true,personalWorkspacePublicEditorEnabled:true,...settings});
   await buildStagingPreview({outDir:withSaleTypes,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
@@ -371,6 +384,36 @@ try{
   await page.getByText("حالة الأنظمة مش متاحة.",{exact:false}).waitFor();
   assert.equal(await page.getByText("الحضور: مفعّل",{exact:true}).count(),0);
   assert.equal(await page.getByRole("button",{name:/إدارة الصفحة/}).count(),0);
+  assert.equal(await page.getByRole("button",{name:/إعدادات العمولات:/}).count(),0);
+  assert.equal(await page.evaluate(()=>window.fixtureCalls.filter(([kind])=>kind==="commission-summary").length),0);
+  artifact=withCommission;
+  await page.reload();
+  const northCommission=page.getByRole("button",{name:"إعدادات العمولات: Fixture company 2",exact:true});
+  const southCommission=page.getByRole("button",{name:"إعدادات العمولات: New Fixture Workspace",exact:true});
+  await northCommission.waitFor();
+  assert.equal(await page.getByRole("button",{name:"إعدادات العمولات: Fixture company 3",exact:true}).count(),0);
+  await northCommission.click();
+  await page.getByText("السياسة: نسبة ثابتة",{exact:true}).waitFor();
+  const commissionMonth=page.getByLabel("شهر سياسة العمولات",{exact:true});
+  await page.evaluate(()=>{window.fixtureCommissionDelay=new Promise(done=>window.releaseCommission=done);});
+  await commissionMonth.fill("2027-01");
+  await page.waitForFunction(()=>window.fixtureCalls.some(([k,c,m])=>k==="commission-summary"&&m==="2027-01-01"));
+  assert.equal(await page.getByText("السياسة: نسبة ثابتة",{exact:true}).count(),0);
+  await southCommission.click();
+  await page.getByText("العمولات غير مفعّلة",{exact:true}).waitFor();
+  await page.evaluate(()=>{window.releaseCommission();window.fixtureCommissionDelay=null;});
+  assert.equal(await page.getByText("النسبة: 1.5%",{exact:true}).count(),0);
+  await northCommission.click();
+  await page.getByText("السياسة: نسبة ثابتة",{exact:true}).waitFor();
+  await commissionMonth.fill("2027-01");
+  await page.getByText("النسبة: 1.5%",{exact:true}).waitFor();
+  await page.evaluate(()=>window.refreshFixtureCommissionSession());
+  await page.getByText("إعدادات العمولات مش متاحة.",{exact:false}).waitFor();
+  assert.equal(await page.getByText("النسبة: 1.5%",{exact:true}).count(),0);
+  await page.evaluate(()=>{window.fixtureCommissionDenied=true;});
+  await page.getByRole("button",{name:"حدّث إعدادات العمولات",exact:true}).click();
+  await page.getByText("إعدادات العمولات مش متاحة.",{exact:false}).waitFor();
+  assert.equal(await page.getByText("النسبة: 1.5%",{exact:true}).count(),0);
   artifact=withEditor;
   await page.reload();
   const northEdit=page.getByRole("button",{name:"إدارة الصفحة: Fixture company 2",exact:true});
@@ -603,7 +646,7 @@ try{
   assert.equal(await page.getByRole("heading",{name:"إنشاء شركة",exact:true}).count(),0);
   assert.equal(await page.getByText("Fixture company 3",{exact:true}).count(),0);
   assert.ok(requests>0);
-  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, read-only company modules, owner sale type settings, explicit public publication, owner-only interest inbox, confirmed interest send, and explicit CV re-consent passed in isolated Chromium.");
+  console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, read-only company modules and commission settings, owner sale type settings, explicit public publication, owner-only interest inbox, confirmed interest send, and explicit CV re-consent passed in isolated Chromium.");
 }finally{
   await browser?.close();
   await rm(artifacts,{force:true,recursive:true});
