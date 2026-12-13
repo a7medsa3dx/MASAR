@@ -6,7 +6,7 @@
 
 - Supabase production project: `xksqddhhnrpmutkxjjaj` (El-lithy Group).
 - Supabase development branches: none currently exist.
-- Git working branch: `feat/teamhub-pro-social-expansion`.
+- Git working branch for the release candidate: `naghm/continuous-development`.
 - Production branch: `main`.
 - The repository is a mostly single-file PWA (`index.html`) with Supabase Edge Functions under `supabase/functions/`.
 - The existing quality workflow runs static JavaScript validation and Edge Function type checks. Production browser smoke tests are restricted to `main`.
@@ -87,6 +87,35 @@ to the configured backend, and no manifest or service worker. Use an unused
 origin/browser profile; a previously installed service worker is not a
 safe staging test surface. Keep Auth redirects restricted to the dedicated
 preview, and never use employee credentials or production data here.
+
+### Isolated manager sale approval preview
+
+Build the ordinary preview first: review and approval are **off by default**.
+For a separate preview candidate, opt into the scoped manager Sales and V2
+request queue, then opt into approval separately:
+
+```sh
+export TEAMHUB_VERIFIED_STAGING_SUPABASE_REF="<verified-nonproduction-project-ref>"
+export TEAMHUB_PREVIEW_MANAGER_SALE_REVIEW_ENABLED=true
+export TEAMHUB_PREVIEW_MANAGER_SALE_APPROVAL_ENABLED=true
+node scripts/build-staging-preview.mjs /tmp/teamhub-manager-sale-preview
+```
+
+Use these with the same isolated origin, backend and browser-key variables
+above. The review profile includes the existing reject control; it does not
+enable employee sale-submission writes. Approval without the review profile
+fails the build. The output starts neither a deployment nor any SQL or Auth
+configuration. It contains no service-role credential, and the flags do not
+grant server access.
+
+The review function still requires the exact paired staging origin, confirmed
+Auth and its existing MFA policy; the server needs both
+`TENANT_COMPANY_SALE_REQUEST_REVIEW_ENABLED` and
+`TENANT_COMPANY_EXISTING_CUSTOMER_SALE_APPROVAL_ENABLED` for approval.
+The draft SQL adapter is ungranted; do not treat successful packaging as a
+working hosted flow. Verify the compatible schema and operational lock impact
+with synthetic existing customers, then separately review the minimal access
+needed for the staged smoke before enabling either write action.
 
 For local browser verification, set `TEAMHUB_PLAYWRIGHT_MODULE` to a local
 `playwright-core/index.mjs`, `TEAMHUB_BROWSER_SUPABASE_SDK` to the installed

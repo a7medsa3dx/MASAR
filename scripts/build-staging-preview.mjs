@@ -86,7 +86,7 @@ export function rewriteStagingEntry(source,rawConfig){
   return {html,config};
 }
 
-export async function buildStagingPreview({outDir,sourceDir=ROOT,employeeTaskCompletionEnabled=false,personalSignupEnabled=false,personalWorkspaceListEnabled=false,personalWorkspaceSaleTypesEnabled=false,personalWorkspaceCommissionSummaryEnabled=false,personalWorkspaceCommissionReviewEnabled=false,personalWorkspaceTargetReviewEnabled=false,personalWorkspaceEmployeeTargetReviewEnabled=false,personalWorkspaceTargetSaveEnabled=false,personalWorkspaceReportsSettingEnabled=false,personalCompanyCreateEnabled=false,personalWorkspaceModulesEnabled=false,publicCompanyDirectoryEnabled=false,personalWorkspacePublicEditorEnabled=false,personalWorkspaceInterestInboxEnabled=false,personalWorkspaceInterestSharedCvEnabled=false,personalCompanyInterestSendEnabled=false,personalCompanyInterestCvEnabled=false,...config}={}){
+export async function buildStagingPreview({outDir,sourceDir=ROOT,employeeTaskCompletionEnabled=false,managerSaleReviewEnabled=false,managerSaleApprovalEnabled=false,personalSignupEnabled=false,personalWorkspaceListEnabled=false,personalWorkspaceSaleTypesEnabled=false,personalWorkspaceCommissionSummaryEnabled=false,personalWorkspaceCommissionReviewEnabled=false,personalWorkspaceTargetReviewEnabled=false,personalWorkspaceEmployeeTargetReviewEnabled=false,personalWorkspaceTargetSaveEnabled=false,personalWorkspaceReportsSettingEnabled=false,personalCompanyCreateEnabled=false,personalWorkspaceModulesEnabled=false,publicCompanyDirectoryEnabled=false,personalWorkspacePublicEditorEnabled=false,personalWorkspaceInterestInboxEnabled=false,personalWorkspaceInterestSharedCvEnabled=false,personalCompanyInterestSendEnabled=false,personalCompanyInterestCvEnabled=false,...config}={}){
   if(typeof outDir!=="string"||!outDir)throw new Error("An explicit new output directory is required");
   const source=await realpath(sourceDir);
   const target=resolve(outDir);
@@ -94,12 +94,29 @@ export async function buildStagingPreview({outDir,sourceDir=ROOT,employeeTaskCom
   if(parent===source||parent.startsWith(source+"/"))throw new Error("Build outside the source checkout");
   const dest=join(parent,basename(target));
   let {html,config:checks}=rewriteStagingEntry(await readFile(join(source,"index.html"),"utf8"),config);
-  if(employeeTaskCompletionEnabled===true){
+  if(managerSaleApprovalEnabled===true && managerSaleReviewEnabled!==true){
+    throw new Error("Staging manager approval requires the reviewed sale queue profile");
+  }
+  if(employeeTaskCompletionEnabled===true||managerSaleReviewEnabled===true){
     const marker=/const teamHubCompanyContextEnabled = false;/g;
     unique(html,marker,"company context test flag");
-    html=html.replace(marker,"const teamHubCompanyContextEnabled = true;")
-      .replace(/<head>/i,head=>head+'\n<script>window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_TASK_COMPLETION_ENABLED = true;</script>');
+    html=html.replace(marker,"const teamHubCompanyContextEnabled = true;");
+  }
+  if(employeeTaskCompletionEnabled===true){
+    html=html.replace(/<head>/i,head=>head+'\n<script>window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_TASK_COMPLETION_ENABLED = true;</script>');
     verifyRuntime(html,checks,"employee task preview");
+  }
+  if(managerSaleReviewEnabled===true){
+    const {appOrigin}=validateStagingConfig(config);
+    const content=[
+      "window.TEAMHUB_COMPANY_MANAGER_SALES_ENABLED = true;",
+      "window.TEAMHUB_COMPANY_SALE_REQUEST_LISTS_V2_ENABLED = true;",
+      "window.TEAMHUB_COMPANY_SALE_REQUEST_REVIEW_ENABLED = true;",
+      ...(managerSaleApprovalEnabled===true?["window.TEAMHUB_COMPANY_EXISTING_CUSTOMER_SALE_APPROVAL_ENABLED = true;"]:[]),
+    ].join(" ");
+    html=html.replace(/<head>/i,head=>head+'\n<script id="staging-reviewed-sale-profile">if (location.origin === '+
+      JSON.stringify(appOrigin)+' && !navigator.serviceWorker?.controller) { '+content+' }</script>');
+    verifyRuntime(html,checks,"reviewed sale preview");
   }
   let personal=null, personalIndex=html;
   if(personalSignupEnabled===true){
@@ -185,6 +202,8 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
       backendOrigin:process.env.TEAMHUB_STAGING_SUPABASE_ORIGIN,publishableKey:process.env.TEAMHUB_STAGING_SUPABASE_PUBLISHABLE_KEY,
       verifiedStagingRef:process.env.TEAMHUB_VERIFIED_STAGING_SUPABASE_REF,
       employeeTaskCompletionEnabled:process.env.TEAMHUB_EMPLOYEE_COMPANY_TASK_COMPLETION_ENABLED==="true",
+      managerSaleReviewEnabled:process.env.TEAMHUB_PREVIEW_MANAGER_SALE_REVIEW_ENABLED==="true",
+      managerSaleApprovalEnabled:process.env.TEAMHUB_PREVIEW_MANAGER_SALE_APPROVAL_ENABLED==="true",
       personalSignupEnabled:process.env.TEAMHUB_PERSONAL_SIGNUP_CV_ENABLED==="true",
       personalWorkspaceCommissionReviewEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_COMMISSION_REVIEW_ENABLED==="true",
       personalWorkspaceReportsSettingEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_REPORTS_SETTING_ENABLED==="true",
