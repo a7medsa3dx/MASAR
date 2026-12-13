@@ -111,6 +111,15 @@ export function attendanceReportsFixtureEvidence(staff,native=null) {
   ]);
 }
 
+const approvalProof="Chromium > real staged review handler > real PGlite write and scoped list passed: one confirmed sale per synthetic company, stale response discarded, no duplicate and no commission fixture change.";
+export function approvalFixtureEvidence(execution,requested) {
+  return {
+    manager_browser_through_local_sale_write:requested?exactFixtureProof(execution??{},approvalProof):"not_requested",
+    production_approval_activation:"not_verified",
+    scope:"local_fixtures_only",
+  };
+}
+
 const tenancyRestoreProof="Tenancy first-wave logical restore: separate PostgreSQL cluster restored all 52 pre-migration rows, settings, enabled hooks and grant; migrated source unchanged.";
 const attendanceRestoreProof="Logical pg_dump/pg_restore to a separate disposable PostgreSQL cluster: restored rows, RLS and grants; source unchanged.";
 
@@ -153,6 +162,9 @@ function run(base,candidate) {
   const env={PATH:process.env.PATH,HOME:process.env.HOME,TMPDIR:process.env.TMPDIR};
   for(const key of fixturePaths) if(process.env[key])env[key]=process.env[key];
   const nativeEnv=localExpansionNativeEnv(process.env);
+  if(nativeEnv)env.TEAMHUB_APPROVAL_NATIVE_MODULE=nativeEnv.TEAMHUB_TEST_EMBEDDED_POSTGRES_MODULE;
+  const approvalRequested=["TEAMHUB_CHROMIUM","TEAMHUB_PLAYWRIGHT_MODULE","TEAMHUB_PGLITE_MODULE"]
+    .every(key=>Boolean(env[key]));
   const evidence={...pinned,kind:"local_synthetic_only",suites:{},
     isolated_staging:"not_verified",
     release_gates:{
@@ -187,6 +199,19 @@ function run(base,candidate) {
     echoFixtureOutput(nativeExecution);
     evidence.suites.native_auth_postgrest=nativeExecution.status===0?"pass":"fail";
   }else evidence.suites.native_auth_postgrest="not_requested";
+  let approvalExecution=null;
+  if(approvalRequested){
+    console.error("\nLocal candidate check: manager sale approval browser + SQL");
+    approvalExecution=spawnSync(process.execPath,["scripts/check-company-sale-approval-end-to-end.mjs"],{
+      cwd:root,env,stdio:["ignore","pipe","pipe"],encoding:"utf8",
+      maxBuffer:2*1024*1024,timeout:120000,killSignal:"SIGKILL",
+    });
+    echoFixtureOutput(approvalExecution);
+  }
+  evidence.approval_workflow_evidence=approvalFixtureEvidence(approvalExecution,approvalRequested);
+  evidence.suites.manager_approval=approvalExecution
+    ? (evidence.approval_workflow_evidence.manager_browser_through_local_sale_write==="pass"?"pass":"fail")
+    : "not_requested";
   evidence.attendance_calendar_evidence={
     browser_employee_manager_and_history:evidence.suites.staff==="pass"?"pass":"not_confirmed",
     native_employee_edge:evidence.suites.native_auth_postgrest,

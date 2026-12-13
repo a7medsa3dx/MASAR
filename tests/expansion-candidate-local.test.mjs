@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { assertLocalCandidate,localExpansionNativeEnv,targetFixtureEvidence,attendanceReportsFixtureEvidence,localRestoreEvidence } from "../scripts/check-expansion-candidate-local.mjs";
+import { assertLocalCandidate,localExpansionNativeEnv,targetFixtureEvidence,attendanceReportsFixtureEvidence,localRestoreEvidence,approvalFixtureEvidence } from "../scripts/check-expansion-candidate-local.mjs";
 
 function fixture(t) {
   const cwd=mkdtempSync(join(tmpdir(),"th-expansion-test-"));
@@ -97,5 +97,15 @@ test("backup rehearsal remains unrequested or requires independent exact local p
   assert.equal(localRestoreEvidence({status:1,stdout:wave},true).pre_tenancy_wave,"not_confirmed");
   assert.deepEqual(localRestoreEvidence({status:0,stdout:wave+"\n"+attendance},true),{
     pre_tenancy_wave:"pass",attendance_archive:"pass",production_backup:"not_verified",scope:"local_fixtures_only"
+  });
+});
+
+test("release evidence requires the real browser-to-database approval proof, with no hosted credit",()=>{
+  const line="Chromium > real staged review handler > real PGlite write and scoped list passed: one confirmed sale per synthetic company, stale response discarded, no duplicate and no commission fixture change.";
+  assert.equal(approvalFixtureEvidence(null,false).manager_browser_through_local_sale_write,"not_requested");
+  assert.equal(approvalFixtureEvidence({status:0,stdout:"browser opened"},true).manager_browser_through_local_sale_write,"not_confirmed");
+  assert.equal(approvalFixtureEvidence({status:1,stdout:line},true).manager_browser_through_local_sale_write,"not_confirmed");
+  assert.deepEqual(approvalFixtureEvidence({status:0,stdout:line+"\n"},true),{
+    manager_browser_through_local_sale_write:"pass",production_approval_activation:"not_verified",scope:"local_fixtures_only",
   });
 });
