@@ -240,3 +240,25 @@ not restored after reload. The employee must explicitly re-enter the same
 details before another check, and a successful matched receipt is the
 only operation that clears the stored attempt. The fixture uses mock
 transport; the hosted app, database seal, and access grants are unchanged.
+
+### Exact customer candidate before approval
+
+The older Codex `770ca8f` draft rewrote Egyptian national aliases for all
+companies, accepted a match on one of two fields, and could update or create
+a customer, sale and execution in one call. Do not apply it wholesale.
+The current private `20261213_reviewed_pending_sale_customer_match.sql.draft`
+instead reviews one pending UUID-backed request at its exact revision.
+Only an active Sales owner/admin can ask, and only after checking the
+request's actual company, active employee and still-approved application.
+It verifies the real scoped unique index keys/predicates, not just names,
+and flags unexpected global uniqueness. It does not retire old keys.
+
+The read returns one candidate UUID in the exact company only when all
+provided supported contact fields agree. A national-format phone, a
+partial/conflicting match, or unsupported contact needs review; there
+is no national dialing inference or historical remap. The fixture uses
+two synthetic companies with the same contacts. It does not approve,
+create, link, update or send anything. Future approval must re-evaluate
+against current records under locks, independently verify normalization
+and all other writers on the isolated target, preserve company policies,
+and prove scoped sale/execution effects before any grant.
