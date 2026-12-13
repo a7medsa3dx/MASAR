@@ -64,3 +64,13 @@ preview UI flag (`TEAMHUB_PERSONAL_WORKSPACE_EMPLOYEE_TARGET_REVIEW_ENABLED`)
 are off by default. Its SQL gateway ships with no grants. The preview UI
 accepts only known choices from this list, clears old choices/results when
 scope changes, and has no save action.
+
+The save transport is separate from read-only review and remains off behind
+`TENANT_COMPANY_MONTHLY_TARGET_SAVE_ENABLED` and the paired staging origin.
+It accepts only the exact company, month, optional employee, reviewed old
+amount, proposed decimal amount, and explicit confirmation. It forwards
+the signed-in caller's bearer, not a service credential. The SQL gateway
+has no grants and rechecks scope and period through the private writer,
+then verifies the persisted value in the same transaction. A stale or
+closed review must be refreshed; a lost reply is unconfirmed, not safe to
+retry automatically. There is no browser save button in this stage.
