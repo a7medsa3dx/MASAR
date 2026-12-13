@@ -142,3 +142,25 @@ and requires verified MFA when enrolled. A failed or unconfirmed decision
 is not retried automatically. Test-only fixtures invoke the exact SQL;
 they don't enable the Edge Function or install real app grants, and there
 isn't yet a button connected to it.
+
+### Pending insert compatibility gate
+
+Run `supabase/checks/employee_sale_request_pending_write_compatibility.sql`
+on the **isolated rollout candidate**, before adding or enabling a pending
+writer. It returns a catalog fingerprint and metadata, not definitions or
+sale records. Match the exact ID and date/amount columns, request primary
+key, stable application reference and tenant composite category reference.
+An old non-null `sale_type`, missing stable columns, missing defaults for
+unprovided required columns, or an active INSERT hook blocks progression.
+The check reports existing insert privileges for later review; it does not
+change legacy grants. Defaults, constraints, direct rule/trigger definitions
+and the immediate trigger body are represented by digests. This is a drift
+signal, not a proof of transitive dependency safety or tenant access.
+
+Even `requires_isolated_insert_rehearsal` is not a green light. Review
+legacy checks that mention `sale_type`, and rehearse actual inserts with
+and without an optional category and each supported contact combination.
+Verify permissions on the new identities and that inserting pending creates
+no customer, execution, commission or sale. Do not use a legacy label as a
+placeholder for another company. No writer, ownership change, constraint
+change, grant, or historical backfill is included in this step.
