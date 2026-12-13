@@ -11,6 +11,8 @@ do $$
 declare
   v_legacy_company_id uuid;
   v_table text;
+  v_relation regclass;
+  v_existing record;
   v_tables text[] := array[
     'ad_campaigns',
     'attendance',
@@ -79,18 +81,34 @@ begin
     raise exception 'Legacy backfill is not allowed after another workspace has active members.';
   end if;
 
+  if current_setting('server_version_num')::integer < 110000 then
+    raise exception 'This first backfill requires PostgreSQL 11 or newer';
+  end if;
   foreach v_table in array v_tables loop
-    execute format('alter table public.%I add column if not exists company_id uuid', v_table);
-    execute format('update public.%I set company_id = $1 where company_id is null', v_table)
-      using v_legacy_company_id;
-    -- Temporary single-workspace default preserves legacy app writes during the cutover.
-    -- Remove these defaults before enabling multiple active company memberships.
-    execute format(
-      'alter table public.%I alter column company_id set default %L::uuid',
-      v_table,
-      v_legacy_company_id
-    );
-    execute format('alter table public.%I alter column company_id set not null', v_table);
+    -- Own the shape while inspecting the column and applying the metadata change.
+    execute format('lock table public.%I in access exclusive mode', v_table);
+    v_relation := format('public.%I', v_table)::regclass;
+    select a.atttypid, a.attnotnull, a.attgenerated, a.attidentity,
+           pg_catalog.pg_get_expr(d.adbin, d.adrelid) as default_expression
+      into v_existing
+      from pg_catalog.pg_attribute a
+      left join pg_catalog.pg_attrdef d on d.adrelid=a.attrelid and d.adnum=a.attnum
+      where a.attrelid=v_relation and a.attname='company_id' and a.attnum>0 and not a.attisdropped;
+
+    if not found then
+      -- PostgreSQL >= 11 stores a constant ADD COLUMN default without a row UPDATE.
+      -- Keep old singleton writers working during the compatibility window.
+      -- Remove these defaults before enabling multiple active company memberships.
+      execute format(
+        'alter table public.%I add column company_id uuid default %L::uuid not null',
+        v_table, v_legacy_company_id
+      );
+    elsif v_existing.atttypid <> 'pg_catalog.uuid'::regtype
+       or not v_existing.attnotnull
+       or v_existing.attgenerated <> '' or v_existing.attidentity <> ''
+       or v_existing.default_expression is distinct from format('%L::uuid',v_legacy_company_id) then
+      raise exception 'Existing company_id on public.% requires separate compatibility review', v_table;
+    end if;
 
     if not exists (
       select 1 from pg_constraint

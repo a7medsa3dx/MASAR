@@ -40,6 +40,13 @@ try{
   }
   await db.query("alter table public.attendance add column employee_id uuid references public.profiles(id)");
   await db.query("update public.attendance set employee_id=$1",[worker]);
+  const beforeAttendance=await rows("select xmin::text as row_version from public.attendance where id=1");
+  const hooked=["attendance","daily_reports","master_customers"];
+  await db.query(`create table public.fixture_update_effects (name text not null);
+    create function public.fixture_track_update() returns trigger language plpgsql as $$
+    begin insert into public.fixture_update_effects values(TG_TABLE_NAME); return new; end $$;`);
+  for(const table of hooked)await db.query(`create trigger fixture_track_update after update on public.${table}
+    for each row execute function public.fixture_track_update()`);
   await db.query(foundation);
   const [{id:legacy}]=await rows("select id from public.companies where slug='fixture-legacy'");
   await db.query("insert into public.companies(id,name,slug) values($1,'Fixture Legacy','same-display-name'),($2,'Other','other-fixture')",[original,second]);
@@ -55,8 +62,16 @@ try{
   assert.equal((await rows("select to_regclass('public.company_workspace_settings') as settings"))[0].settings,null);
   await db.query("alter table public.fixture_missing_schedule rename to work_schedules");
   await db.query("alter table public.attendance add column company_id uuid");
-  await db.query("insert into public.attendance(id,payload,employee_id,company_id) values(2,'Already scoped',$1,$2)",[worker,second]);
+  await fails(backfill,/Existing company_id on public.attendance requires separate compatibility review/);
+  assert.deepEqual(await rows("select company_id from public.attendance"),[{company_id:null}]);
+  assert.equal((await rows("select count(*)::int n from information_schema.columns where table_schema='public' and table_name=any($1) and column_name='company_id'",[tables]))[0].n,1);
+  await db.query("alter table public.attendance drop column company_id");
   await db.query(backfill);
+  assert.deepEqual(await rows("select xmin::text as row_version from public.attendance where id=1"),beforeAttendance);
+  assert.deepEqual(await rows("select name from public.fixture_update_effects"),[]);
+  await db.query("insert into public.attendance(id,payload,employee_id) values(3,'Legacy insert',$1)",[worker]);
+  assert.deepEqual(await rows("select company_id from public.attendance where id=3"),[{company_id:legacy}]);
+  await db.query("insert into public.attendance(id,payload,employee_id,company_id) values(2,'Already scoped',$1,$2)",[worker,second]);
   for(const table of tables){
     const migrated=await rows(`select company_id,payload from public.${table} where id=1`);
     assert.deepEqual(migrated,[{company_id:legacy,payload:"unchanged"}]);
@@ -68,6 +83,11 @@ try{
   await db.query("update public.company_workspace_settings set address='Owner reviewed' where company_id=$1",[legacy]);
   await db.query(backfill);
   assert.deepEqual(await rows("select address from public.company_workspace_settings"),[{address:"Owner reviewed"}]);
+  assert.deepEqual(await rows("select name from public.fixture_update_effects"),[]);
+  assert.deepEqual(await rows("select company_id from public.attendance where id=2"),[{company_id:second}]);
+  await db.query("update public.attendance set payload='fixture ordinary edit' where id=3");
+  assert.deepEqual(await rows("select name from public.fixture_update_effects"),[{name:"attendance"}]);
+  console.log("First backfill without row updates: all 52 defaults, unchanged row version, live fixture hooks only on ordinary edits, partial schema refused, rerun preserves side effects and already scoped records.");
   // Composite backfill rejects inconsistent historic links and rolls back the transaction.
   await fails(links,/violates foreign key constraint/);
   assert.equal((await rows("select count(*)::int n from pg_constraint where conname like 'tenant_member_link_%'"))[0].n,0);
