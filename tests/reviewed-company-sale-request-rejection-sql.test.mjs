@@ -2,8 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
+import {buildCompanySaleRequestReview} from "../supabase/functions/company-sale-request-review/handler.mjs";
 const base = process.env.TEAMHUB_PGLITE_MODULE;
 const draft = await readFile(new URL("../supabase/drafts/20261213_reviewed_company_sale_request_rejection.sql.draft",import.meta.url),"utf8");
+const gateway = await readFile(new URL("../supabase/drafts/20261213_reviewed_company_sale_request_gateway.sql.draft",import.meta.url),"utf8");
 const id = n => `12345678-1234-1234-1234-${String(n).padStart(12,"0")}`;
 const initial="2026-12-13T08:00:00.123456+00:00";
 
@@ -24,7 +26,7 @@ test("Postgres-compatible isolated rejection uses current exact row, roles, sett
       create table public.company_enabled_modules(company_id uuid,module_key text,enabled boolean,primary key(company_id,module_key));
       create table public.employee_sale_requests(
         id uuid primary key, company_id uuid not null, employee_id uuid not null, status text not null,
-        amount numeric not null, manager_comment text, reviewed_by uuid references public.profiles(id),
+        sale_date date not null default date '2026-12-12', amount numeric not null, manager_comment text, reviewed_by uuid references public.profiles(id),
         reviewed_at timestamptz, updated_at timestamptz not null
       );
       alter table public.employee_sale_requests enable row level security;
@@ -41,16 +43,27 @@ test("Postgres-compatible isolated rejection uses current exact row, roles, sett
         ('${id(32)}','${id(50)}','${id(1)}','pending',300,'${initial}');
     `);
     await pg.exec(draft);
+    await pg.exec(gateway);
     const call=(a,c,r,stamp=initial,message="Not accepted")=>pg.query(
       "select private.reject_reviewed_company_sale_request($1,$2,$3,$4,$5) as result",[id(a),id(c),id(r),stamp,message]);
     const denies=(reply,code)=>assert.rejects(reply,error=>error.code===code);
     const grants=await pg.query(`select role,has_function_privilege(role,'private.reject_reviewed_company_sale_request(uuid,uuid,uuid,timestamptz,text)','execute') as allowed
       from (values ('anon'),('authenticated'),('service_role')) roles(role)`);
     assert.deepEqual(grants.rows.map(row=>row.allowed),[false,false,false]);
+    const reads=(a,c,r)=>pg.query("select public.read_company_sale_request_for_review($1,$2,$3) as result",[id(a),id(c),id(r)]);
+    const first=(await reads(1,10,30)).rows[0].result;
+    assert.deepEqual(first,{company_id:id(10),request_id:id(30),sale_date:"2026-12-12",amount:"100",status:"pending",updated_at:initial});
+    const exposed=await pg.query(`select role, has_function_privilege(role,'public.read_company_sale_request_for_review(uuid,uuid,uuid)','execute') as r,
+      has_function_privilege(role,'public.reject_company_sale_request_after_review(uuid,uuid,uuid,timestamptz,text)','execute') as w
+      from (values ('anon'),('authenticated'),('service_role')) roles(role)`);
+    assert.deepEqual(exposed.rows.map(({r,w})=>[r,w]),[[false,false],[false,false],[false,false]]);
+    await denies(reads(1,10,31),"42501");await denies(reads(3,10,30),"42501");
+    await denies(reads(1,50,32),"42501");
     await denies(call(1,10,31),"42501");await denies(call(1,20,31),"42501");
     await denies(call(3,10,30),"42501");await denies(call(1,50,32),"42501");
     await pg.exec(`update public.company_enabled_modules set enabled=false where company_id='${id(10)}'`);
     await denies(call(1,10,30),"42501");
+    await denies(reads(1,10,30),"42501");
     await pg.exec(`update public.company_enabled_modules set enabled=true where company_id='${id(10)}'`);
     await denies(call(1,10,30,initial.replace("123456","123455")),"PT409");
     await denies(call(1,10,30,"infinity"),"22023");
@@ -66,10 +79,32 @@ test("Postgres-compatible isolated rejection uses current exact row, roles, sett
       create table public.fixture_dependent(id uuid,status text, foreign key(id,status) references public.employee_sale_requests(id,status) on update cascade)`);
     await denies(call(1,10,30),"PT409");
     await pg.exec("drop table public.fixture_dependent");
-    const accepted=(await call(1,10,30,initial,"  Needs clarification  ")).rows[0].result;
+    // Local synthetic Auth and transport, but both operations execute the exact SQL wrappers.
+    const origin="https://test.invalid";
+    const handler=buildCompanySaleRequestReview({origin,enabled:()=>true,getAuth:()=>({
+      getUser:async()=>({data:{user:{id:id(1),is_anonymous:false,email_confirmed_at:"2026-12-12T00:00:00Z"}}})
+    }),getService:()=>({async rpc(name,args){
+      assert.equal(args.p_actor,id(1));
+      if(name==="read_company_sale_request_for_review") return {data:(await reads(1,10,30)).rows[0].result};
+      assert.equal(name,"reject_company_sale_request_after_review");
+      const sql="select public.reject_company_sale_request_after_review($1,$2,$3,$4,$5) as result";
+      const params=[args.p_actor,args.p_company,args.p_request,args.p_expected_updated_at,args.p_comment];
+      try{return {data:(await pg.query(sql,params)).rows[0].result};}catch(error){return {error};}
+    }})});
+    const edge=body=>handler(new Request(origin,{method:"POST",headers:{Origin:origin,Authorization:"Bearer local-fixture"},
+      body:JSON.stringify({company_id:id(10),request_id:id(30),...body})}));
+    const opened=await edge({action:"read"});
+    assert.equal(opened.status,200);
+    assert.deepEqual(await opened.json(),first);
+    const decision={action:"reject",expected_updated_at:first.updated_at,comment:"  Needs clarification  ",confirmed:true};
+    const submitted=await edge(decision);
+    assert.equal(submitted.status,200);
+    const accepted=await submitted.json();
+    assert.equal((await edge(decision)).status,409);
     assert.equal(accepted.status,"rejected");
     assert.equal(accepted.company_id,id(10));assert.equal(accepted.request_id,id(30));
     assert.notEqual(accepted.updated_at,initial);
+    assert.deepEqual((await reads(1,10,30)).rows[0].result,{...first,status:"rejected",updated_at:accepted.updated_at});
     await denies(call(1,10,30),"PT409"); // deliberate re-read, never a second write
     const {rows}=await pg.query("select status,amount::text,manager_comment,reviewed_by::text,reviewed_at=updated_at fixed_revision from public.employee_sale_requests order by id");
     assert.deepEqual(rows,[{status:"rejected",amount:"100",manager_comment:"Needs clarification",reviewed_by:id(1),fixed_revision:true},

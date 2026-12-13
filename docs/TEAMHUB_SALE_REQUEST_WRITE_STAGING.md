@@ -131,3 +131,14 @@ live employee database for this rehearsal.
 - `770ca8f` is not included. Approval, matching customers, sales/execution
   writes and commissions remain separate, disabled work. The old
   company's commission rules do not become defaults for anyone else.
+
+The ungranted `20261213_reviewed_company_sale_request_gateway.sql.draft`
+adds a separately scoped review of one request. It returns only company ID,
+request ID, date, amount, status and precise revision; no customer contact.
+The staged `company-sale-request-review` Edge Function requires the
+explicit standalone `TENANT_COMPANY_SALE_REQUEST_REVIEW_ENABLED=true`
+flag and the exact verified isolated origin. It derives the actor from Auth
+and requires verified MFA when enrolled. A failed or unconfirmed decision
+is not retried automatically. Test-only fixtures invoke the exact SQL;
+they don't enable the Edge Function or install real app grants, and there
+isn't yet a button connected to it.

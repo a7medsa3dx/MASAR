@@ -1,0 +1,42 @@
+-- DRAFT ONLY. Requires the reviewed rejection helper. No grants are installed.
+begin;
+create function public.read_company_sale_request_for_review(
+ p_actor uuid,p_company uuid,p_request uuid
+)
+returns jsonb language plpgsql security definer
+set search_path='' set row_security=off set timezone='UTC' set datestyle='ISO, YMD' as $fn$
+declare receipt jsonb;
+begin
+  select pg_catalog.jsonb_build_object('company_id',r.company_id,'request_id',r.id,
+    'status',r.status,'updated_at',r.updated_at,'sale_date',r.sale_date,'amount',r.amount::text)
+    into strict receipt
+    from public.company_memberships m
+    join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    join public.company_enabled_modules cfg on cfg.company_id=c.id and cfg.module_key='sales' and cfg.enabled
+    join public.employee_sale_requests r on r.company_id=c.id and r.id=p_request
+    where m.user_id=p_actor and m.company_id=p_company and m.role in ('owner','admin') and m.status='active'
+      and c.status='active' and nullif(pg_catalog.btrim(c.slug),'') is not null and c.slug<>'el-lithy-group'
+      and p.active is true and p.account_status='active'
+      and r.status in ('pending','rejected','recorded')
+      and (r.status<>'pending' or (r.reviewed_by is null and r.reviewed_at is null))
+      and pg_catalog.isfinite(r.sale_date) and pg_catalog.isfinite(r.updated_at)
+      and r.amount between 0.01 and 999999999999.99 and r.amount=pg_catalog.round(r.amount,2);
+  return receipt;
+exception
+  when no_data_found then raise insufficient_privilege using message='Company sale review unavailable';
+  when too_many_rows then raise sqlstate 'PT409' using message='Company sale review unavailable';
+end;
+$fn$;
+
+create function public.reject_company_sale_request_after_review(
+ p_actor uuid,p_company uuid,p_request uuid,p_expected_updated_at timestamptz,p_comment text
+)
+returns jsonb language sql security definer
+set search_path='' set row_security=off set timezone='UTC' as $fn$
+ select private.reject_reviewed_company_sale_request(p_actor,p_company,p_request,p_expected_updated_at,p_comment);
+$fn$;
+revoke all on function public.read_company_sale_request_for_review(uuid,uuid,uuid),
+ public.reject_company_sale_request_after_review(uuid,uuid,uuid,timestamptz,text)
+ from public,anon,authenticated,service_role;
+commit;
