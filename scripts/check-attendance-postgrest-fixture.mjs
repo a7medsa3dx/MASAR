@@ -51,6 +51,8 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
       const {prepareDailyReportHttpFixture}=await import("./check-employee-daily-report-http-fixture.mjs");
       await prepareDailyReportHttpFixture(db,north,south);
       if(sdkModule){
+        const {prepareReportsSettingHttp}=await import("./check-company-reports-setting-http-fixture.mjs");
+        await prepareReportsSettingHttp(db);
         const {prepareAttendanceWriteFixture}=await import("./check-attendance-write-http-fixture.mjs");
         await prepareAttendanceWriteFixture(db,[[north,employeeNorth],[south,employeeSouth]]);
         const {prepareCampaignArchiveHttp}=await import("./check-company-campaign-archive-http-fixture.mjs");
@@ -134,6 +136,8 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
         await connected(database,db=>checkPrivateNoteHttp({db,sdkModule,...args}));
         const {checkTeamLeaderHttp}=await import("./check-company-team-leader-http-fixture.mjs");
         await connected(database,db=>checkTeamLeaderHttp({db,sdkModule,...args}));
+        const {checkReportsSettingHttp}=await import("./check-company-reports-setting-http-fixture.mjs");
+        await connected(database,db=>checkReportsSettingHttp({db,sdkModule,...args}));
         const saved=await records(list,employeeSouth);
         assert.equal(saved.length,2);
         assert.ok(saved.every(row=>row.company_id===south));

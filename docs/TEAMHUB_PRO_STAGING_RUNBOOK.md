@@ -554,6 +554,14 @@ Verify the exact deployed writer and table hooks before exposing any paired
 gateway. Do not use the older Reports setter or enable either employee flag
 as part of testing the owner setting.
 
+The paired `company-reports-setting` Edge handler requires the verified
+staging project and origin plus its own default-off server flag. Only the
+verified owner/admin can read the exact Reports setting or save a reviewed
+change. The service adapters ship without grants; use a disposable local
+service-role grant only for the fixture. Preserve the unrounded timestamp
+and treat a conflict as a request to review again, not as permission to
+auto-retry.
+
 Do not use an exemption or an elapsed deadline as an inferred submission
 lock. The legacy UI describes those rules in terms of deductions; the
 deployed SQL trigger policy is not present in this checkout. Before wiring

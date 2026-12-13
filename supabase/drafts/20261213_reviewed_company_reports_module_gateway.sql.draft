@@ -1,0 +1,35 @@
+-- DRAFT ONLY. Service adapter after the private reviewed Reports transaction.
+-- No role may execute these APIs by default. Never grant a p_actor adapter to browsers.
+begin;
+create function public.read_reviewed_company_reports_setting(p_actor uuid,p_company uuid)
+returns jsonb
+language plpgsql stable security definer
+set search_path='' set row_security=off set timezone='UTC' as $fn$
+declare receipt jsonb;
+begin
+  select pg_catalog.jsonb_build_object('company_id',c.id,'module_key','reports',
+    'enabled',cfg.enabled,'changed_at',cfg.changed_at) into receipt
+  from public.company_memberships m
+  join public.companies c on c.id=m.company_id
+  join public.profiles p on p.id=m.user_id
+  left join public.company_enabled_modules cfg on cfg.company_id=c.id and cfg.module_key='reports'
+  where m.company_id=p_company and m.user_id=p_actor and m.status='active' and m.role in ('owner','admin')
+    and c.status='active' and nullif(pg_catalog.btrim(c.slug),'') is not null and c.slug<>'el-lithy-group'
+    and p.active is true and p.account_status='active';
+  if not found then raise insufficient_privilege using message='Company Reports administration required'; end if;
+  return receipt;
+end;
+$fn$;
+
+create function public.save_reviewed_company_reports_setting(
+  p_actor uuid,p_company uuid,p_expected_enabled boolean,p_expected_changed_at timestamptz,p_enabled boolean
+)
+returns jsonb
+language sql security definer
+set search_path='' set timezone='UTC' as $fn$
+  select private.save_reviewed_company_reports_module(p_actor,p_company,p_expected_enabled,p_expected_changed_at,p_enabled)
+$fn$;
+revoke all on function public.read_reviewed_company_reports_setting(uuid,uuid),
+  public.save_reviewed_company_reports_setting(uuid,uuid,boolean,timestamptz,boolean)
+  from public,anon,authenticated,service_role;
+commit;
