@@ -297,3 +297,13 @@ loopback Chromium fixture with `TEAMHUB_TEST_ATTENDANCE_WORK_DATE=1` to use
 different work dates per company. Manager date pickers, attendance history and
 scheduled attendance consumers are unchanged and still require review before
 rollout.
+
+Manager daily attendance has its own optional
+`TEAMHUB_COMPANY_MANAGER_ATTENDANCE_CALENDAR_ENABLED` switch. It uses the
+authenticated owner/admin's selected-company settings for the default work
+date, on-screen times and CSV time labels. The legacy company remains on
+Cairo. If the zone cannot be confirmed, the manager must pick a stored work
+date; times are clearly shown in UTC instead of guessing. The isolated
+Chromium manager attendance fixture checks different default dates, a stale
+company switch, invalid settings and zone-labeled exports. This does not
+change historical records, monthly management reports, or hosted settings.

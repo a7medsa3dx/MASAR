@@ -1,11 +1,22 @@
 import {captureCompanyAdminScope,loadCompanyAttendanceReport} from "./company-attendance-report-client.mjs";
 import {loadCompanyMemberAdminRoster} from "./company-member-admin-directory-client.mjs";
+import {readCompanyWorkSchedule} from "./company-work-schedule.mjs";
 import {resolveTenantDashboardRoute} from "./company-dashboard-entry.mjs";
 
 const ID=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const PAGE=30;
 const clean=(value,max)=>typeof value==="string"?value.trim().slice(0,max):"";
-const cairoDate=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Cairo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+const CAIRO="Africa/Cairo";
+const namedZone=value=>typeof value==="string"&&/^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+.-]+)+)$/.test(value);
+// No fallback to a browser or Cairo date for unconfirmed company settings.
+function managerAttendanceCalendar(provider,snapshot){
+  const schedule=readCompanyWorkSchedule(provider,snapshot.userId);
+  const slug=snapshot.company?.active?.company?.slug;
+  if(!schedule||typeof slug!=="string"||!slug.trim())return null;
+  if(slug==="el-lithy-group")return CAIRO;
+  return namedZone(schedule.zone)?schedule.zone:null;
+}
+const zonedDate=(timeZone,now=new Date())=>new Intl.DateTimeFormat("en-CA",{timeZone,year:"numeric",month:"2-digit",day:"2-digit"}).format(now);
 const dateValid=value=>typeof value==="string"&&/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)&&
   Number.isFinite(Date.parse(value+"T00:00:00Z"))&&new Date(value+"T00:00:00Z").toISOString().slice(0,10)===value;
 
@@ -36,14 +47,14 @@ export function projectManagerCompanyAttendance({employees,records,daysOff}){
   });
 }
 
-export function buildCompanyAttendanceCsv({rows,day,company,labels,headers,yes,no}){
+export function buildCompanyAttendanceCsv({rows,day,company,labels,headers,yes,no,timeZone=CAIRO}){
   if(!dateValid(day))throw new Error("Invalid attendance export date.");
   const escape=value=>{
     const text=String(value??"").replace(/[\u0000-\u001f\u007f-\u009f]/g," ");
     const safe=/^[\s\u200b-\u200f\u202a-\u202e\u2060-\u206f]*[=+@-]/u.test(text)?"'"+text:text;
     return '"'+safe.replaceAll('"','""')+'"';
   };
-  const fmt=new Intl.DateTimeFormat("sv-SE",{timeZone:"Africa/Cairo",year:"numeric",month:"2-digit",day:"2-digit",
+  const fmt=new Intl.DateTimeFormat("sv-SE",{timeZone,year:"numeric",month:"2-digit",day:"2-digit",
     hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
   const time=value=>value?fmt.format(new Date(value)):"";
   const body=rows.map(row=>[company,day,row.name,labels[row.state],time(row.arrival),time(row.departure),row.late,row.suspended?yes:no]);
@@ -52,7 +63,8 @@ export function buildCompanyAttendanceCsv({rows,day,company,labels,headers,yes,n
 
 export function installCompanyManagerAttendance({windowRef=globalThis.window,provider,supabase,
   enabled=windowRef?.TEAMHUB_COMPANY_MANAGER_ATTENDANCE_ENABLED===true,
-  canExport=()=>windowRef?.TEAMHUB_COMPANY_ATTENDANCE_EXPORT_ENABLED===true}={}){
+  canExport=()=>windowRef?.TEAMHUB_COMPANY_ATTENDANCE_EXPORT_ENABLED===true,
+  companyCalendarEnabled=windowRef?.TEAMHUB_COMPANY_MANAGER_ATTENDANCE_CALENDAR_ENABLED===true}={}){
   if(enabled!==true||provider?.enabled!==true||!supabase?.auth?.getSession)return null;
   const doc=windowRef.document,section=doc?.getElementById("dashboardSection");
   if(!section)return null;
@@ -62,7 +74,7 @@ export function installCompanyManagerAttendance({windowRef=globalThis.window,pro
   const label=build("label"),date=build("input"),submit=build("button"),previous=build("button"),next=build("button");
   const download=build("button"),exportStatus=build("p");
   exportStatus.setAttribute("role","status");download.hidden=true;
-  date.type="date";date.value=cairoDate();
+  date.type="date";date.value=companyCalendarEnabled?"":zonedDate(CAIRO);
   [submit,previous,next,download].forEach(button=>{button.type="button";button.className="btn sec";});
   label.append(tr("تاريخ الحضور ","Attendance date "),date);
   status.setAttribute("role","status");panel.className="card";panel.setAttribute("data-company-manager-attendance","");
@@ -76,16 +88,25 @@ export function installCompanyManagerAttendance({windowRef=globalThis.window,pro
   function sync(){
     if(closed)return;
     if(!visible()||!managerCurrent(scope)){
-      scope=null;panel.open=false;clear();date.value=cairoDate();
+      scope=null;panel.open=false;clear();date.value=companyCalendarEnabled?"":zonedDate(CAIRO);
       if(visible()){
         const snapshot=provider.getSnapshot(),route=resolveTenantDashboardRoute(snapshot,snapshot.userId);
-        if(route?.shell==="manager")try{scope={secure:captureCompanyAdminScope(provider),userId:snapshot.userId,
-          name:clean(snapshot.company?.active?.company?.name,120)};}catch{ /* Keep closed. */ }
+        if(route?.shell==="manager")try{
+          const secure=captureCompanyAdminScope(provider);
+          const zone=companyCalendarEnabled?managerAttendanceCalendar(provider,snapshot):CAIRO;
+          if(secure.isCurrent()){
+            scope={secure,userId:snapshot.userId,name:clean(snapshot.company?.active?.company?.name,120),zone};
+            if(zone&&companyCalendarEnabled)date.value=zonedDate(zone);
+          }
+        }catch{ /* Keep closed. */ }
       }
     }
     panel.hidden=!scope||!visible();
     title.textContent=tr("تقرير الحضور اليومي","Daily attendance report");
     workspace.textContent=scope?tr("الشركة: ","Workspace: ")+scope.name:"";
+    if(scope&&companyCalendarEnabled)workspace.textContent+=scope.zone
+      ? tr(" · التوقيت: "," · Time zone: ")+scope.zone
+      : tr(" · توقيت الشركة مش متأكد. اختار يوم العمل؛ الأوقات معروضة بـ UTC."," · Company time zone unconfirmed. Choose the work date; times shown in UTC.");
     download.textContent=tr("نزّل الحضور CSV","Download attendance CSV");
     submit.textContent=tr("اعرض التقرير","Load report");previous.textContent=tr("السابق","Previous");next.textContent=tr("التالي","Next");
   }
@@ -95,7 +116,7 @@ export function installCompanyManagerAttendance({windowRef=globalThis.window,pro
     });
   function render(){
     const labels=stateLabels();
-    const fmt=new Intl.DateTimeFormat(tr("ar-EG","en-GB"),{timeZone:"Africa/Cairo",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+    const fmt=new Intl.DateTimeFormat(tr("ar-EG","en-GB"),{timeZone:scope?.zone??"UTC",hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
     items.replaceChildren(...displayed.slice(page*PAGE,(page+1)*PAGE).map(row=>{
       const node=build("li");
       node.textContent=[row.name||tr("موظف","Employee"),labels[row.state],
@@ -125,7 +146,11 @@ export function installCompanyManagerAttendance({windowRef=globalThis.window,pro
   const read=day=>loadCompanyAttendanceReport({supabase,contextProvider:provider,date:day,verifyRowScope:true,
     loadEmployeeChoices:()=>loadCompanyMemberAdminRoster({supabase,contextProvider:provider})});
   async function load(){
-    if(closed||!managerCurrent(scope)||!visible()||!panel.open||submit.disabled||!dateValid(date.value))return;
+    if(closed||!managerCurrent(scope)||!visible()||!panel.open||submit.disabled)return;
+    if(!dateValid(date.value)){
+      if(companyCalendarEnabled)status.textContent=tr("اختار تاريخ حضور صحيح.","Choose a valid attendance date.");
+      return;
+    }
     clear();const ticket=version,day=date.value,captured=scope;
     const current=()=>!closed&&ticket===version&&scope===captured&&managerCurrent(captured)&&panel.open&&visible()&&day===date.value;
     submit.disabled=true;status.textContent=tr("جارٍ تحميل التقرير…","Loading report…");
@@ -152,9 +177,11 @@ export function installCompanyManagerAttendance({windowRef=globalThis.window,pro
       if(!displayed.length){
         exportStatus.textContent=tr("مفيش بيانات للتصدير في اليوم ده.","No records to export for this date.");return;
       }
-      const csv=buildCompanyAttendanceCsv({rows:displayed,day,company:captured.name,labels:stateLabels(),yes:tr("نعم","Yes"),no:tr("لا","No"),
-        headers:tr(["الشركة","التاريخ","الموظف","الحالة","الدخول (القاهرة)","الانصراف (القاهرة)","دقائق التأخير","موقوف حاليًا"],
-          ["Workspace","Date","Employee","Status","In (Cairo)","Out (Cairo)","Minutes late","Currently suspended"])});
+      const timeZone=captured.zone??"UTC";
+      const zoneLabel=companyCalendarEnabled?timeZone:tr("القاهرة","Cairo");
+      const csv=buildCompanyAttendanceCsv({rows:displayed,day,company:captured.name,labels:stateLabels(),yes:tr("نعم","Yes"),no:tr("لا","No"),timeZone,
+        headers:tr(["الشركة","التاريخ","الموظف","الحالة",`الدخول (${zoneLabel})`,`الانصراف (${zoneLabel})`,"دقائق التأخير","موقوف حاليًا"],
+          ["Workspace","Date","Employee","Status",`In (${zoneLabel})`,`Out (${zoneLabel})`,"Minutes late","Currently suspended"])});
       const url=windowRef.URL.createObjectURL(new windowRef.Blob([csv],{type:"text/csv;charset=utf-8"}));
       const link=build("a");link.href=url;link.download="attendance-"+day+".csv";link.hidden=true;
       panel.append(link);

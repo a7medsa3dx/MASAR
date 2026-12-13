@@ -6,12 +6,14 @@ const {chromium}=await import(pathToFileURL(process.env.TEAMHUB_PLAYWRIGHT_MODUL
 const html=`<!DOCTYPE html><html lang="en"><body><section id="dashboardSection"></section><script type="module">
 import {installCompanyManagerAttendance} from "/platform/company-manager-attendance-view.mjs";
 const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0"),owner=id(1),north=id(10),south=id(20);
-let company=north,role="owner",active,authUser=owner;
+let company=north,role="owner",active,authUser=owner,zoneOverride;
+const companyZone=()=>zoneOverride??(company===north?"Pacific/Kiritimati":"America/Los_Angeles");
 window.calls=[];window.hold=false;window.mismatch=false;window.rosterDenied=false;
 const label=()=>company===north?"Fixture North":"Fixture South";
-const publish=()=>{active={actor:{role,user_id:authUser,company_id:company},company:{id:company,name:label()}};
+const publish=()=>{active={actor:{role,user_id:authUser,company_id:company},company:{id:company,name:label(),slug:company===north?"north":"south"},company_settings:{timezone:companyZone()}};
   window.dispatchEvent(new Event("teamhub:company-context-change"));};
 window.chooseSouth=()=>{company=south;publish();};
+window.setInvalidZone=()=>{zoneOverride="Mars/Olympus";publish();};
 window.employee=()=>{role="member";publish();};
 publish();
 const provider={enabled:true,getSnapshot:()=>({authStatus:authUser?"authenticated":"unauthenticated",userId:authUser,
@@ -43,11 +45,12 @@ const supabase={auth:{async getSession(){return {data:{session:authUser?{user:{i
    return query;
  }};
 if(location.search!=="?off")window.TEAMHUB_COMPANY_MANAGER_ATTENDANCE_ENABLED=true;
-window.TEAMHUB_COMPANY_ATTENDANCE_EXPORT_ENABLED=location.search==="?export";
+window.TEAMHUB_COMPANY_ATTENDANCE_EXPORT_ENABLED=["?export","?calendar"].includes(location.search);
+window.TEAMHUB_COMPANY_MANAGER_ATTENDANCE_CALENDAR_ENABLED=location.search==="?calendar";
 installCompanyManagerAttendance({provider,supabase});
 </script></body></html>`;
 const server=createServer(async(req,res)=>{
-  if(["/","/?off","/?export"].includes(req.url))return res.writeHead(200,{"Content-Type":"text/html"}).end(html);
+  if(["/","/?off","/?export","/?calendar"].includes(req.url))return res.writeHead(200,{"Content-Type":"text/html"}).end(html);
   if(!/^\/platform\/[a-z-]+\.mjs$/.test(req.url))return res.writeHead(404).end();
   try{res.writeHead(200,{"Content-Type":"text/javascript"}).end(await readFile(new URL(".."+req.url,import.meta.url)));}
   catch{res.end();}
@@ -110,5 +113,36 @@ try{
  assert.doesNotMatch(await panel.textContent(),/Fixture South Staff/);
  await p.evaluate(()=>window.employee());await panel.waitFor({state:"hidden"});
  assert.ok(await p.evaluate(()=>calls.some(row=>row.day==="2026-01-05")));
+ await p.goto(origin+"/?calendar");
+ const calendarDay=panel.getByLabel("Attendance date");
+ assert.equal(await calendarDay.inputValue(),"2026-12-13"); // UTC+14, next day at fixed 11:00 UTC.
+ await open();
+ await panel.getByText(/Fixture North Staff · Present · In 22:00/).waitFor();
+ assert.ok(await p.evaluate(()=>calls.every(row=>row.day==="2026-12-13")));
+ const zonedDownload=p.waitForEvent("download");await csvButton.click();
+ const zonedCsv=await zonedDownload;
+ assert.equal(zonedCsv.suggestedFilename(),"attendance-2026-12-13.csv");
+ const zonedRaw=await readFile(await zonedCsv.path(),"utf8");
+ assert.match(zonedRaw,/In \(Pacific\/Kiritimati\)/);
+ assert.match(zonedRaw,/Fixture North Staff","Present","2026-12-13 22:00"/);
+ await p.evaluate(()=>{window.hold=true;});await panel.getByRole("button",{name:"Load report"}).click();
+ await p.waitForFunction(()=>typeof window.release==="function");
+ await p.evaluate(()=>{window.chooseSouth();window.release();});
+ await p.waitForFunction(()=>!document.querySelector("[data-company-manager-attendance]").open);
+ assert.equal(await calendarDay.inputValue(),"2026-12-12"); // UTC-8.
+ assert.doesNotMatch(await panel.textContent(),/Fixture North Staff/);
+ await open();
+ await panel.getByText("Fixture South Staff · Approved leave",{exact:true}).waitFor();
+ assert.ok(await p.evaluate(()=>calls.filter(row=>row.pinned.endsWith("020")).every(row=>row.day==="2026-12-12")));
+ await p.evaluate(()=>window.setInvalidZone());
+ await p.waitForFunction(()=>!document.querySelector("[data-company-manager-attendance]").open);
+ assert.equal(await calendarDay.inputValue(),"");
+ const beforeInvalid=await p.evaluate(()=>calls.length);
+ await open();await panel.getByText("Choose a valid attendance date.",{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>calls.length),beforeInvalid);
+ await calendarDay.fill("2026-12-10");await panel.getByRole("button",{name:"Load report"}).click();
+ await panel.getByText("Fixture South Staff · Approved leave",{exact:true}).waitFor();
+ assert.ok(await p.evaluate(()=>calls.slice(-2).every(row=>row.day==="2026-12-10")));
+ console.log("Manager company calendar: two exact local days, zoned attendance and CSV, stale switch rejected, invalid timezone requires a manual day.");
  console.log("Chromium manager attendance: default off, date filter, two companies, suspended staff history retained, stale and mismatched rows rejected, role change closed; opt-in CSV checks fresh permissions and is canceled on workspace switch.");
 }finally{await browser?.close();await new Promise(resolve=>server.close(resolve));}

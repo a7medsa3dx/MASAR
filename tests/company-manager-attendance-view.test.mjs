@@ -29,3 +29,12 @@ test("attendance CSV only emits fixed columns, quotes names, and handles Cairo s
  assert.doesNotMatch(csv,/hidden/);
  assert.throws(()=>buildCompanyAttendanceCsv({day:"2027-02-30"}),/Invalid/);
 });
+
+test("manager attendance CSV formats the same instant in the selected company's zone",()=>{
+ const common={day:"2026-12-12",company:"Fixture",labels:{present:"Present"},yes:"Yes",no:"No",
+  headers:["Workspace","Date","Employee","Status","In","Out","Late","Suspended"],
+  rows:[{name:"Employee",state:"present",arrival:"2026-12-12T11:00:00Z",late:0,suspended:false}]};
+ assert.match(buildCompanyAttendanceCsv({...common,timeZone:"America/Los_Angeles"}),/"Present","2026-12-12 03:00"/);
+ assert.match(buildCompanyAttendanceCsv({...common,timeZone:"Pacific/Kiritimati"}),/"Present","2026-12-13 01:00"/);
+ assert.throws(()=>buildCompanyAttendanceCsv({...common,timeZone:"Mars/Olympus"}),RangeError);
+});
