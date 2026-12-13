@@ -255,3 +255,10 @@ fixture (`TEAMHUB_TEST_TEAM_LEADER_DASHBOARD=1` and
 `TEAMHUB_TEST_TEAM_LEADER_ATTENDANCE=1`) verifies date and company
 changes, scope mismatches/denial and no inferred absence. It does not
 grant access to the staged database route.
+
+For workspace creation, the synthetic SQL checks use the same private
+initializer for self-service and verified platform owner handoffs.
+The initializer sets neutral placeholders only. It leaves time/region,
+attendance policy, location, deductions and module activation for a
+company's own setup, and cannot overwrite an existing settings row.
+The legacy workspace migration and existing records are unchanged.
