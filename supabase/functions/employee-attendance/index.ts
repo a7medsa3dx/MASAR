@@ -222,7 +222,8 @@ Deno.serve(async (req) => {
     }
     const { action: rawAction, latitude, longitude, accuracy, company_id } = body;
     const action = typeof rawAction === "string" ? rawAction : "";
-    if (action === "status" && typeof company_id !== "string") {
+    const enforceCompanyModule = Deno.env.get("TENANT_EMPLOYEE_ATTENDANCE_MODULE_GATE_ENABLED") === "true";
+    if ((action === "status" || enforceCompanyModule) && typeof company_id !== "string") {
       return respond({ error: "اختيار الشركة مطلوب لعرض حالة الحضور" }, 400);
     }
     if (
@@ -249,6 +250,18 @@ Deno.serve(async (req) => {
     const actor = tenantResolution.actor;
     if (!requireTenantRole(actor, ["member"])) {
       return respond({ error: "هذه الخدمة متاحة للموظفين النشطين فقط" }, 403);
+    }
+
+    // Off by default pending isolated rollout. In tenant mode no omitted company
+    // or unsupported/missing settings authorize an attendance request.
+    if (enforceCompanyModule) {
+      const { data: enabled, error: moduleError } = await admin.rpc("check_company_employee_attendance_module", {
+        p_actor: authData.user.id,
+        p_company: actor.companyId,
+      });
+      if (moduleError || enabled !== true) {
+        return respond({ code: "COMPANY_ATTENDANCE_UNAVAILABLE", error: "الحضور غير متاح في الشركة المحددة" }, 403);
+      }
     }
 
     const { data: companyIdentity, error: companyIdentityError } = await admin

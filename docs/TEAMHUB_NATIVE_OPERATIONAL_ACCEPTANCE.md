@@ -262,3 +262,13 @@ The initializer sets neutral placeholders only. It leaves time/region,
 attendance policy, location, deductions and module activation for a
 company's own setup, and cannot overwrite an existing settings row.
 The legacy workspace migration and existing records are unchanged.
+
+An isolated employee-attendance rehearsal enables
+`TENANT_EMPLOYEE_ATTENDANCE_MODULE_GATE_ENABLED=true` and gives the
+minimal company/employee gate RPC a service-role grant **only in the
+fixture**. It confirms no omitted company, disabled/missing module,
+or other-company access; alongside the active company's regular shift,
+it checks a subsequent request after disabling Attendance. The shipped
+draft grants no execution and the flag defaults off for compatibility.
+This is a request-entry check, not a claim that a previous request
+already executing when a module is disabled can be interrupted.

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {registerHooks} from "node:module";
-import {realpath} from "node:fs/promises";
+import {readFile,realpath} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
 
 export async function prepareAttendanceWriteFixture(db,pairs){
@@ -22,6 +22,11 @@ export async function prepareAttendanceWriteFixture(db,pairs){
     grant select on public.companies,public.profiles,public.company_memberships,public.company_workspace_settings,
       public.employee_work_schedules,public.employee_days_off,public.employee_task_settings to service_role;
     grant select,insert,update on public.attendance to service_role;`);
+  await db.query(await readFile(new URL("../supabase/drafts/20261213_employee_attendance_module_gate.sql.draft",import.meta.url),"utf8"));
+  const gate="public.check_company_employee_attendance_module(uuid,uuid)";
+  for(const role of ["anon","authenticated","service_role"])
+    assert.equal((await db.query("select has_function_privilege($1,$2,'execute') allowed",[role,gate])).rows[0].allowed,false);
+  await db.query(`grant execute on function ${gate} to service_role`); // Fixture only.
   for(const [n,[company,employee]] of pairs.entries()){
     await db.query("update public.companies set slug=$2 where id=$1",[company,"fixture-company-"+n]);
     await db.query("update public.profiles set full_name=$2 where id=$1",[employee,"Fixture employee "+n]);
@@ -39,9 +44,10 @@ export async function checkAttendanceThroughEntry({db,sdkModule,authOrigin,restO
   const hooks=registerHooks({resolve(specifier,context,next){
     return next(specifier==="npm:@supabase/supabase-js@2"?sdkUrl:specifier,context);
   }});
-  let entry;
+  let entry,enforceModule=false;
   globalThis.Deno={serve(handler){entry=handler;},env:{get:key=>({
     SUPABASE_URL:restOrigin,SUPABASE_ANON_KEY:"fixture-anon-not-a-real-key",SUPABASE_SERVICE_ROLE_KEY:fixtureServiceToken,
+    TENANT_EMPLOYEE_ATTENDANCE_MODULE_GATE_ENABLED:String(enforceModule),
   })[key]}};
   globalThis.fetch=(input,options)=>{
     const request=new Request(input,options),u=new URL(request.url);
@@ -59,6 +65,23 @@ export async function checkAttendanceThroughEntry({db,sdkModule,authOrigin,restO
       method:"POST",headers:{Authorization:"Bearer "+sessions[employee].token,"Content-Type":"application/json"},
       body:JSON.stringify({action,company_id:company,latitude:10,longitude:15,accuracy:10}),
     }));
+    const moduleDenied=async(action,company,employee)=>{
+      const result=await call(action,company,employee);
+      assert.equal(result.status,403);
+      assert.equal((await result.json()).code,"COMPANY_ATTENDANCE_UNAVAILABLE");
+    };
+    enforceModule=true;
+    assert.equal((await call("check_in",undefined,1)).status,400);
+    await moduleDenied("status",north,0); // Missing module row is off.
+    await moduleDenied("check_in",south,1);
+    assert.equal((await call("status",north,1)).status,403); // Different company membership.
+    await db.query(`insert into public.company_enabled_modules(company_id,module_key,enabled,changed_by)
+      values($1,'attendance',false,$3),($2,'attendance',true,$4)`,
+      [north,south,sessions[2].userId,sessions[3].userId]);
+    await moduleDenied("check_out",north,0); // Explicitly off.
+    assert.equal((await call("status",south,1)).status,200);
+    assert.equal((await db.query("select count(*)::int as n from public.attendance where check_in is not null")).rows[0].n,0);
+    await db.query("update public.company_enabled_modules set enabled=true where company_id=$1 and module_key='attendance'",[north]);
     const blocked=await call("check_in",north,0);
     assert.equal(blocked.status,403);
     assert.match((await blocked.json()).error,/إجازة معتمدة/);
@@ -73,10 +96,17 @@ export async function checkAttendanceThroughEntry({db,sdkModule,authOrigin,restO
       assert.equal(response.status,200,action);
       assert.equal((await response.json()).company_id,south);
     }
+    await db.query("update public.company_enabled_modules set enabled=false where company_id=$1 and module_key='attendance'",[south]);
+    await moduleDenied("status",south,1);
+    await moduleDenied("check_in",south,1);
+    enforceModule=false;
+    assert.equal((await call("status",south,1)).status,200); // Legacy rollout flag is unchanged.
+    await db.query("delete from public.company_enabled_modules where company_id in ($1,$2) and module_key='attendance'",[north,south]);
     const rows=(await db.query(`select company_id,employee_id,attendance_type,
       (check_in is not null and break_start is not null and break_end is not null and check_out is not null) as completed
       from public.attendance where check_in is not null`)).rows;
     assert.deepEqual(rows,[{company_id:south,employee_id:sessions[1].userId,attendance_type:"office",completed:true}]);
+    console.log("Employee attendance module gate: exact enabled company only, off or missing denied, default-off compatibility unchanged.");
     console.log("Actual employee-attendance entry and SDK: approved leave blocks check-in; office check-in/retry/break/checkout persist one row.");
   }finally{
     globalThis.fetch=rawFetch;

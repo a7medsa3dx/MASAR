@@ -64,3 +64,13 @@ test("attendance status returns only reminder fields after company shift and com
 test("offsite availability uses server task permission, approved leave, today's record and shift cutoff",()=>{
   assert.match(source,/offsite_check_in_available: Boolean\(offsiteAllowed && taskEnabled\("attendance_enabled", true\) &&\s*!dayOff && !record\?\.check_in && Number\.isFinite\(endMinutes\) && minutes <= endMinutes\)/);
 });
+
+test("opt-in company Attendance check depends on verified actor/company before settings and requires true",()=>{
+  const gate=source.indexOf('admin.rpc("check_company_employee_attendance_module"');
+  const actor=source.indexOf("const actor = tenantResolution.actor");
+  const settings=source.indexOf('.from("company_workspace_settings")');
+  assert.ok(gate>actor&&settings>gate);
+  assert.match(source,/Deno\.env\.get\("TENANT_EMPLOYEE_ATTENDANCE_MODULE_GATE_ENABLED"\) === "true"/);
+  assert.match(source,/p_actor: authData\.user\.id,\s*p_company: actor\.companyId/);
+  assert.match(source,/moduleError \|\| enabled !== true/);
+});

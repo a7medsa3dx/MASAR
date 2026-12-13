@@ -1,0 +1,18 @@
+-- DRAFT ONLY. Requires exact memberships and independently enabled company modules.
+-- This scope check stays ungranted until isolated rollout is independently approved.
+begin;
+
+create function public.check_company_employee_attendance_module(p_actor uuid,p_company uuid)
+returns boolean language sql stable security definer set search_path='' set row_security=off as $fn$
+  select exists(
+    select 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id and c.status='active'
+    join public.profiles p on p.id=m.user_id and p.active is true and p.account_status='active'
+    join public.company_enabled_modules module on module.company_id=m.company_id
+      and module.module_key='attendance' and module.enabled is true
+    where m.company_id=p_company and m.user_id=p_actor and m.role='member' and m.status='active'
+  );
+$fn$;
+revoke all on function public.check_company_employee_attendance_module(uuid,uuid)
+  from public,anon,authenticated,service_role;
+commit;
