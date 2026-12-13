@@ -49,3 +49,10 @@ and the workspace list enabled). The card is offered only to a workspace
 owner/admin and clears responses when the company, month, or bearer
 changes. It formats the verified decimal string without numeric conversion.
 It has no employee picker, save action, defaults, or legacy fallback.
+
+The general administrator directory contains fields this picker does not
+need. The staged private employee selector returns exact eligible, active
+company membership IDs and display labels only, up to 25 at a time. It uses
+the explicit reviewed month and the same effective target permission as the
+individual review. Closed or unavailable months return no names; other
+workspaces and roles cannot use it. No browser caller or grants were added.

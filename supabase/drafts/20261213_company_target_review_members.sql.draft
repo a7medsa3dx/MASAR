@@ -1,0 +1,68 @@
+-- DRAFT ONLY. Minimal roster for the optional read-only target review.
+-- No app/hosted activation and no SQL execution grants.
+begin;
+create function private.list_company_target_review_members(
+  p_company uuid, p_month date, p_after uuid
+)
+returns jsonb
+language plpgsql
+stable
+security invoker
+set search_path=''
+as $target_members$
+declare
+  actor uuid := (select auth.uid());
+  company_slug text;
+  receipt jsonb;
+  names jsonb;
+  next_after uuid;
+  cairo_today date := (pg_catalog.now() at time zone 'Africa/Cairo')::date;
+  setting_day date;
+begin
+  select c.slug into company_slug
+    from public.company_memberships m join public.profiles p on p.id=m.user_id
+    join public.companies c on c.id=m.company_id
+    where m.company_id=p_company and m.user_id=actor and m.role in ('owner','admin')
+      and m.status='active' and p.active is true and p.account_status='active' and c.status='active';
+  if not found then raise insufficient_privilege using message='Company administration required'; end if;
+  if p_month is null or not pg_catalog.isfinite(p_month)
+    or p_month < date '2026-01-01' or p_month >= date '2028-01-01'
+    or extract(day from p_month)<>1 then
+    raise invalid_parameter_value using message='A valid target month is required';
+  end if;
+  receipt := pg_catalog.jsonb_build_object('company_id',p_company,'month',p_month,'after',p_after);
+  if company_slug is null or pg_catalog.btrim(company_slug)='' or company_slug='el-lithy-group'
+    or not private.company_module_enabled(p_company,'targets')
+    or exists(select 1 from public.company_commission_policies p where p.company_id=p_company and p.mode='legacy') then
+    return receipt || '{"state":"unavailable","members":[],"next_after":null}'::jsonb;
+  end if;
+  if exists(select 1 from private.company_commission_periods c where c.company_id=p_company and c.month_start=p_month) then
+    return receipt || '{"state":"closed","members":[],"next_after":null}'::jsonb;
+  end if;
+  setting_day := case when p_month=pg_catalog.date_trunc('month',cairo_today::timestamp)::date then cairo_today else p_month end;
+
+  with candidates as (
+    select m.user_id,
+      pg_catalog.left(pg_catalog.btrim(pg_catalog.regexp_replace(
+        coalesce(nullif(pg_catalog.btrim(m.display_name),''),nullif(pg_catalog.btrim(p.full_name),''),''),
+        '[[:cntrl:]]',' ','g')),120) as label
+    from public.company_memberships m join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company and m.role='member' and m.status='active'
+      and p.active is true and p.account_status='active' and (p_after is null or m.user_id>p_after)
+      and public.get_company_employee_task_setting(p_company,m.user_id,'sales_target_enabled',setting_day,'true'::jsonb)
+        is not distinct from 'true'::jsonb
+    order by m.user_id limit 26
+  ), visible as (
+    select user_id,label from candidates order by user_id limit 25
+  )
+  select coalesce((select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_object('id',user_id,'label',label) order by user_id)
+      from visible),'[]'::jsonb),
+    case when (select pg_catalog.count(*) from candidates)>25
+      then (select user_id from visible order by user_id desc limit 1) else null end
+    into names,next_after;
+  return receipt || pg_catalog.jsonb_build_object('state','ready','members',names,'next_after',next_after);
+end;
+$target_members$;
+revoke all on function private.list_company_target_review_members(uuid,date,uuid)
+  from public,anon,authenticated,service_role;
+commit;

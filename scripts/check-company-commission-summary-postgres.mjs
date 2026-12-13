@@ -208,6 +208,52 @@ try{
   const finalTargets=(await db.query("select company_id,target_amount::int as amount from public.monthly_company_targets")).rows;
   assert.equal(finalTargets.length,1);assert.equal(finalTargets[0].company_id,south);
   assert.ok([3000,4000].includes(finalTargets[0].amount));
+  // The general roster includes avatar/username/job fields. Verify the
+  // exact minimal SQL projection instead, with real pagination and no grants.
+  await db.query(`alter table public.company_memberships add column display_name text;
+    alter table public.profiles add column full_name text;
+    update public.company_memberships set status='active',display_name='Fixture Staff'
+      where company_id='${south}' and user_id='${owner}';`);
+  await db.query(await draft("20261213_company_target_review_members"));
+  const choicesFn="private.list_company_target_review_members(uuid,date,uuid)";
+  for(const role of ["anon","authenticated","service_role"]){
+    assert.equal((await db.query("select has_function_privilege($1,$2,'execute') allowed",[role,choicesFn])).rows[0].allowed,false);
+  }
+  const choices=(company,month,after=null)=>db.query(
+    "select private.list_company_target_review_members($1,$2,$3) as choices",[company,month,after]).then(r=>r.rows[0].choices);
+  await targetActor(null);
+  await assert.rejects(choices(south,targetMonth),{code:"42501"});
+  await targetActor(member);
+  await assert.rejects(choices(north,targetMonth),{code:"42501"});
+  await assert.rejects(choices(south,"2027-06-02"),{code:"22023"});
+  assert.deepEqual(await choices(south,"2027-04-01"),{company_id:south,month:"2027-04-01",
+    after:null,state:"closed",members:[],next_after:null});
+  // Exactly two excluded candidates (ineligible and suspended), >25 visible.
+  for(let n=10;n<39;n++){
+    const staff=id(n);
+    await db.query("insert into public.profiles(id,active,account_status,full_name) values($1,true,'active',$2)",[staff,"Staff "+n]);
+    await db.query("insert into public.company_memberships(company_id,user_id,role,status) values($1,$2,'member',$3)",
+      [south,staff,n===37?"suspended":"active"]);
+  }
+  await db.query("insert into public.employee_task_settings(company_id,employee_id,setting_key,setting_value,effective_from) values($1,$2,'sales_target_enabled','false',$3)",
+    [south,id(38),targetMonth]);
+  const firstChoices=await choices(south,targetMonth);
+  assert.equal(firstChoices.state,"ready");assert.equal(firstChoices.members.length,25);
+  assert.deepEqual(firstChoices.members[0],{id:owner,label:"Fixture Staff"});
+  assert.equal(firstChoices.next_after,firstChoices.members.at(-1).id);
+  const laterChoices=await choices(south,targetMonth,firstChoices.next_after);
+  assert.equal(laterChoices.after,firstChoices.next_after);
+  assert.equal(laterChoices.next_after,null);
+  const allChoices=[...firstChoices.members,...laterChoices.members];
+  assert.equal(allChoices.length,28);
+  assert.ok(allChoices.every(({id:staff})=>![admin,member,id(37),id(38)].includes(staff)));
+  assert.equal(new Set(allChoices.map(row=>row.id)).size,28);
+  assert.ok(allChoices.every(row=>Object.keys(row).sort().join(",")==="id,label"));
+  await db.query("update public.company_enabled_modules set enabled=false where company_id=$1 and module_key='targets'",[south]);
+  assert.equal((await choices(south,targetMonth)).state,"unavailable");
+  await targetActor(owner);
+  assert.equal((await choices(north,targetMonth)).state,"unavailable"); // Legacy policy.
+  console.log("Target-review employee choices: exact active company/role, bounded 25-person page, no ineligible, suspended or other-company records; IDs and labels only.");
   console.log("Target review read: exact plain decimal, unset versus closed, correct employee and tenant, no legacy values or API grant.");
   console.log("Reviewed monthly targets: Targets-only company, exactly one concurrent update, stale and closed months denied, employee eligibility, no legacy or grants.");
   console.log("Reviewed commission policy writes: one winner for concurrent intent; no legacy, implicit targets, closed-month writes or API grants.");
