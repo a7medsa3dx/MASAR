@@ -50,6 +50,7 @@ export async function checkSalePreflightHttp({db,north,south,session,appOrigin,o
   assert.deepEqual(await loadEmployeeSaleTerms({supabase,scope,applicationId:appA}),{label:"North App"});
   assert.deepEqual(await loadEmployeeSaleTerms({supabase,scope,applicationId:appA,saleTypeId:typeA}),
     {label:"North App",saleTypeLabel:"Retail"});
+  await assert.rejects(loadEmployeeSaleApplications({supabase,scope:{...scope,companyId:south}}));
   await assert.rejects(loadEmployeeSaleCategories({supabase,scope:{...scope,companyId:south}}));
   await assert.rejects(loadEmployeeSaleTerms({supabase,scope,applicationId:appB}));
   await assert.rejects(loadEmployeeSaleTerms({supabase,scope,applicationId:appA,saleTypeId:typeB}));
@@ -57,6 +58,7 @@ export async function checkSalePreflightHttp({db,north,south,session,appOrigin,o
   assert.deepEqual(await loadEmployeeSaleCategories({supabase,scope}),[]);
   await assert.rejects(loadEmployeeSaleTerms({supabase,scope,applicationId:appA,saleTypeId:typeA}));
   await db.query("update public.company_enabled_modules set enabled=false where company_id=$1 and module_key='sales'",[north]);
+  await assert.rejects(loadEmployeeSaleApplications({supabase,scope}));
   await assert.rejects(loadEmployeeSaleCategories({supabase,scope}));
   await assert.rejects(loadEmployeeSaleTerms({supabase,scope,applicationId:appA}));
   assert.deepEqual(sent,[200,200,403,403,403,403]);

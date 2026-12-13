@@ -20,6 +20,7 @@ try{
     create table public.companies(id uuid primary key,status text);
     create table public.profiles(id uuid primary key,active boolean,account_status text);
     create table public.company_memberships(company_id uuid,user_id uuid,role text,status text);
+    create table public.company_enabled_modules(company_id uuid,module_key text,enabled boolean,primary key(company_id,module_key));
     create table public.application_types(id integer primary key,name text,active boolean);
     insert into public.companies values ('${north}','active'),('${south}','active');
     insert into public.profiles values ('${staff}',true,'active'),('${peer}',true,'active'),('${manager}',true,'active');
@@ -41,11 +42,17 @@ try{
     try{return await q("select * from public.get_company_employee_sale_pending_catalog($1)",[company]);}
     finally{await db.exec("reset role");}
   }
+  await assert.rejects(list(),{code:"42501"}); // No module row means Sales is off.
+  await q("insert into public.company_enabled_modules values($1,'sales',true),($2,'sales',true)",[north,south]);
   assert.deepEqual(await list(),[]); // Do not fall back to an active global app.
   await q("insert into private.company_sale_pending_application_allowlist values ($1,'1',' North Approved '),($2,'2','South Approved'),($1,'3','Mapped but no longer active'),($1,'4','Old name')",
     [north,south]);
   assert.deepEqual(await list(),[{company_id:north,application_type_id:"1",label:"North Approved"}]);
   assert.deepEqual(await list(south),[{company_id:south,application_type_id:"2",label:"South Approved"}]);
+  await q("update public.company_enabled_modules set enabled=false where company_id=$1 and module_key='sales'",[north]);
+  await assert.rejects(list(),{code:"42501"});
+  assert.deepEqual(await list(south),[{company_id:south,application_type_id:"2",label:"South Approved"}]);
+  await q("update public.company_enabled_modules set enabled=true where company_id=$1 and module_key='sales'",[north]);
   await assert.rejects(list(south,peer),{code:"42501"});
   await assert.rejects(list(north,manager),{code:"42501"});
   await assert.rejects(list(north,staff,true),{code:"42501"});

@@ -5,7 +5,9 @@ company-specific application catalog. The default-off
 `TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED` Today panel previews
 only that catalog with the current verified member and selected company.
 It rejects out-of-scope or oversized results and does not fall back to
-global or report apps. Neither surface can submit a sale request.
+global or report apps. The application list, category list and final
+preflight each require Sales to be enabled for the selected company.
+Apply the staged enabled-module schema before previewing these reads. Neither surface can submit a sale request.
 No request, sale, execution, approval, or commission changes occur.
 The RPC still has no execute grant in the draft; a reviewed isolated
 grant and synthetic company mappings are required for real staging.

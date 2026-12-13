@@ -8,7 +8,8 @@ declare
   actor uuid:=auth.uid();
   categories jsonb;
 begin
-  if actor is null or not private.has_company_role(p_company,array['member']::text[])
+  if actor is null or (select auth.jwt()->>'is_anonymous')='true'
+      or not private.has_company_role(p_company,array['member']::text[])
       or not private.company_module_enabled(p_company,'sales') then
     raise insufficient_privilege using message='Sale categories unavailable';
   end if;
