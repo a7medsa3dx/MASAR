@@ -146,3 +146,26 @@ test("history calendar is a minimal, token-bound reply from the selected workspa
   mode="reauthenticate";
   assert.equal(await loadCompanyAttendanceHistoryCalendar({supabase,scope}),null);
 });
+
+test("verified prior-shift status cannot expose another company's flag or disable today's completion",async()=>{
+  const scope=captureCompanyAttendanceScope(makeProvider(),employeeId),work_date="2031-01-02";
+  let record=null,extra={prior_shift_review_required:true},company_id=companyId;
+  const query={select:()=>query,eq:()=>query,maybeSingle:async()=>({data:record})};
+  const supabase={
+    auth:{getSession:async()=>({data:{session:{user:{id:employeeId},access_token:"fixture"}}})},
+    functions:{invoke:async()=>({data:{success:true,company_id,work_date,checkout_reminder_due:false,
+      offsite_check_in_available:false,...extra}})},from:()=>query,
+  };
+  const read=()=>loadCompanyAttendanceToday({supabase,scope,useServerDate:true});
+  assert.equal((await read()).priorShiftReview,true);
+  record={check_in:"2031-01-02T10:00:00.000Z"};
+  assert.equal((await read()).priorShiftReview,false);
+  record=null;extra={};
+  assert.equal((await read()).priorShiftReview,false);
+  for(const invalid of [{prior_shift_review_required:"true"},{prior_shift_review_required:true,offsite_check_in_available:true}]){
+    extra=invalid;
+    await assert.rejects(read(),/work date/);
+  }
+  extra={prior_shift_review_required:true};company_id=secondId;
+  await assert.rejects(read(),/work date/);
+});

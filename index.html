@@ -9041,10 +9041,12 @@ async function performAttendanceAction(action, buttonId) {
     return;
   }
 
+  const button = $(buttonId);
+  // Disabled controls are already blocked or processing; ignore a repeated event.
+  if (!button || button.disabled) return;
   // تجهيز الصوت بعد تفاعل الموظف
   primeEmployeeSmartMessageAudio();
 
-  const button = $(buttonId);
   const status = $("attendanceStatus");
   const locationStatus = $("attendanceLocationStatus");
 
@@ -9116,6 +9118,17 @@ async function performAttendanceAction(action, buttonId) {
       });
       if (stale() || !result.current) { staleCompanyContext = true; return; }
       ({record: todayRecord, workDate, token: attendanceToken} = result);
+      if (result.priorShiftReview && (action === "check_in" || action === "offsite_check_in")) {
+        status.textContent = attendanceClient.companyPriorShiftReviewMessage(window.getAppLocale?.());
+        status.style.color = "#b91c1c";
+        locationStatus.textContent = "";
+        button.textContent = baseline.text;
+        button.style.backgroundColor = baseline.background;
+        button.style.color = baseline.color;
+        button.disabled = baseline.disabled;
+        succeeded = true; // The attempt was stopped before asking for location or writing.
+        return;
+      }
     } else {
       let employeeProfile = window.EL?.A?.profile;
       if (!employeeProfile?.id || employeeProfile.id !== authUser.id || employeeProfile.role !== "employee") {

@@ -107,6 +107,8 @@ const employeeLogoutScopes=[];let failEmployeeLogout=false;
 const fixtureMetadataWrites=[];
 
 let offsiteFixture=false;
+const priorShiftFixture=new Set();
+let holdPriorNorth=false,releasePriorNorth=()=>{},onPriorNorthHeld=()=>{};
 const offsiteRecords=new Map();
 let attendanceMode="normal",releaseAttendance=()=>{},onAttendanceHeld=()=>{};
 const attendanceWrites=[],attendanceReads=[],leaveCalls=[],submitLeaveCalls=[],recordedLeave=new Map();
@@ -334,8 +336,15 @@ try{
     if(url.pathname==="/functions/v1/employee-attendance"){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       const body=JSON.parse(Buffer.concat(chunks).toString()),company=companies.find(row=>row.id===body.company_id);
-      if(body.action==="status")return reply(200,{success:true,company_id:body.company_id,checkout_reminder_due:false,work_date:fixtureAttendanceDay(body.company_id),
-        offsite_check_in_available:offsiteFixture&&company?.id===companies[1].id&&!offsiteRecords.has(company.id)});
+      if(body.action==="status"){
+        const blocked=attendanceWorkDateFixture&&priorShiftFixture.has(body.company_id);
+        if(blocked&&holdPriorNorth&&body.company_id===companies[0].id&&auth==="Bearer "+token){
+          holdPriorNorth=false;await new Promise(resolve=>{releasePriorNorth=resolve;onPriorNorthHeld();});
+        }
+        return reply(200,{success:true,company_id:body.company_id,checkout_reminder_due:false,work_date:fixtureAttendanceDay(body.company_id),
+          ...(blocked?{prior_shift_review_required:true}:{}),
+          offsite_check_in_available:!blocked&&offsiteFixture&&company?.id===companies[1].id&&!offsiteRecords.has(company.id)});
+      }
       attendanceWrites.push({body,auth});
       if(attendanceWorkDateFixture&&body.expected_work_date!==fixtureAttendanceDay(body.company_id))
         return reply(409,{code:"COMPANY_ATTENDANCE_WORK_DATE_CHANGED"});
@@ -1369,6 +1378,47 @@ try{
   await reportsNav.click();await choose(companies[1].name);
   await box.getByText("Fixture South report",{exact:true}).waitFor();
   await attendanceNav.click();
+  if(attendanceWorkDateFixture){
+    const notice=page.locator("[data-company-prior-shift-review]");
+    const north=companies[0].id,south=companies[1].id;
+    const message="A previous shift is still open.";
+    await page.evaluate(()=>{
+      const real=navigator.geolocation.getCurrentPosition.bind(navigator.geolocation);
+      window.fixtureReviewGpsRequests=0;
+      navigator.geolocation.getCurrentPosition=(...args)=>{window.fixtureReviewGpsRequests++;return real(...args);};
+    });
+    await reportsNav.click();await choose(companies[0].name);
+    priorShiftFixture.add(south);
+    await choose(companies[1].name);await attendanceNav.click();
+    await notice.filter({hasText:message}).waitFor();
+    assert.equal(await checkIn.isDisabled(),true);
+    await offsite.waitFor({state:"hidden"});
+    const writesBefore=attendanceWrites.length;
+    await checkIn.dispatchEvent("click");
+    await notice.filter({hasText:message}).waitFor();
+    assert.equal(attendanceWrites.length,writesBefore);
+    assert.equal(await page.evaluate(()=>window.fixtureReviewGpsRequests),0);
+    priorShiftFixture.delete(south);
+    priorShiftFixture.add(north);holdPriorNorth=true;
+    const held=new Promise(resolve=>{onPriorNorthHeld=resolve;});
+    await reportsNav.click();await choose(companies[0].name);await attendanceNav.click();
+    await Promise.race([held,new Promise((_,reject)=>setTimeout(()=>reject(Error("prior status not held")),5000))]);
+    await reportsNav.click();await choose(companies[1].name);await attendanceNav.click();
+    await offsite.waitFor();
+    const late=page.waitForResponse(r=>r.url().endsWith("/employee-attendance")&&r.request().postDataJSON()?.company_id===north&&
+      r.request().postDataJSON()?.action==="status");
+    releasePriorNorth();await late;priorShiftFixture.delete(north);
+    await notice.waitFor({state:"hidden"});
+    assert.equal(await checkIn.isDisabled(),false);
+    // State changed after the controls were shown: action preflight must still stop before GPS.
+    priorShiftFixture.add(south);
+    await checkIn.click();
+    await attStatus.filter({hasText:message}).waitFor();
+    assert.equal(attendanceWrites.length,writesBefore);
+    assert.equal(await page.evaluate(()=>window.fixtureReviewGpsRequests),0);
+    priorShiftFixture.delete(south);
+    console.log("Attendance earlier-shift UI: no GPS or start, late other-workspace notice discarded, same-day actions continue.");
+  }else assert.equal(await page.locator("[data-company-prior-shift-review]").count(),0);
   const shiftStart=attendanceWrites.length;
   await offsite.click();
   await attStatus.getByText("Recorded offsite_check_in",{exact:false}).waitFor();

@@ -3,6 +3,10 @@ const validWorkDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$
   Number.isFinite(Date.parse(value+"T00:00:00Z")) && new Date(value+"T00:00:00Z").toISOString().slice(0,10)===value;
 export const usesCompanyAttendanceWorkDate = (windowRef) => windowRef?.TEAMHUB_COMPANY_ATTENDANCE_WORK_DATE_ENABLED === true;
 
+export const companyPriorShiftReviewMessage = locale => locale==="en"
+  ? "A previous shift is still open. Ask your manager to review it before starting another shift."
+  : "فيه وردية سابقة لسه مفتوحة. اطلب من الإدارة تراجعها قبل ما تبدأ وردية جديدة.";
+
 async function readScopeToken(supabase, scope) {
   if (!scope.isCurrent()) return null;
   const {data,error} = await supabase.auth.getSession();
@@ -21,10 +25,13 @@ async function fetchCompanyAttendanceStatus(supabase, scope, token) {
   if (!scope.isCurrent() || await readScopeToken(supabase, scope) !== token || !scope.isCurrent()) return null;
   if (error) throw error;
   if (data?.success !== true || data.company_id !== scope.companyId || !validWorkDate(data.work_date) ||
-      typeof data.checkout_reminder_due !== "boolean" || typeof data.offsite_check_in_available !== "boolean") {
+      typeof data.checkout_reminder_due !== "boolean" || typeof data.offsite_check_in_available !== "boolean" ||
+      (data.prior_shift_review_required !== undefined && typeof data.prior_shift_review_required !== "boolean") ||
+      (data.prior_shift_review_required === true && (data.checkout_reminder_due || data.offsite_check_in_available))) {
     throw new Error("Unable to confirm the work date for this company.");
   }
-  return Object.freeze({workDate:data.work_date, checkoutDue:data.checkout_reminder_due, offsiteAvailable:data.offsite_check_in_available});
+  return Object.freeze({workDate:data.work_date, checkoutDue:data.checkout_reminder_due, offsiteAvailable:data.offsite_check_in_available,
+    priorShiftReview:data.prior_shift_review_required===true});
 }
 
 export async function loadCompanyAttendanceStatus({supabase,scope}) {
@@ -78,8 +85,9 @@ export function captureCompanyAttendanceScope(provider, employeeId) {
 export async function loadCompanyAttendanceToday({ supabase, scope, workDate, useServerDate = false }) {
   if (!scope.isCurrent()) return { current: false, record: null };
   const token = useServerDate ? await readScopeToken(supabase,scope) : null;
+  let status=null;
   if (useServerDate) {
-    const status = await fetchCompanyAttendanceStatus(supabase,scope,token);
+    status = await fetchCompanyAttendanceStatus(supabase,scope,token);
     if (!status || !scope.isCurrent()) return {current:false,record:null};
     workDate = status.workDate;
   }
@@ -92,7 +100,7 @@ export async function loadCompanyAttendanceToday({ supabase, scope, workDate, us
     .maybeSingle();
   if (!scope.isCurrent() || (useServerDate && (await readScopeToken(supabase,scope)!==token || !scope.isCurrent()))) return { current: false, record: null };
   if (result.error) throw result.error;
-  return { current: true, record: result.data, ...(useServerDate ? {workDate,token} : {}) };
+  return { current: true, record: result.data, ...(useServerDate ? {workDate,token,priorShiftReview:status.priorShiftReview&&!result.data?.check_in} : {}) };
 }
 
 export async function performCompanyAttendanceAction({ supabase, scope, action, position, workDate, token }) {
