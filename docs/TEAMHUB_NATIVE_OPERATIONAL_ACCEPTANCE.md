@@ -152,7 +152,10 @@ drift. The assessment itself removes no defaults.
 Use trusted PostgreSQL 17 client binaries (the verified run used Debian
 `postgresql-client-17=17.12-0+deb13u1` from a signed package index). Set
 `TEAMHUB_TEST_PG_DUMP` and `TEAMHUB_TEST_PG_RESTORE` to those binary paths
-and run the native suite. The runner accepts no external database URL: it
+and run the native suite or the pinned candidate check with native mode.
+The candidate check requires both binaries together, and records the two
+fixture results independently rather than certifying a production backup.
+The native runner accepts no external database URL: it
 creates a logical archive of the attendance fixture, then restores it in a
 fresh loopback cluster with a different system identifier and credentials.
 Role definitions are provisioned as fixture roles and the application
@@ -161,9 +164,16 @@ employee and anonymous read behavior, then changes one row in the restored
 copy and verifies the source is unchanged. The runner removes both clusters
 and the local archive.
 
-This verifies a logical restore of synthetic attendance data, not a
-production backup, hosted Auth/Storage export, point-in-time recovery, or the
-complete application schema and role inventory.
+With the same binary paths, the runner also backs up a separate pre-tenancy
+database, applies workspace membership foundation then operational company-ID
+backfill, and restores the pre-wave archive into a different cluster. It
+checks all 52 legacy row fixtures, company and deduction settings, restored
+UPDATE hooks and a legacy read grant, and that the restored database did not
+inherit the new tenancy tables or columns. The migrated source is not reverted.
+
+These are synthetic logical restores, not production backups, hosted
+Auth/Storage exports, point-in-time recovery, or proof of the complete
+application schema and role inventory.
 
 ## Optional isolated email confirmation
 

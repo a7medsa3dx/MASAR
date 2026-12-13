@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { assertLocalCandidate,localExpansionNativeEnv,targetFixtureEvidence,attendanceReportsFixtureEvidence } from "../scripts/check-expansion-candidate-local.mjs";
+import { assertLocalCandidate,localExpansionNativeEnv,targetFixtureEvidence,attendanceReportsFixtureEvidence,localRestoreEvidence } from "../scripts/check-expansion-candidate-local.mjs";
 
 function fixture(t) {
   const cwd=mkdtempSync(join(tmpdir(),"th-expansion-test-"));
@@ -47,6 +47,9 @@ test("native acceptance is explicit and fails closed without absolute fixture bi
   const src={...local,TEAMHUB_TEST_EXPANSION_NATIVE:"1",PATH:"/usr/bin",PGHOST:"production.example.invalid",
     SUPABASE_URL:"https://production.example.invalid",TEAMHUB_OPERATIONAL_DATABASE_URL:"untrusted"};
   assert.deepEqual(localExpansionNativeEnv(src),{...local,PATH:"/usr/bin",TEAMHUB_TEST_PERSONAL_CONFIRMATION:"1"});
+  assert.throws(()=>localExpansionNativeEnv({...src,TEAMHUB_TEST_PG_DUMP:process.execPath}),/TEAMHUB_TEST_PG_RESTORE/);
+  const pg={TEAMHUB_TEST_PG_DUMP:process.execPath,TEAMHUB_TEST_PG_RESTORE:process.execPath};
+  assert.deepEqual(localExpansionNativeEnv({...src,...pg}),{...local,...pg,PATH:"/usr/bin",TEAMHUB_TEST_PERSONAL_CONFIRMATION:"1"});
   for(const value of [undefined,"https://remote.invalid","./relative","/this-fixture-does-not-exist"])
     assert.throws(()=>localExpansionNativeEnv({...src,TEAMHUB_TEST_GOTRUE_BINARY:value}),/TEAMHUB_TEST_GOTRUE_BINARY/);
 });
@@ -83,4 +86,16 @@ test("local release record requires separate attendance and report proof without
   assert.equal(attendanceReportsFixtureEvidence({status:0,stdout:earlier+"\n"+earlier},native).earlier_shift_ui,"not_confirmed");
   assert.equal(attendanceReportsFixtureEvidence(browser,{status:0,stdout:"Skipped: "+report}).employee_report_day,"not_confirmed");
   assert.equal(attendanceReportsFixtureEvidence(browser,native).scope,"local_fixtures_only");
+});
+
+test("backup rehearsal remains unrequested or requires independent exact local proofs",()=>{
+  const wave="Tenancy first-wave logical restore: separate PostgreSQL cluster restored all 52 pre-migration rows, settings, enabled hooks and grant; migrated source unchanged.";
+  const attendance="Logical pg_dump/pg_restore to a separate disposable PostgreSQL cluster: restored rows, RLS and grants; source unchanged.";
+  assert.equal(localRestoreEvidence(null,false).pre_tenancy_wave,"not_requested");
+  assert.equal(localRestoreEvidence(null,true).pre_tenancy_wave,"not_confirmed");
+  assert.equal(localRestoreEvidence({status:0,stdout:attendance},true).pre_tenancy_wave,"not_confirmed");
+  assert.equal(localRestoreEvidence({status:1,stdout:wave},true).pre_tenancy_wave,"not_confirmed");
+  assert.deepEqual(localRestoreEvidence({status:0,stdout:wave+"\n"+attendance},true),{
+    pre_tenancy_wave:"pass",attendance_archive:"pass",production_backup:"not_verified",scope:"local_fixtures_only"
+  });
 });

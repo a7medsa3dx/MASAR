@@ -91,8 +91,11 @@ try {
       dbPassword:password,secret:randomBytes(32).toString("hex"),scratchDir:dir},sdkPath,await realpath(restBinary));
   }
   if(process.env.TEAMHUB_TEST_PG_DUMP||process.env.TEAMHUB_TEST_PG_RESTORE){
-    const {checkNativeLogicalRestore}=await import("./check-native-logical-restore-fixture.mjs");
-    await checkNativeLogicalRestore({EmbeddedPostgres,source:connected,sourcePort:port,sourcePassword:password,loopbackPort,dir});
+    const {checkNativeLogicalRestore,checkNativeTenancyWaveRestore}=await import("./check-native-logical-restore-fixture.mjs");
+    const restoreOptions={EmbeddedPostgres,source:connected,sourcePort:port,sourcePassword:password,loopbackPort,dir};
+    await checkNativeLogicalRestore(restoreOptions);
+    await cluster.createDatabase("tenancy_wave");
+    await checkNativeTenancyWaveRestore(restoreOptions);
   }
   // A physical copy inside the disposable cluster, not a production disaster-recovery drill.
   await connected("postgres",db=>db.query("create database attendance_snapshot template attendance"));

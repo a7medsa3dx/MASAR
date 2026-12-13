@@ -24,10 +24,16 @@ const nativePaths=Object.freeze({
   TEAMHUB_TEST_JPEG_JS_MODULE:constants.R_OK,
 });
 
+const restorePathKeys=["TEAMHUB_TEST_PG_DUMP","TEAMHUB_TEST_PG_RESTORE"];
+
 export function localExpansionNativeEnv(source={}){
   if(source.TEAMHUB_TEST_EXPANSION_NATIVE!=="1")return null;
   const env={PATH:source.PATH??"",TEAMHUB_TEST_PERSONAL_CONFIRMATION:"1"};
-  for(const [key,mode] of Object.entries(nativePaths)){
+  const binaryChecks=Object.entries(nativePaths);
+  if(restorePathKeys.some(key=>source[key]!==undefined)){
+    for(const key of restorePathKeys)binaryChecks.push([key,constants.X_OK]);
+  }
+  for(const [key,mode] of binaryChecks){
     const path=source[key];
     if(typeof path!=="string"||!isAbsolute(path))throw Error(key+" must be an absolute local file for native acceptance.");
     try{if(!statSync(path).isFile())throw Error("Not a file");accessSync(path,mode);}
@@ -105,6 +111,18 @@ export function attendanceReportsFixtureEvidence(staff,native=null) {
   ]);
 }
 
+const tenancyRestoreProof="Tenancy first-wave logical restore: separate PostgreSQL cluster restored all 52 pre-migration rows, settings, enabled hooks and grant; migrated source unchanged.";
+const attendanceRestoreProof="Logical pg_dump/pg_restore to a separate disposable PostgreSQL cluster: restored rows, RLS and grants; source unchanged.";
+
+export function localRestoreEvidence(nativeExecution,requested) {
+  return {
+    pre_tenancy_wave:requested?exactFixtureProof(nativeExecution??{},tenancyRestoreProof):"not_requested",
+    attendance_archive:requested?exactFixtureProof(nativeExecution??{},attendanceRestoreProof):"not_requested",
+    production_backup:"not_verified",
+    scope:"local_fixtures_only",
+  };
+}
+
 export function targetFixtureEvidence(staff,native=null) {
   const prove=(execution,line)=>{
     if(execution===null)return "not_requested";
@@ -180,9 +198,12 @@ function run(base,candidate) {
   evidence.monthly_target_evidence=targetFixtureEvidence(staffExecution,nativeExecution);
   const missingTargetEvidence=Object.values(evidence.monthly_target_evidence).includes("not_confirmed");
   if(missingTargetEvidence)console.error("Required fixture evidence for monthly targets was not confirmed.");
+  evidence.logical_restore_evidence=localRestoreEvidence(nativeExecution, Boolean(nativeEnv?.TEAMHUB_TEST_PG_DUMP));
+  const missingRestoreEvidence=Object.values(evidence.logical_restore_evidence).includes("not_confirmed");
+  if(missingRestoreEvidence)console.error("Required local logical restore evidence was not confirmed.");
   assertLocalCandidate({cwd:root,base,candidate});
   console.log(JSON.stringify(evidence,null,2));
-  if(missingTargetEvidence||missingAttendanceReportsEvidence||Object.values(evidence.suites).includes("fail"))process.exitCode=1;
+  if(missingTargetEvidence||missingAttendanceReportsEvidence||missingRestoreEvidence||Object.values(evidence.suites).includes("fail"))process.exitCode=1;
 }
 
 if(process.argv[1]===fileURLToPath(import.meta.url)){
