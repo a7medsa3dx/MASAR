@@ -158,6 +158,18 @@ first-wave objects. A reported hook requires review even when its name is
 expected; the check never evaluates trigger bodies, reads business rows,
 verifies a backup, or approves application of the drafts.
 
+## Read-only relationship review
+
+Before the first wave, also run
+`supabase/checks/workspace_legacy_relationship_preflight.sql` in the operator
+read-only transaction. The December 13 catalog checkpoint pins 32 operational,
+56 profile and two Auth-user links; three application-catalog links remain
+global. The fingerprint covers source and reference key columns, order,
+referential actions and validation state, so equal counts cannot hide a
+changed delete action. Unreviewed parent scope is reported separately. A
+matching fingerprint does not prove row integrity, compatibility of the
+additional composite triggers with legacy delete actions, or release approval.
+
 ## Atomic first-wave rehearsal
 
 On a disposable loopback database only, the native suite checks the exact
