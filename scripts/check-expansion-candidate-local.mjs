@@ -80,6 +80,9 @@ function run(base,candidate) {
     release_gates:{
       hosted_auth_rls_storage:"not_verified",
       employee_sale_writer_matching_schema_and_behavior:"not_verified",
+      tenant_attendance_calendar_hosted:"not_verified",
+      existing_overnight_shifts_at_cutover:"not_verified",
+      tenant_attendance_manager_notifications:"not_enabled",
       production_rollout:"not_attempted",
     },
     merge_or_release_ready:false};
@@ -98,6 +101,11 @@ function run(base,candidate) {
     });
     evidence.suites.native_auth_postgrest=execution.status===0?"pass":"fail";
   }else evidence.suites.native_auth_postgrest="not_requested";
+  evidence.attendance_calendar_evidence={
+    browser_employee_manager_and_history:evidence.suites.staff==="pass"?"pass":"not_confirmed",
+    native_employee_edge:evidence.suites.native_auth_postgrest,
+    scope:"local_fixtures_only",
+  };
   assertLocalCandidate({cwd:root,base,candidate});
   console.log(JSON.stringify(evidence,null,2));
   if(Object.values(evidence.suites).includes("fail"))process.exitCode=1;

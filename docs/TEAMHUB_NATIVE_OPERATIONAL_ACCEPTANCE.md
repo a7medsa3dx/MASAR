@@ -316,3 +316,25 @@ employee/company-scoped read. The Edge calendar response is separately gated
 by the server calendar switch and contains only company ID, date and time
 zone. If it cannot be confirmed, this history mode does not guess a
 different calendar. No dated rows are changed or reclassified.
+
+### Attendance calendar handoff
+
+The full local candidate rehearsal runs employee attendance Chromium twice:
+first with legacy date handling, then with different synthetic server work
+dates for the two companies. Separate manager and employee-history browser
+fixtures exercise scoped dates, CSV labels, month-end, and switching away
+from an in-flight workspace. With the native suite requested, the real
+loopback employee Edge path also rejects an outdated work date before
+writing and verifies legacy Cairo behavior. The existing legacy-only Friday
+override is still scoped by company slug; the runner's Friday guard is a
+code regression check, not a hosted Friday shift rehearsal.
+
+Before an isolated staging activation, verify the exact deployed flags and
+that every intentionally enabled consumer agrees on date and zone. Confirm the
+legacy company uses its own Cairo/Friday rule and that a new company does
+not inherit it. Inventory open or overnight shifts and existing dated
+records before moving any real company to a different clock; this rehearsal
+does not migrate those shifts or verify cutover or reconciliation. Manager
+notifications and scheduled jobs are not enabled by these calendar changes.
+Hosted Auth, RLS and Storage are still outside the local evidence. No
+production flags, data, or grants should be changed as part of this check.

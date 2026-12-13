@@ -11,15 +11,17 @@ const localPaths=Object.freeze({
   TEAMHUB_BROWSER_SUPABASE_SDK: constants.R_OK,
   TEAMHUB_PGLITE_MODULE: constants.R_OK,
 });
+export const attendanceCalendarPreviewEnv=Object.freeze({TEAMHUB_TEST_ATTENDANCE_WORK_DATE:"1"});
 const checks=[
   ["Preview production guard","--test","tests/build-staging-preview.test.mjs"],
   ["Preview isolation (Chromium)","scripts/check-staging-preview-browser.mjs"],
   ["Employee login, attendance, leave and reports (Chromium)","scripts/check-company-employee-reports-browser.mjs"],
+  ["Employee work date across company time zones (Chromium)","scripts/check-company-employee-reports-browser.mjs",attendanceCalendarPreviewEnv],
   ["Manager employee accounts (Chromium)","scripts/check-company-staff-roster-browser.mjs"],
   ["Manager team creation (Chromium)","scripts/check-company-team-create-browser.mjs"],
   ["Manager team staff list (Chromium)","scripts/check-company-team-staff-browser.mjs"],
-  ["Manager attendance (Chromium)","scripts/check-company-manager-attendance-browser.mjs"],
-  ["Employee attendance history (Chromium)","scripts/check-company-employee-attendance-history-browser.mjs"],
+  ["Manager attendance and company calendar (Chromium)","scripts/check-company-manager-attendance-browser.mjs"],
+  ["Employee attendance history and company calendar (Chromium)","scripts/check-company-employee-attendance-history-browser.mjs"],
   ["Manager leave decisions (Chromium)","scripts/check-company-leave-review-browser.mjs"],
   ["Manager report CSV and changing access (Chromium)","scripts/check-company-manager-report-export-browser.mjs"],
   ["Manager report exemptions (Chromium)","scripts/check-company-report-exemption-browser.mjs"],
@@ -50,8 +52,10 @@ export function runStaffRolloutChecks(source=process.env){
   const env=localStaffFixtureEnv(source);
   let passed=0;
   for(const [label,...args] of checks){
+    // Only this runner's single predeclared loopback fixture may override the default.
+    const childEnv=args.at(-1)===attendanceCalendarPreviewEnv ? {...env,...args.pop()} : env;
     console.log("\n"+label);
-    const result=spawnSync(process.execPath,args,{cwd:root,env,stdio:"inherit",timeout:120000,killSignal:"SIGKILL"});
+    const result=spawnSync(process.execPath,args,{cwd:root,env:childEnv,stdio:"inherit",timeout:120000,killSignal:"SIGKILL"});
     if(result.status===0)passed++;
     else console.error("Failed: "+label+" ("+(result.error?.code??result.signal??result.status)+")");
   }
