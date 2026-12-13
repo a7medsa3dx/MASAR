@@ -24,6 +24,9 @@ export async function prepareCompanyTargetReviewHttp(db){
   for(const role of ["anon","authenticated","service_role"])
     for(const fn of [signature,picker,saver,"private.save_reviewed_company_monthly_target(uuid,date,uuid,numeric,numeric)"])
       assert.equal((await db.query("select has_function_privilege($1,$2,'execute') as allowed",[role,fn])).rows[0].allowed,false);
+  for(const role of ["anon","authenticated","service_role"]){
+    assert.equal((await db.query("select has_table_privilege($1,'private.company_target_change_audit','select,insert,update,delete') as allowed",[role])).rows[0].allowed,false);
+  }
   await db.query(`grant execute on function ${signature},${picker},${saver} to authenticated`); // Disposable fixture only.
 }
 
@@ -107,6 +110,31 @@ export async function checkCompanyTargetReviewHttp({db,north,south,owners,sessio
     await db.query("delete from private.company_commission_periods where company_id=$1 and month_start=$2",[north,saveMonth]);
     assert.deepEqual((await db.query("select target_amount::text as amount from public.monthly_company_targets where company_id=$1 and month_start=$2",
       [north,saveMonth])).rows,[{amount:accepted[1].amount}]);
+    const projectedAudit=()=>db.query(`select company_id,employee_id,month_start::text as month,changed_by,
+      previous_amount::text as previous,new_amount::text as new from private.company_target_change_audit
+      order by changed_at,id`).then(res=>res.rows);
+    const entries=await projectedAudit();
+    assert.deepEqual(entries,[
+      {company_id:north,employee_id:null,month:saveMonth,changed_by:owners[0].user.id,previous:null,new:"8000.01"},
+      {company_id:north,employee_id:null,month:saveMonth,changed_by:owners[0].user.id,previous:"8000.01",new:accepted[1].amount},
+      {company_id:north,employee_id:employee,month:testMonth,changed_by:owners[0].user.id,previous:"123.45",new:"124.46"},
+    ]);
+    for(const stmt of ["update private.company_target_change_audit set new_amount=1",
+      "delete from private.company_target_change_audit","truncate table private.company_target_change_audit"])
+      await assert.rejects(db.query(stmt),{code:"42501"});
+    await db.query(`create function private.reject_test_target_audit() returns trigger language plpgsql as $$
+      begin raise exception 'fixture audit failure'; end; $$;
+      create trigger reject_fixture_audit before insert on private.company_target_change_audit
+        for each row execute function private.reject_test_target_audit();`);
+    try{
+      assert.equal((await submit(owners[0],{...newTarget,expected_amount:accepted[1].amount,proposed_amount:"9090.09"}))[0],503);
+      assert.deepEqual((await db.query("select target_amount::text as amount from public.monthly_company_targets where company_id=$1 and month_start=$2",
+        [north,saveMonth])).rows,[{amount:accepted[1].amount}]);
+      assert.deepEqual(await projectedAudit(),entries);
+    }finally{
+      await db.query("drop trigger reject_fixture_audit on private.company_target_change_audit; drop function private.reject_test_target_audit()");
+    }
+    console.log("Private target audit: one entry per real change, no rewrite, no grants; audit failure rolls back the target.");
     console.log("Real local user bearer target save: one concurrent reviewed write, stale and closed denied, exact cents, and no cross-company changes.");
   }finally{
     await db.query("delete from public.company_memberships where company_id=$1 and user_id=$2",[north,employee]);

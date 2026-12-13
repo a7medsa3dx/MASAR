@@ -50,5 +50,8 @@ test("stale and malformed receipts fail closed without retry, and no execution g
   const sql=readFileSync(new URL("../supabase/drafts/20261213_company_monthly_target_save_gateway.sql.draft",import.meta.url),"utf8");
   assert.match(sql,/security definer\s*set search_path=''[\s\S]*auth\.uid\(\)[\s\S]*private\.save_reviewed_company_monthly_target/);
   assert.match(sql,/revoke all[\s\S]*from public,anon,authenticated,service_role/);
-  assert.doesNotMatch(sql,/grant execute|delete from|insert into|update public/);
+  assert.doesNotMatch(sql,/grant execute|delete from|insert into public|update public/);
+  assert.match(sql,/if changed then\s*insert into private\.company_target_change_audit/);
+  assert.match(sql,/before update or delete or truncate on private\.company_target_change_audit/);
+  assert.match(sql,/revoke all on private\.company_target_change_audit from public,anon,authenticated,service_role/);
 });

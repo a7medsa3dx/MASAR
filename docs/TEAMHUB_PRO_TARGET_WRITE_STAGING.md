@@ -83,3 +83,10 @@ explicit confirmation. Switching selection or session drops pending review
 state. An unconfirmed reply or stale period clears the previous review and
 requires a fresh read; there is no automatic retry. This is not a release
 approval or a hosted activation.
+
+Confirmed changes through this new save gateway append one private audit
+row with the company, month, optional employee, authenticated actor,
+timestamp and exact old/new amounts. A no-op, stale request or closed
+month adds no entry. If the audit insert fails, the save is rolled back.
+The audit ships without API access or a read UI, and rewrite/truncate
+operations are rejected. It does not publish or backfill legacy records.
