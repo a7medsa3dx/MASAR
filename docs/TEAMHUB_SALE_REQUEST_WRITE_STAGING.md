@@ -164,3 +164,23 @@ Verify permissions on the new identities and that inserting pending creates
 no customer, execution, commission or sale. Do not use a legacy label as a
 placeholder for another company. No writer, ownership change, constraint
 change, grant, or historical backfill is included in this step.
+
+`20261213_pending_sale_request_identities.sql.draft` is an additive,
+unapplied identity step after the tenant backfill and company category
+catalog. It refuses an unexpected table or primary key out of hand. Old
+rows and old inserts retain their original labels and have neither
+identity assigned. A later restricted writer may fill the stable
+application UUID and optionally the category UUID on insert; these are
+not reassignable. The category FK is paired with the company ID.
+The global application FK only preserves stable history; the future
+writer must recheck the exact active company allowlist and category
+within the insert transaction. The new guard denies assigning these
+identities via old browser/service table grants without changing the grants.
+
+The compatibility probe still blocks an active INSERT hook, including this
+new guard until its exact tested definition is recognized for the target
+catalog. Review which roles can invoke a future writer, all other hooks
+and any strict legacy type requirements first. The isolated identity test
+left the legacy `sale_type` NOT NULL/check intact. It proves the new category
+**ID** is optional; it does not prove that a new company can submit without
+a legacy text label, and does not register or approve any sale.

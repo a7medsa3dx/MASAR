@@ -1,0 +1,91 @@
+-- DRAFT ONLY, not applied. Adds identity slots, not a request writer.
+-- Requires the existing tenant backfill and company sale categories.
+-- Review the isolated catalog and rehearsal before considering any rollout.
+begin;
+set local lock_timeout='1s';
+lock table only public.employee_sale_requests in access exclusive mode;
+
+do $preflight$
+declare
+  requests regclass := 'public.employee_sale_requests'::regclass;
+  apps regclass := 'public.application_types'::regclass;
+  types regclass := 'private.company_sale_types'::regclass;
+begin
+  if (select count(*) from pg_catalog.pg_class c
+      where c.oid in (requests,apps,types) and c.relkind='r'
+        and not c.relispartition and not c.relhassubclass)<>3
+    or not exists(select 1 from pg_catalog.pg_class where oid=requests and relrowsecurity)
+    or exists(
+      select 1 from (values (requests,'id','uuid'),(requests,'company_id','uuid'),
+        (requests,'employee_id','uuid'),(apps,'id','uuid'),(types,'company_id','uuid'),(types,'id','uuid')
+      ) wanted(rel,name,kind)
+      where not exists(
+        select 1 from pg_catalog.pg_attribute a
+        join pg_catalog.pg_type t on t.oid=a.atttypid join pg_catalog.pg_namespace n on n.oid=t.typnamespace
+        where a.attrelid=wanted.rel and a.attname=wanted.name and a.attnum>0 and not a.attisdropped
+          and a.attnotnull and a.attgenerated='' and t.typname=wanted.kind and n.nspname='pg_catalog'
+      )
+    )
+    or exists(
+      select 1 from (values (requests,array['id']::text[]),(apps,array['id']::text[]),
+        (types,array['company_id','id']::text[])
+      ) wanted(rel,columns)
+      where not exists(
+        select 1 from pg_catalog.pg_constraint k where k.conrelid=wanted.rel and k.contype='p'
+          and k.convalidated and not k.condeferrable
+          and (select array_agg(a.attname::text order by seq.position)
+            from unnest(k.conkey) with ordinality seq(attnum,position)
+            join pg_catalog.pg_attribute a on a.attrelid=k.conrelid and a.attnum=seq.attnum)=wanted.columns
+      )
+    )
+    or exists(
+      select 1 from pg_catalog.pg_attribute where attrelid=requests and attnum>0 and not attisdropped
+        and attname in ('application_type_id','company_sale_type_id')
+    ) then
+      raise sqlstate 'PT409' using message='Pending request identity schema requires review';
+  end if;
+end;
+$preflight$;
+
+-- Nullable/no-default columns preserve legacy inserts and old history as-is.
+-- No historical backfill and no changes to the old sale_type column or checks.
+alter table only public.employee_sale_requests
+ add column application_type_id uuid,
+ add column company_sale_type_id uuid,
+ add constraint employee_sale_request_category_requires_application
+   check(company_sale_type_id is null or application_type_id is not null),
+ add constraint employee_sale_request_application_identity_fk
+   foreign key(application_type_id) references public.application_types(id) on update restrict on delete restrict,
+ add constraint employee_sale_request_company_category_identity_fk
+   foreign key(company_id,company_sale_type_id) references private.company_sale_types(company_id,id)
+   on update restrict on delete restrict;
+
+-- These FKs preserve historical identities; they do not approve a new
+-- request. A future reviewed writer must look up and lock the active
+-- company-specific application and optional category in the write transaction.
+-- Do not use a FK to the mutable allowlist or infer a company from a legacy label.
+create function private.guard_pending_sale_request_identity()
+returns trigger language plpgsql security invoker set search_path='' as $guard$
+begin
+  if tg_op='INSERT' then
+    if (new.application_type_id is not null or new.company_sale_type_id is not null)
+       and current_user in ('anon','authenticated','service_role') then
+      raise insufficient_privilege using message='Sale request identity requires its reviewed submission path';
+    end if;
+  elsif old.application_type_id is distinct from new.application_type_id
+     or old.company_sale_type_id is distinct from new.company_sale_type_id
+     or ((old.application_type_id is not null or old.company_sale_type_id is not null)
+       and (old.company_id is distinct from new.company_id or old.employee_id is distinct from new.employee_id)) then
+    raise insufficient_privilege using message='Sale request identity cannot be reassigned';
+  end if;
+  return null;
+end;
+$guard$;
+revoke all on function private.guard_pending_sale_request_identity() from public,anon,authenticated,service_role;
+
+-- Observe the final row, including changes from any earlier row trigger.
+-- No direct INSERT/UPDATE grant, no writer/RPC and no commission or approval call.
+create trigger pending_sale_request_identity_guard
+ after insert or update on public.employee_sale_requests
+ for each row execute function private.guard_pending_sale_request_identity();
+commit;
