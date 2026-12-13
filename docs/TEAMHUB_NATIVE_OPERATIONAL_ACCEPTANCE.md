@@ -307,3 +307,12 @@ date; times are clearly shown in UTC instead of guessing. The isolated
 Chromium manager attendance fixture checks different default dates, a stale
 company switch, invalid settings and zone-labeled exports. This does not
 change historical records, monthly management reports, or hosted settings.
+
+Employee attendance history uses the same optional work-date UI switch but
+loads only the verified member's company calendar metadata. It does not need
+a per-employee schedule or an enabled Attendance module to obtain the date
+and zone for already-recorded history. The history rows still use the
+employee/company-scoped read. The Edge calendar response is separately gated
+by the server calendar switch and contains only company ID, date and time
+zone. If it cannot be confirmed, this history mode does not guess a
+different calendar. No dated rows are changed or reclassified.

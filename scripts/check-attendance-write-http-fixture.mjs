@@ -102,9 +102,20 @@ export async function checkAttendanceThroughEntry({db,sdkModule,authOrigin,restO
     await moduleDenied("check_in",south,1);
     enforceModule=false;
     assert.equal((await call("status",south,1)).status,200); // Legacy rollout flag is unchanged.
+    assert.equal((await call("history_calendar",south,1)).status,404);
     companyCalendar=true;
     assert.equal((await call("check_in",undefined,1)).status,400);
-    await moduleDenied("status",south,1); // Calendar alone still requires the module.
+    await moduleDenied("status",south,1); // Write/status still require the module.
+    assert.equal((await call("history_calendar",north,1)).status,403);
+    assert.equal((await call("history_calendar",undefined,1)).status,400);
+    await db.query("update public.company_workspace_settings set timezone='Pacific/Kiritimati' where company_id=$1",[south]);
+    const historyOnly=await call("history_calendar",south,1);
+    assert.equal(historyOnly.status,200); // Own history calendar survives an off module.
+    const historyPayload=await historyOnly.json();
+    assert.deepEqual(Object.keys(historyPayload).sort(),["company_id","success","time_zone","work_date"]);
+    assert.equal(historyPayload.company_id,south);
+    assert.equal(historyPayload.time_zone,"Pacific/Kiritimati");
+    assert.match(historyPayload.work_date,/^\d{4}-\d{2}-\d{2}$/);
     await db.query("update public.company_enabled_modules set enabled=true where company_id=$1 and module_key='attendance'",[south]);
     const missingZone=await call("status",north,0);
     assert.equal(missingZone.status,409);

@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import {captureCompanyAttendanceScope, loadCompanyAttendanceToday, performCompanyAttendanceAction, loadCompanyCheckoutReminder} from "../platform/company-attendance-client.mjs";
+import {captureCompanyAttendanceScope, loadCompanyAttendanceToday, performCompanyAttendanceAction, loadCompanyCheckoutReminder, loadCompanyAttendanceHistoryCalendar} from "../platform/company-attendance-client.mjs";
 
 const employeeId = "11111111-1111-4111-8111-111111111111";
 const companyId = "22222222-2222-4222-8222-222222222222";
@@ -123,4 +123,26 @@ test("opt-in date has no fallback on failure, and ignores stale workspace or sam
     if(["switch-company","reauthenticate"].includes(scenario)) assert.deepEqual(await reading,{current:false,record:null});
     else await assert.rejects(reading,/work date|fixture status failed/);
   }
+});
+
+test("history calendar is a minimal, token-bound reply from the selected workspace",async()=>{
+  const scope=captureCompanyAttendanceScope(makeProvider(),employeeId);
+  let token="fixture", mode="valid";
+  const supabase={
+    auth:{getSession:async()=>({data:{session:{user:{id:employeeId},access_token:token}}})},
+    functions:{invoke:async(name,request)=>{
+      assert.equal(name,"employee-attendance");
+      assert.deepEqual(request,{headers:{Authorization:"Bearer fixture"},body:{action:"history_calendar",company_id:companyId}});
+      if(mode==="reauthenticate")token="replaced";
+      return {data:{success:true,company_id:mode==="wrong"?secondId:companyId,
+        work_date:"2031-01-01",time_zone:mode==="offset"?"+14:00":"Pacific/Kiritimati",ignored:"Fixture only"}};
+    }}
+  };
+  assert.deepEqual(await loadCompanyAttendanceHistoryCalendar({supabase,scope}),{workDate:"2031-01-01",timeZone:"Pacific/Kiritimati"});
+  for(const bad of ["offset","wrong"]){
+    mode=bad;
+    await assert.rejects(loadCompanyAttendanceHistoryCalendar({supabase,scope}),/confirm the attendance history calendar/);
+  }
+  mode="reauthenticate";
+  assert.equal(await loadCompanyAttendanceHistoryCalendar({supabase,scope}),null);
 });

@@ -204,6 +204,10 @@ Deno.serve(async (req) => {
     const { action: rawAction, latitude, longitude, accuracy, company_id } = body;
     const action = typeof rawAction === "string" ? rawAction : "";
     const tenantCalendarEnabled = Deno.env.get("TENANT_EMPLOYEE_ATTENDANCE_COMPANY_CALENDAR_ENABLED") === "true";
+    const historyCalendar = action === "history_calendar";
+    if (historyCalendar && !tenantCalendarEnabled) {
+      return respond({ code: "ATTENDANCE_CALENDAR_UNAVAILABLE", error: "تقويم الحضور غير متاح" }, 404);
+    }
     const enforceCompanyModule = tenantCalendarEnabled ||
       Deno.env.get("TENANT_EMPLOYEE_ATTENDANCE_MODULE_GATE_ENABLED") === "true";
     if ((action === "status" || enforceCompanyModule) && typeof company_id !== "string") {
@@ -237,7 +241,9 @@ Deno.serve(async (req) => {
 
     // Off by default pending isolated rollout. In tenant mode no omitted company
     // or unsupported/missing settings authorize an attendance request.
-    if (enforceCompanyModule) {
+    // The history calendar discloses only a date and zone to a verified member;
+    // a disabled module does not erase previously recorded history.
+    if (enforceCompanyModule && !historyCalendar) {
       const { data: enabled, error: moduleError } = await admin.rpc("check_company_employee_attendance_module", {
         p_actor: authData.user.id,
         p_company: actor.companyId,
@@ -268,6 +274,7 @@ Deno.serve(async (req) => {
 
     const allowedActions = [
       "status",
+      "history_calendar",
       "check_in",
       "offsite_check_in",
       "check_out",
@@ -313,6 +320,12 @@ Deno.serve(async (req) => {
       }, 409);
     }
     const { date, minutes } = clock;
+    if (historyCalendar) {
+      return respond({
+        success: true, company_id: actor.companyId, work_date: date,
+        time_zone: useCompanyCalendar && "timezone" in settings ? settings.timezone : "Africa/Cairo",
+      });
+    }
     // A browser preflight may have run before company midnight while GPS was pending.
     // Do not write into a different work date than the one it reviewed.
     if (action !== "status" && body.expected_work_date !== undefined && body.expected_work_date !== date) {

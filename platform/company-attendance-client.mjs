@@ -32,6 +32,24 @@ export async function loadCompanyAttendanceStatus({supabase,scope}) {
   return fetchCompanyAttendanceStatus(supabase,scope,token);
 }
 
+export async function loadCompanyAttendanceHistoryCalendar({supabase,scope}) {
+  const token = await readScopeToken(supabase,scope);
+  if (!token || !scope.isCurrent()) return null;
+  const {data,error} = await supabase.functions.invoke("employee-attendance", {
+    headers:{Authorization:"Bearer "+token},
+    body:{action:"history_calendar",company_id:scope.companyId}
+  });
+  if (!scope.isCurrent() || await readScopeToken(supabase,scope)!==token || !scope.isCurrent()) return null;
+  const zone=data?.time_zone;
+  if (error || data?.success!==true || data.company_id!==scope.companyId || !validWorkDate(data.work_date) ||
+      typeof zone!=="string" || zone.length>128 || !/^(?:UTC|[A-Za-z_]+(?:\/[A-Za-z0-9_+.-]+)+)$/.test(zone)) {
+    throw new Error("Unable to confirm the attendance history calendar.");
+  }
+  // Validate that this runtime can also display the verified named zone.
+  new Intl.DateTimeFormat("en",{timeZone:zone});
+  return Object.freeze({workDate:data.work_date,timeZone:zone});
+}
+
 const ACTIONS = new Set(["check_in", "offsite_check_in", "break_start", "break_end", "check_out"]);
 
 export function captureCompanyAttendanceScope(provider, employeeId) {
