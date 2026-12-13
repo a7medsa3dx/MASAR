@@ -175,10 +175,14 @@ additional composite triggers with legacy delete actions, or release approval.
 The draft service-only save primitive checks the active owner/admin and
 employee in the same company, as well as Attendance or Targets for the
 selected occasion. Edits require the last reviewed exact timestamp; stale
-edits or an unreviewed table hook fail closed. The SQL is not callable by
-browser roles or the service gateway yet. It does not send, delete, deliver,
+edits or an unreviewed table hook fail closed. The paired
+`company-smart-message-settings` Edge adapter only reads one selected
+employee/occasion or submits the explicitly reviewed revision. Auth
+identity comes from the bearer, MFA is checked when enrolled, and all
+wrapper grants remain closed. Edge and browser activation are separate:
+the default-off service and its SQL do not send, delete, deliver,
 or change the legacy smart-message screen. Employee delivery and manager
-read/reply paths are still separate rollout blockers.
+replies remain separate rollout blockers.
 
 ## Additive writer-key bridge
 

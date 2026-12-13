@@ -12,6 +12,7 @@ returns jsonb
 language plpgsql security invoker
 set search_path=''
 set row_security=off
+set timezone='UTC'
 as $message_settings$
 declare
   saved public.employee_smart_messages%rowtype;
