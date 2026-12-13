@@ -17769,8 +17769,10 @@ async function renderCompanyCampaigns(section, version) {
   const tr = (ar,en) => getAppLocale() === 'en' ? en : ar;
   const currentView = () => version === companyCampaignView && section.isConnected &&
     A.activeNav === 'campaigns' && companyCampaignMode();
+  const archiveEnabled = () => window.TEAMHUB_COMPANY_CAMPAIGN_ARCHIVE_UI_ENABLED === true;
   section.innerHTML = pageHead(lab('nav.campaigns'),
-    tr('حملات الشركة المختارة. العرض فقط حاليًا.','Campaigns for the selected company. Read only.')) +
+    archiveEnabled() ? tr('حملات الشركة المختارة.','Campaigns for the selected company.') :
+      tr('حملات الشركة المختارة. العرض فقط حاليًا.','Campaigns for the selected company. Read only.')) +
     '<section class="card"><div class="row"><label for="companyCampaignCategory">' + tr('حالة الحملة','Campaign status') +
     '</label><select id="companyCampaignCategory"><option value="open">' + tr('مفتوحة','Open') +
     '</option><option value="closed">' + tr('مغلقة','Closed') +
@@ -17783,7 +17785,7 @@ async function renderCompanyCampaigns(section, version) {
     if (cls) node.className=cls;
     return node;
   };
-  const load = async (page=0) => {
+  const load = async (page=0, notice="") => {
     if (!currentView() || !filter.isConnected) return;
     const token = ++request, category = filter.value;
     const current = () => currentView() && filter.isConnected && request===token && filter.value===category;
@@ -17796,7 +17798,11 @@ async function renderCompanyCampaigns(section, version) {
       if (!current()) return;
       const data = await loadCompanyCampaigns({supabase:db,contextProvider:provider,category,page});
       if (!current() || !data?.isCurrent()) return;
+      const editor = archiveEnabled() && category !== "open"
+        ? await import("./platform/company-campaign-archive-controls.mjs") : null;
+      if (!current() || !data.isCurrent()) return;
       result.replaceChildren();
+      if (notice) result.append(make("p",notice,"muted"));
       const metricNodes = new Map();
       for (const c of data.campaigns) {
         const card=make('article','','alert-item'), detail=make('div','','sp');
@@ -17807,6 +17813,11 @@ async function renderCompanyCampaigns(section, version) {
         metricNodes.set(c.campaign_id,stats);
         detail.append(stats);
         card.append(detail);result.append(card);
+        editor?.mountCompanyCampaignArchive({host:detail,provider,supabase:db,campaign:c,category,copy:tr,
+          isCurrent:()=>current() && data.isCurrent() && archiveEnabled(),
+          onSaved:notice=>{if(current()&&data.isCurrent())void load(0,notice);},
+          onRefresh:()=>{if(current()&&data.isCurrent())void load(page);}
+        });
       }
       if (!data.campaigns.length) result.append(make('p',tr('مفيش حملات في الصفحة دي.','No campaigns on this page.'),'empty'));
       if (page > 0 || data.hasNext) {

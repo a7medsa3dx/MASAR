@@ -12,11 +12,13 @@ const localPaths=Object.freeze({
   TEAMHUB_PGLITE_MODULE: constants.R_OK,
 });
 export const attendanceCalendarPreviewEnv=Object.freeze({TEAMHUB_TEST_ATTENDANCE_WORK_DATE:"1"});
+export const stagedOwnerControlsPreviewEnv=Object.freeze({...attendanceCalendarPreviewEnv,
+  TEAMHUB_TEST_SCHEDULE_EDITOR:"1",TEAMHUB_TEST_CAMPAIGN_ARCHIVE:"1"});
 const checks=[
   ["Preview production guard","--test","tests/build-staging-preview.test.mjs"],
   ["Preview isolation (Chromium)","scripts/check-staging-preview-browser.mjs"],
   ["Employee login, attendance, leave and reports (Chromium)","scripts/check-company-employee-reports-browser.mjs"],
-  ["Employee work date across company time zones (Chromium)","scripts/check-company-employee-reports-browser.mjs",attendanceCalendarPreviewEnv],
+  ["Employee company calendar and reviewed owner controls (Chromium)","scripts/check-company-employee-reports-browser.mjs",stagedOwnerControlsPreviewEnv],
   ["Manager employee accounts (Chromium)","scripts/check-company-staff-roster-browser.mjs"],
   ["Manager team creation (Chromium)","scripts/check-company-team-create-browser.mjs"],
   ["Manager team staff list (Chromium)","scripts/check-company-team-staff-browser.mjs"],
@@ -53,7 +55,7 @@ export function runStaffRolloutChecks(source=process.env){
   let passed=0;
   for(const [label,...args] of checks){
     // Only this runner's single predeclared loopback fixture may override the default.
-    const childEnv=args.at(-1)===attendanceCalendarPreviewEnv ? {...env,...args.pop()} : env;
+    const childEnv=args.at(-1)===stagedOwnerControlsPreviewEnv ? {...env,...args.pop()} : env;
     console.log("\n"+label);
     const result=spawnSync(process.execPath,args,{cwd:root,env:childEnv,stdio:"inherit",timeout:120000,killSignal:"SIGKILL"});
     if(result.status===0)passed++;

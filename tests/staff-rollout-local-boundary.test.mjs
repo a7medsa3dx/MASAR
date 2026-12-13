@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {localStaffFixtureEnv,attendanceCalendarPreviewEnv} from "../scripts/check-staff-rollout-local.mjs";
+import {localStaffFixtureEnv,attendanceCalendarPreviewEnv,stagedOwnerControlsPreviewEnv} from "../scripts/check-staff-rollout-local.mjs";
 const fixture={
   PATH:"/usr/bin",TEAMHUB_CHROMIUM:process.execPath,TEAMHUB_PLAYWRIGHT_MODULE:process.execPath,
   TEAMHUB_BROWSER_SUPABASE_SDK:process.execPath,TEAMHUB_PGLITE_MODULE:process.execPath,
@@ -20,4 +20,11 @@ test("only the opt-in attendance browser fixture receives the work date switch",
   assert.deepEqual(attendanceCalendarPreviewEnv,{TEAMHUB_TEST_ATTENDANCE_WORK_DATE:"1"});
   assert.ok(Object.isFrozen(attendanceCalendarPreviewEnv));
   assert.equal(localStaffFixtureEnv(fixture).TEAMHUB_TEST_ATTENDANCE_WORK_DATE,undefined);
+});
+
+
+test("schedule and campaign review flags exist only in the predeclared isolated child",()=>{
+  assert.deepEqual(stagedOwnerControlsPreviewEnv,{...attendanceCalendarPreviewEnv,
+    TEAMHUB_TEST_SCHEDULE_EDITOR:"1",TEAMHUB_TEST_CAMPAIGN_ARCHIVE:"1"});
+  assert.ok(Object.isFrozen(stagedOwnerControlsPreviewEnv));
 });

@@ -32,12 +32,15 @@ const staticPreview=async(req,res)=>{
       if(html.split(marker).length!==2)throw new Error("Company bootstrap test anchor missing");
       // Enable only in this temporary, loopback-served browser fixture.
       file=html.replace(marker,
-        (scheduleEditorFixture?"window.TEAMHUB_COMPANY_WORK_SCHEDULE_EDITOR_ENABLED = true; ":"")+"window.TEAMHUB_COMPANY_OFFSITE_ATTENDANCE_ENABLED = true; window.TEAMHUB_EMPLOYEE_REPORT_COMPANY_SELECTOR_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_CUSTOMERS_ENABLED = true; window.TEAMHUB_EMPLOYEE_PENDING_ASSIGNMENTS_ENABLED = true; window.TEAMHUB_PRIVATE_EMPLOYEE_RATINGS_ENABLED = true; "+(attendanceWorkDateFixture?"window.TEAMHUB_COMPANY_ATTENDANCE_WORK_DATE_ENABLED = true; ":"")+(platformRegistryFixture?"window.TEAMHUB_PLATFORM_REGISTRY_ENABLED = true; ":"")+(leadDashboardFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED = true; ":"")+(leadAttendanceFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_ATTENDANCE_ENABLED = true; ":"")+(notebookFixture?"window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; ":"")+(firstInviteFixture?"window.TEAMHUB_FIRST_COMPANY_INVITE_SIGNIN_ENABLED = true; ":"")+(inviteLinkFixture?"window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED = true; ":"")+(saleAppsFixture?"window.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED = true; ":"")+(saleTermsFixture?"window.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED = true; ":"")+(saleCategoryFixture?"window.TEAMHUB_EMPLOYEE_SALE_CATEGORIES_ENABLED = true; ":"")+(employeeSalesFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_MONTHLY_SALES_ENABLED = true; ":"")+(assignmentReplyFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_ASSIGNMENT_RESPONSE_ENABLED = true; ":"")+(directCustomerFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_DIRECT_CUSTOMER_ENABLED = true; ":"")+(editReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_SAME_DAY_EDIT_ENABLED = true; ":"")+(linkedReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_LINKED_REPORT_ENABLED = true; ":"")+(initialReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_INITIAL_REPORT_ENABLED = true; ":"")+(badgeFixture?"window.TEAMHUB_EMPLOYEE_RATING_BADGE_PUBLICATION_ENABLED = true; ":"")+(leaveRequestFixture?"window.TEAMHUB_EMPLOYEE_LEAVE_REQUESTS_ENABLED = true; ":"")+marker.replace("false","true"));
+        (campaignArchiveFixture?"window.TEAMHUB_COMPANY_CAMPAIGN_ARCHIVE_UI_ENABLED = true; ":"")+(scheduleEditorFixture?"window.TEAMHUB_COMPANY_WORK_SCHEDULE_EDITOR_ENABLED = true; ":"")+"window.TEAMHUB_COMPANY_OFFSITE_ATTENDANCE_ENABLED = true; window.TEAMHUB_EMPLOYEE_REPORT_COMPANY_SELECTOR_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_CUSTOMERS_ENABLED = true; window.TEAMHUB_EMPLOYEE_PENDING_ASSIGNMENTS_ENABLED = true; window.TEAMHUB_PRIVATE_EMPLOYEE_RATINGS_ENABLED = true; "+(attendanceWorkDateFixture?"window.TEAMHUB_COMPANY_ATTENDANCE_WORK_DATE_ENABLED = true; ":"")+(platformRegistryFixture?"window.TEAMHUB_PLATFORM_REGISTRY_ENABLED = true; ":"")+(leadDashboardFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED = true; ":"")+(leadAttendanceFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_ATTENDANCE_ENABLED = true; ":"")+(notebookFixture?"window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; ":"")+(firstInviteFixture?"window.TEAMHUB_FIRST_COMPANY_INVITE_SIGNIN_ENABLED = true; ":"")+(inviteLinkFixture?"window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED = true; ":"")+(saleAppsFixture?"window.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED = true; ":"")+(saleTermsFixture?"window.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED = true; ":"")+(saleCategoryFixture?"window.TEAMHUB_EMPLOYEE_SALE_CATEGORIES_ENABLED = true; ":"")+(employeeSalesFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_MONTHLY_SALES_ENABLED = true; ":"")+(assignmentReplyFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_ASSIGNMENT_RESPONSE_ENABLED = true; ":"")+(directCustomerFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_DIRECT_CUSTOMER_ENABLED = true; ":"")+(editReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_SAME_DAY_EDIT_ENABLED = true; ":"")+(linkedReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_LINKED_REPORT_ENABLED = true; ":"")+(initialReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_INITIAL_REPORT_ENABLED = true; ":"")+(badgeFixture?"window.TEAMHUB_EMPLOYEE_RATING_BADGE_PUBLICATION_ENABLED = true; ":"")+(leaveRequestFixture?"window.TEAMHUB_EMPLOYEE_LEAVE_REQUESTS_ENABLED = true; ":"")+marker.replace("false","true"));
     }
     const mime={".mjs":"text/javascript",".html":"text/html; charset=utf-8",".png":"image/png",".ico":"image/x-icon"};
     res.writeHead(200,{"Content-Type":mime[extname(name)]??"application/octet-stream","Cache-Control":"no-store"}).end(file);
   }catch{res.writeHead(404).end();}
 };
+const campaignArchiveFixture=process.env.TEAMHUB_TEST_CAMPAIGN_ARCHIVE==="1";
+const archiveFixtureCalls=[],campaignArchiveState=new Map();
+const fixtureArchiveStamp="2026-11-29T10:00:00.123456Z";
 const scheduleEditorFixture=process.env.TEAMHUB_TEST_SCHEDULE_EDITOR==="1";
 const scheduleEditorCalls=[];
 const attendanceWorkDateFixture=process.env.TEAMHUB_TEST_ATTENDANCE_WORK_DATE==="1";
@@ -450,6 +453,21 @@ try{
         {work_start:"09:15:00",work_end:"18:45:00",timezone:"Africa/Cairo",grace_minutes:0,break_minutes:45,address:"Private North address"}:
         {work_start:"11:30:00",work_end:"20:00:00",timezone:"Europe/Paris",grace_minutes:15,break_minutes:0,address:"Private South address"}):{},available_companies:available});
     }
+    if(url.pathname==="/functions/v1/company-campaign-archive"){
+      const parts=[];for await(const chunk of req)parts.push(chunk);
+      const body=JSON.parse(Buffer.concat(parts).toString());
+      archiveFixtureCalls.push(body);
+      const company=companies.find(candidate=>candidate.id===body.company_id);
+      assert.ok(campaignArchiveFixture&&staffScenario&&company);
+      assert.equal(auth,"Bearer "+token);
+      assert.equal(body.confirmed,true);
+      assert.equal(body.campaign_id,campaigns[companies.indexOf(company)]);
+      const current=campaignArchiveState.get(company.id)??null;
+      if(company===companies[1]||body.expected_archived_at!==current)return reply(409,{code:"CAMPAIGN_REVIEW_REQUIRED"});
+      const newValue=body.action==="archive"?fixtureArchiveStamp:null;
+      campaignArchiveState.set(company.id,newValue);
+      return reply(200,{company_id:company.id,campaign_id:body.campaign_id,status:"closed",archived_at:newValue});
+    }
     if(url.pathname==="/functions/v1/admin-update-company-settings"){
       const parts=[];for await(const chunk of req)parts.push(chunk);
       const body=JSON.parse(Buffer.concat(parts).toString());
@@ -639,8 +657,11 @@ try{
         }
         if(table==="campaign_summary"){
           if(!["open","closed","archived"].includes(status))return rows([]);
+          const archived=campaignArchiveState.get(scope)??null;
+          if(campaignArchiveFixture&&((status==="closed"&&archived)||(status==="archived"&&!archived)))return rows([]);
           return rows([{company_id:scope,campaign_id:campaignId,title:company.name+" "+status+" campaign",
-            status:status==="archived"?"closed":status,starts_on:"2026-11-01",ends_on:null,archived_at:status==="archived"?"2026-11-29T10:00:00Z":null}]);
+            status:status==="archived"?"closed":status,starts_on:"2026-11-01",ends_on:null,
+            archived_at:status==="archived"?(archived??"2026-11-29T10:00:00Z"):null}]);
         }
         if(!q.get("campaign_id")?.includes(campaignId))return reply(403,{message:"Fixture campaign ID mismatch"});
         return rows([{company_id:scope,campaign_id:campaignId,reports_count:3,total_messages:11,interested:4,no_reply:3,not_interested:2,with_them:2}]);
@@ -1893,7 +1914,26 @@ try{
   await campaignSection.locator("#companyCampaignCategory").selectOption("closed");
   await campaignSection.getByText("Fixture North closed campaign",{exact:true}).waitFor();
   assert.doesNotMatch(await campaignSection.textContent(),/Fixture North open campaign/);
-  assert.equal(await campaignSection.getByRole("button",{name:/Archive|Delete|Restore|Create/,exact:true}).count(),0);
+  if(campaignArchiveFixture){
+    await campaignSection.getByRole("button",{name:"Archive",exact:true}).click();
+    await campaignSection.getByText(/Archive “Fixture North closed campaign” in “Fixture North”/).waitFor();
+    assert.equal(archiveFixtureCalls.length,0);
+    await campaignSection.getByRole("button",{name:"Cancel",exact:true}).click();
+    assert.equal(archiveFixtureCalls.length,0);
+    await campaignSection.getByRole("button",{name:"Archive",exact:true}).click();
+    await campaignSection.getByRole("button",{name:"Confirm archive",exact:true}).click();
+    await campaignSection.getByText("Campaign archived. Reports were preserved.",{exact:true}).waitFor();
+    assert.equal(await campaignSection.getByText("Fixture North closed campaign",{exact:true}).count(),0);
+    await campaignSection.locator("#companyCampaignCategory").selectOption("archived");
+    await campaignSection.getByText("Fixture North archived campaign",{exact:true}).waitFor();
+    await campaignSection.getByRole("button",{name:"Restore",exact:true}).click();
+    await campaignSection.getByText(/It will stay closed/).waitFor();
+    await campaignSection.getByRole("button",{name:"Confirm restore",exact:true}).click();
+    await campaignSection.getByText("Campaign restored to the closed list.",{exact:true}).waitFor();
+    assert.equal(archiveFixtureCalls[1].expected_archived_at,fixtureArchiveStamp);
+    await campaignSection.locator("#companyCampaignCategory").selectOption("closed");
+    await campaignSection.getByText("Fixture North closed campaign",{exact:true}).waitFor();
+  }else assert.equal(await campaignSection.getByRole("button",{name:/Archive|Delete|Restore|Create/,exact:true}).count(),0);
   const monthNav=managerPage.locator('#mgrSidebar [data-nav="monthly"]'),monthlySection=managerPage.locator("#monthlyReportSection");
   const monthInput=monthlySection.locator("#companyMonthlyMonth"),monthResults=monthlySection.locator("#companyMonthlyResult");
   await monthNav.evaluate(button=>button.click());
@@ -2057,6 +2097,22 @@ try{
   await campaignSection.getByText("Fixture South open campaign",{exact:true}).waitFor();
   await campaignSection.getByText(/Visible reports: 3/).waitFor();
   assert.doesNotMatch(await campaignSection.textContent(),/Fixture North/);
+  if(campaignArchiveFixture){
+    assert.equal(await campaignSection.getByRole("button",{name:"Archive",exact:true}).count(),0);
+    await campaignSection.locator("#companyCampaignCategory").selectOption("closed");
+    await campaignSection.getByText("Fixture South closed campaign",{exact:true}).waitFor();
+    await campaignSection.getByRole("button",{name:"Archive",exact:true}).click();
+    await campaignSection.getByRole("button",{name:"Confirm archive",exact:true}).click();
+    await campaignSection.getByText(/Change not confirmed/).waitFor();
+    assert.equal(await campaignSection.getByRole("button",{name:"Archive",exact:true}).isDisabled(),true);
+    assert.equal(await campaignSection.getByText("Fixture South closed campaign",{exact:true}).count(),1);
+    assert.deepEqual(archiveFixtureCalls.map(x=>x.company_id),[companies[0].id,companies[0].id,companies[1].id]);
+    await campaignSection.getByRole("button",{name:"Refresh campaigns",exact:true}).click();
+    await campaignSection.getByText("Fixture South closed campaign",{exact:true}).waitFor();
+    assert.equal(archiveFixtureCalls.length,3);
+    console.log("Company campaign archive browser: reviewed same-company archive and restore, preserved timestamp, no open-campaign controls, stale read needed.");
+  }
+
   assert.ok(managerPortfolioCalls.every(call=>companies.some(company=>company.id===call.scope)));
   await monthNav.evaluate(button=>button.click());
   await monthResults.getByText(/Company sales: 270/).waitFor();
