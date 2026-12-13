@@ -55,6 +55,18 @@ export async function checkDailyReportHttp({db,restOrigin,authOrigin,north,south
   const counts={total_messages:5,interested:2,no_reply:2,not_interested:1,with_them:0,notes:"Initial fixture"};
   const northInput={company_id:north,campaign_id:northCampaign,report_date:today,...counts};
   const southInput={...northInput,company_id:south,campaign_id:southCampaign,notes:"South initial"};
+  const submitDenied=[403,{code:"REPORT_SUBMISSION_UNAVAILABLE"}];
+  const editDenied=[403,{code:"REPORT_EDIT_UNAVAILABLE"}];
+  const setting=async(company,editor,enabled,module="reports")=>db.query(
+    `insert into public.company_enabled_modules(company_id,module_key,enabled,changed_by) values ($1,$2,$3,$4)
+      on conflict (company_id,module_key) do update set enabled=excluded.enabled`,[company,module,enabled,editor]);
+  await setting(north,sessions[2].userId,true,"sales");
+  await setting(south,sessions[3].userId,false);
+  assert.deepEqual(await call(submit,0,northInput),submitDenied); // No Reports row, even with Sales.
+  assert.deepEqual(await call(submit,1,southInput),submitDenied);
+  assert.equal((await db.query("select count(*)::int as n from public.daily_reports")).rows[0].n,0);
+  await setting(north,sessions[2].userId,true);
+  await setting(south,sessions[3].userId,true);
   const [n,northReceipt]=await call(submit,0,northInput);
   const [s,southReceipt]=await call(submit,1,southInput);
   assert.equal(n,201);assert.equal(s,201);
@@ -66,6 +78,12 @@ export async function checkDailyReportHttp({db,restOrigin,authOrigin,north,south
   assert.deepEqual(before.report,{report_id:northReceipt.report_id,campaign_id:northCampaign,revision:"0",...counts});
   const patch={...read,action:"update",report_id:northReceipt.report_id,campaign_id:northCampaign,revision:before.report.revision,
     total_messages:6,interested:3,no_reply:2,not_interested:1,notes:"Verified edit"};
+  await setting(north,sessions[2].userId,false);
+  assert.deepEqual(await call(edit,0,patch),editDenied);
+  assert.deepEqual(await call(edit,0,read),[200,before]); // Existing report stays visible.
+  await db.query("delete from public.company_enabled_modules where company_id=$1 and module_key='reports'",[north]);
+  assert.deepEqual(await call(edit,0,patch),editDenied);
+  await setting(north,sessions[2].userId,true);
   const [saved,after]=await call(edit,0,patch);
   assert.equal(saved,200);
   assert.deepEqual(after.report,{report_id:northReceipt.report_id,campaign_id:northCampaign,revision:"1"});
@@ -79,5 +97,17 @@ export async function checkDailyReportHttp({db,restOrigin,authOrigin,north,south
   assert.deepEqual((await db.query("select notes,tenant_edit_revision::text as revision from public.daily_reports order by company_id")).rows,
     [{notes:"Verified edit",revision:"1"},{notes:"South initial",revision:"0"}]);
   assert.equal((await db.query("select count(*)::int as n from public.employee_customers")).rows[0].n,0);
+  await setting(south,sessions[3].userId,false);
+  const southPatch={...patch,company_id:south,report_id:southReceipt.report_id,campaign_id:southCampaign,revision:"0"};
+  assert.deepEqual(await call(edit,1,southPatch),editDenied);
+  const oldSlug=(await db.query("select slug from public.companies where id=$1",[south])).rows[0].slug;
+  await db.query("update public.companies set slug='el-lithy-group' where id=$1",[south]);
+  try {
+    const [legacyStatus]=await call(edit,1,southPatch);
+    assert.equal(legacyStatus,200);
+  } finally {
+    await db.query("update public.companies set slug=$2 where id=$1",[south,oldSlug]);
+  }
+  console.log("Reports module through real local Auth and PostgREST: missing or disabled blocks writes, not readback; exact legacy scope preserved.");
   console.log("Real Auth and PostgREST through report handlers: first save, duplicate denial, same-day edit, stale protection, and company-scoped readback.");
 }

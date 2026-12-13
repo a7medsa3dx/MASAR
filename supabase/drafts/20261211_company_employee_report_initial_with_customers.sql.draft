@@ -45,7 +45,7 @@ begin
     raise exception using errcode='22023',message='Include one customer per matching report count';
   end if;
   -- The shared transaction checks company, campaign, Cairo date, membership,
-  -- effective report requirement and report uniqueness before writing.
+  -- Reports module, effective report requirement and report uniqueness before writing.
   v_report:=private.write_initial_company_employee_report(p_actor,p_company_id,p_expected_day,p_expected_campaign_id,
     p_total,p_interested,p_no_reply,p_not_interested,p_with_them,p_notes,true);
   if public.get_company_employee_task_setting(

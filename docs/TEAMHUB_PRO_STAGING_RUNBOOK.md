@@ -535,6 +535,15 @@ A nonzero “with them” count is rejected until report/customer/application
 writes can be made atomic. Before exposing even this bounded path, validate
 the real triggers, campaign fields and tenant constraints in isolated Staging.
 
+Before testing either employee report writer, prepare the company module
+settings draft. For non-legacy companies, first submission (including linked
+customers) and same-day edits require an explicitly enabled Reports row for
+the selected company. A missing or disabled row denies writes; Sales and
+Campaigns do not substitute for Reports. Both paths lock the settings row
+through the transaction. The separately authorized existing-report read still
+works, and only the exact legacy workspace retains previous behavior. This
+does not grant API permissions, enable flags, or change a company setting.
+
 Do not use an exemption or an elapsed deadline as an inferred submission
 lock. The legacy UI describes those rules in terms of deductions; the
 deployed SQL trigger policy is not present in this checkout. Before wiring
