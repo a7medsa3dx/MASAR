@@ -150,6 +150,39 @@ export async function checkAttendanceThroughEntry({db,sdkModule,authOrigin,restO
     assert.ok(stored.some(row=>row.work_date===localDate(row.check_in,zones[1])));
     // Remove only a possible extra synthetic row before the baseline assertion.
     await db.query("delete from public.attendance where company_id=$1 and check_in is not null and check_out is null",[south]);
+    const baseline=(await db.query("select id,work_date::text from public.attendance where company_id=$1 and check_out is not null",[south])).rows;
+    assert.equal(baseline.length,1);
+    await db.query("update public.attendance set work_date='2000-01-01' where id=$1",[baseline[0].id]);
+    const schedule=(start,end)=>db.query("update public.company_workspace_settings set work_start=$2,work_end=$3 where company_id=$1",[south,start,end]);
+    const requireShiftReview=async(action)=>{
+      const response=await call(action,south,1,dates[1]);
+      assert.equal(response.status,409,action);
+      assert.equal((await response.json()).code,"COMPANY_ATTENDANCE_SHIFT_REQUIRES_REVIEW");
+    };
+    await schedule("22:00","06:00");
+    const overnightStatus=await call("status",south,1);
+    assert.equal(overnightStatus.status,200);
+    assert.equal((await overnightStatus.json()).offsite_check_in_available,false);
+    await requireShiftReview("check_in");
+    await requireShiftReview("offsite_check_in");
+    await schedule("00:00","00:00");
+    await requireShiftReview("check_in");
+    assert.equal((await db.query("select count(*)::int as n from public.attendance where company_id=$1 and work_date=$2",[south,dates[1]])).rows[0].n,0);
+    await schedule("00:00","24:00");
+    assert.equal((await call("check_in",south,1,dates[1])).status,200);
+    await schedule("22:00","06:00");
+    const receipt=await call("check_in",south,1,dates[1]);
+    assert.equal(receipt.status,200);
+    assert.equal((await receipt.json()).already_recorded,true);
+    assert.equal((await (await call("status",south,1)).json()).checkout_reminder_due,false);
+    for(const action of ["break_start","break_end","check_out"]){
+      assert.equal((await call(action,south,1,dates[1])).status,200,action);
+    }
+    const cleanup=await db.query("delete from public.attendance where company_id=$1 and work_date=$2 and check_out is not null",[south,dates[1]]);
+    assert.equal(cleanup.rowCount,1);
+    await db.query("update public.attendance set work_date=$2 where id=$1",[baseline[0].id,baseline[0].work_date]);
+    await schedule("00:00","23:59");
+    console.log("Company attendance shift guard: overnight/equal starts and offsite denied, 24:00 end accepted, existing same-date receipts and checkout preserved.");
     await db.query("update public.companies set slug='el-lithy-group' where id=$1",[north]);
     await db.query("update public.company_workspace_settings set timezone=null where company_id=$1",[north]);
     const legacyBefore=new Date();

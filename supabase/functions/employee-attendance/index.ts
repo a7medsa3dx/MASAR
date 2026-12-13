@@ -1,5 +1,5 @@
 
-import { attendanceWorkClock } from "./work-clock.mjs";
+import { attendanceWorkClock, supportsSameDayAttendanceSchedule } from "./work-clock.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { readLimitedRequestBody } from "../_shared/read-limited-request-body.mjs";
 import { requireTenantRole, resolveTenantActor } from "../_shared/tenant-auth.ts";
@@ -335,6 +335,8 @@ Deno.serve(async (req) => {
       }, 409);
     }
 
+    const startsAttendance = action === "check_in" || action === "offsite_check_in";
+
     // تحميل صلاحيات المهام التي يديرها المالك فقط
     const { data: taskSettings, error: taskSettingsError } = await admin
       .from("employee_task_settings")
@@ -477,9 +479,13 @@ Deno.serve(async (req) => {
       }, 403);
     }
 
+    // No overnight row reconciliation yet. Protect new company-calendar
+    // starts without changing legacy Cairo/Friday or same-day completions.
+    const unsupportedSchedule = useCompanyCalendar && !supportsSameDayAttendanceSchedule(workStart, workEnd);
+
     // منع تسجيل الحضور بعد نهاية الدوام
     if (
-      (action === "check_in" || action === "offsite_check_in") &&
+      startsAttendance && !unsupportedSchedule &&
       minutes > timeMinutes(workEnd)
     ) {
       return respond({
@@ -510,11 +516,18 @@ Deno.serve(async (req) => {
         success: true,
         company_id: actor.companyId,
         work_date: date,
-        offsite_check_in_available: Boolean(offsiteAllowed && taskEnabled("attendance_enabled", true) &&
+        offsite_check_in_available: Boolean(!unsupportedSchedule && offsiteAllowed && taskEnabled("attendance_enabled", true) &&
           !dayOff && !record?.check_in && Number.isFinite(endMinutes) && minutes <= endMinutes),
-        checkout_reminder_due: Boolean(record?.check_in && !record?.check_out &&
+        checkout_reminder_due: Boolean(record?.check_in && !record?.check_out && !unsupportedSchedule &&
           Number.isFinite(endMinutes) && minutes >= endMinutes),
       });
+    }
+
+    if (startsAttendance && unsupportedSchedule && !(action === "check_in" && record?.check_in)) {
+      return respond({
+        code: "COMPANY_ATTENDANCE_SHIFT_REQUIRES_REVIEW",
+        error: "لا يمكن بدء الحضور بهذا الجدول. اطلب من الإدارة مراجعة بداية ونهاية الوردية.",
+      }, 409);
     }
 
     const now = (useCompanyCalendar ? clockInstant : new Date()).toISOString();
@@ -798,7 +811,7 @@ Deno.serve(async (req) => {
         }, 400);
       }
 
-      const earlyMinutes = minutes < timeMinutes(workEnd) - grace
+      const earlyMinutes = !unsupportedSchedule && minutes < timeMinutes(workEnd) - grace
         ? timeMinutes(workEnd) - grace - minutes
         : 0;
       const { data, error } = await admin

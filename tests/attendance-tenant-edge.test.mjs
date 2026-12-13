@@ -62,7 +62,7 @@ test("attendance status returns only reminder fields after company shift and com
 });
 
 test("offsite availability uses server task permission, approved leave, today's record and shift cutoff",()=>{
-  assert.match(source,/offsite_check_in_available: Boolean\(offsiteAllowed && taskEnabled\("attendance_enabled", true\) &&\s*!dayOff && !record\?\.check_in && Number\.isFinite\(endMinutes\) && minutes <= endMinutes\)/);
+  assert.match(source,/offsite_check_in_available: Boolean\(!unsupportedSchedule && offsiteAllowed && taskEnabled\("attendance_enabled", true\) &&\s*!dayOff && !record\?\.check_in && Number\.isFinite\(endMinutes\) && minutes <= endMinutes\)/);
 });
 
 test("opt-in company Attendance check depends on verified actor/company before settings and requires true",()=>{
@@ -78,4 +78,11 @@ test("opt-in company Attendance check depends on verified actor/company before s
 test("an expected work date from attendance preflight is checked before any attendance write",()=>{
   const source=readFileSync(new URL("../supabase/functions/employee-attendance/index.ts",import.meta.url),"utf8");
   assert.match(source,/action !== "status" && body\.expected_work_date !== undefined && body\.expected_work_date !== date[\s\S]*COMPANY_ATTENDANCE_WORK_DATE_CHANGED[\s\S]*\.from\("attendance"\)/);
+});
+
+test("company-calendar unsupported shift suppresses starts, reminders and guessed deductions without gating completion",()=>{
+  assert.match(source,/unsupportedSchedule = useCompanyCalendar && !supportsSameDayAttendanceSchedule\(workStart, workEnd\)/);
+  assert.match(source,/startsAttendance && unsupportedSchedule && !\(action === "check_in" && record\?\.check_in\)[\s\S]*?COMPANY_ATTENDANCE_SHIFT_REQUIRES_REVIEW/);
+  assert.match(source,/checkout_reminder_due: Boolean\(record\?\.check_in && !record\?\.check_out && !unsupportedSchedule/);
+  assert.match(source,/earlyMinutes = !unsupportedSchedule && minutes/);
 });

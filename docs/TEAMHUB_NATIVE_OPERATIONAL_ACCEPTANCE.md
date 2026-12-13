@@ -334,7 +334,14 @@ that every intentionally enabled consumer agrees on date and zone. Confirm the
 legacy company uses its own Cairo/Friday rule and that a new company does
 not inherit it. Inventory open or overnight shifts and existing dated
 records before moving any real company to a different clock; this rehearsal
-does not migrate those shifts or verify cutover or reconciliation. Manager
+does not migrate those shifts or verify cutover or reconciliation. The opt-in
+non-legacy clock rejects new office/offsite starts for reversed, same-minute,
+or invalid shift ranges; an explicit 24:00 end is supported. The local
+employee entry fixture verifies that an existing same-date row still permits
+check-in replay, breaks and checkout after the schedule is changed to an
+unsupported range. Its unverified cutoff produces no automatic reminder or
+early-checkout deduction. This does not close an open row from the previous
+date. Manager
 notifications and scheduled jobs are not enabled by these calendar changes.
 Hosted Auth, RLS and Storage are still outside the local evidence. No
 production flags, data, or grants should be changed as part of this check.
