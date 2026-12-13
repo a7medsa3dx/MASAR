@@ -9480,9 +9480,12 @@ function getCompanySalesRoute() {
 
 let companySalesView = 0;
 let refreshCompanySalesPerformance;
+let companySaleRequestReviewView;
 function resetCompanySalesView(enabled) {
   ++companySalesView;
   refreshCompanySalesPerformance = undefined;
+  companySaleRequestReviewView?.dispose();
+  companySaleRequestReviewView = undefined;
   const panel = $("companySalesPerformancePanel");
   panel.replaceChildren();
   panel.classList.toggle("hide-me", !enabled);
@@ -9510,6 +9513,11 @@ async function mountCompanySalesPerformance() {
     const {COMPANY_SALES_MONTHS,loadCompanySalesPerformance} = await import("./platform/company-sales-performance-client.mjs");
     if (!currentView()) return;
     if (provider !== sourceProvider) throw new Error("Company context unavailable.");
+    const reviewFlag = () => window.TEAMHUB_COMPANY_SALE_REQUEST_REVIEW_ENABLED === true;
+    const reviewMount = reviewFlag()
+      ? (await import("./platform/company-sale-request-review-view.mjs").catch(()=>null))?.mountCompanySaleRequestReview : null;
+    if (!currentView()) return;
+    const reviewEnabled = !!reviewMount && reviewFlag();
     panel.innerHTML = "<h2>" + tr("المبيعات والأهداف","Sales &amp; Targets") + "</h2><p>" +
       tr("عرض للشركة المختارة. تعديل الأهداف والعمليات غير متاح هنا حاليًا.",
       "Read-only for the selected company. Targets and transactions cannot be edited here yet.") +
@@ -9520,13 +9528,17 @@ async function mountCompanySalesPerformance() {
       '</h3><label for="companySalesLedgerEmployee">' + tr("الموظف","Employee") +
       '</label><select id="companySalesLedgerEmployee" disabled></select><div id="companySalesLedgerResult" aria-live="polite"></div></section>' +
       '<section class="card"><h3>'+tr("طلبات تسجيل البيع","Sale requests")+'</h3><p>'+
-      tr("عرض الحالة فقط؛ الاعتماد والرفض مش متاحين هنا.","View status only. Approving and rejecting are not available here.")+
+      (reviewEnabled ? tr("تقدر تراجع طلب معلّق وترفضه. الاعتماد غير متاح هنا.",
+        "A pending request can be reviewed and rejected. Approving is not available here.") :
+        tr("عرض الحالة فقط؛ الاعتماد والرفض مش متاحين هنا.","View status only. Approving and rejecting are not available here."))+
       '</p><label for="companySaleRequestStatus">'+tr("الحالة","Status")+
       '</label><select id="companySaleRequestStatus"><option value="pending">'+tr("قيد المراجعة","Pending")+
       '</option><option value="recorded">'+tr("تم التسجيل","Recorded")+'</option><option value="rejected">'+tr("مرفوضة","Rejected")+
       '</option></select><button type="button" id="companySaleRequestRefresh" class="btn sec">'+
       tr("تحديث الطلبات","Refresh requests")+'</button><p role="status" id="companySaleRequestFeedback"></p>'+
-      '<div id="companySaleRequestResult" aria-live="polite"></div></section>';
+      '<div id="companySaleRequestResult" aria-live="polite"></div>' +
+      (reviewEnabled ? '<div id="companySaleRequestReview" aria-live="polite"></div><p id="companySaleDecisionFeedback" role="status"></p>' : '') +
+      '</section>';
     const picker = $("companySalesMonth"), result = $("companySalesResult");
     const locale = en ? "en-US" : "ar-EG-u-nu-latn";
     const label = m => new Intl.DateTimeFormat(locale,{year:"numeric",month:"long",timeZone:"UTC"}).format(new Date(m+"-01T00:00:00Z"));
@@ -9664,8 +9676,21 @@ async function mountCompanySalesPerformance() {
     const queueRefresh=$("companySaleRequestRefresh"), queueFeedback=$("companySaleRequestFeedback");
     const statuses={pending:tr("قيد المراجعة","Pending"),recorded:tr("تم التسجيل","Recorded"),rejected:tr("مرفوضة","Rejected")};
     let queueRequest=0, lastQueue=null;
+    const decisionFeedback=$("companySaleDecisionFeedback");
+    const review=reviewMount?.({host:$("companySaleRequestReview"),tr,contextProvider:provider,supabase:db,
+      viewCurrent:()=>currentView()&&queueBox.isConnected&&queueFilter.value==="pending",enabled:reviewFlag,
+      onRejected:()=>{
+        if (!currentView() || queueFilter.value!=="pending") return;
+        const page=lastQueue?.page??0;
+        void loadQueue(page);
+        decisionFeedback.textContent=tr("اتأكد رفض الطلب.","Request rejection confirmed.");
+      }
+    });
+    companySaleRequestReviewView=review;
     const loadQueue=async(page=0,{keepRows=false}={})=>{
       if (!currentView() || !queueBox.isConnected) return;
+      review?.clear();
+      if (decisionFeedback) decisionFeedback.textContent="";
       const id=++queueRequest, status=queueFilter.value, appliedMonth=month;
       const current=()=>currentView()&&queueBox.isConnected&&id===queueRequest&&
         status===queueFilter.value&&appliedMonth===month;
@@ -9691,8 +9716,9 @@ async function mountCompanySalesPerformance() {
           const wrap=el("div",""), table=el("table","");
           wrap.className="home-attendance-table-wrap";table.className="home-attendance-table";
           const header=table.createTHead().insertRow(), body=table.createTBody();
-          for (const title of en?["Employee","Sale date","Offer","Amount","Status"]:
-            ["الموظف","تاريخ البيع","العرض","المبلغ","الحالة"]) {
+          const columns=en?["Employee","Sale date","Offer","Amount","Status"]:["الموظف","تاريخ البيع","العرض","المبلغ","الحالة"];
+          if (review && status==="pending") columns.push(tr("مراجعة","Review"));
+          for (const title of columns) {
             const th=el("th",title);th.scope="col";header.append(th);
           }
           for (const item of data.rows) {
@@ -9700,6 +9726,17 @@ async function mountCompanySalesPerformance() {
             for (const value of [item.employee_name||"—",item.sale_date,
                 item.sale_type==="plus"?"Plus":"Triple Zero",money(item.amount),statuses[item.status]]) {
               row.insertCell().textContent=value;
+            }
+            if (review && status==="pending") {
+              const action=row.insertCell();
+              if (review.canReview(item)) {
+                const b=el("button",tr("راجع الطلب","Review request"));b.type="button";b.className="btn sec";
+                b.onclick=()=>{if(current()&&data.isCurrent()&&!queueRefresh.disabled){
+                  decisionFeedback.textContent="";
+                  void review.open(item);
+                }};
+                action.append(b);
+              }
             }
           }
           wrap.append(table);queueBox.append(wrap);
