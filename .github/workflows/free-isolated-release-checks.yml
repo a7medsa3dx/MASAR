@@ -27,7 +27,7 @@ concurrency:
 jobs:
   isolated-candidate:
     name: Synthetic browser, SQL and regression suites
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - name: Checkout exact candidate with full history
