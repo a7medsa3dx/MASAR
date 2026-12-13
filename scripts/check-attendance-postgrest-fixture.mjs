@@ -57,6 +57,8 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
         await prepareCampaignArchiveHttp(db,north,south);
         const {prepareTeamNotesHttp}=await import("./check-company-team-notes-http-fixture.mjs");
         await prepareTeamNotesHttp(db);
+        const {preparePrivateNoteHttp}=await import("./check-company-private-note-http-fixture.mjs");
+        await preparePrivateNoteHttp(db);
         const {prepareTeamLeaderHttp}=await import("./check-company-team-leader-http-fixture.mjs");
         await prepareTeamLeaderHttp(db);
       }
@@ -128,6 +130,8 @@ async function checkAttendanceWithRest({binary,connected,loopbackPort,dbPort,pas
         await connected(database,db=>checkCampaignArchiveHttp({db,sdkModule,...args}));
         const {checkTeamNotesHttp}=await import("./check-company-team-notes-http-fixture.mjs");
         await connected(database,db=>checkTeamNotesHttp({db,sdkModule,...args}));
+        const {checkPrivateNoteHttp}=await import("./check-company-private-note-http-fixture.mjs");
+        await connected(database,db=>checkPrivateNoteHttp({db,sdkModule,...args}));
         const {checkTeamLeaderHttp}=await import("./check-company-team-leader-http-fixture.mjs");
         await connected(database,db=>checkTeamLeaderHttp({db,sdkModule,...args}));
         const saved=await records(list,employeeSouth);
