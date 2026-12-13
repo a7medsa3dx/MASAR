@@ -287,3 +287,13 @@ attendance reminders and other attendance consumers still need reconciliation
 with the authoritative company work date, especially around midnight. This
 change does not reinterpret existing dated records, migrate active shifts, or
 change finance/reporting calendars.
+
+The optional employee UI switch `TEAMHUB_COMPANY_ATTENDANCE_WORK_DATE_ENABLED`
+uses the server-confirmed work date for personal attendance preflights,
+offsite visibility and once-per-work-date employee checkout reminders. The
+write carries the date from preflight; a different date at arrival rejects the
+operation instead of writing to a day the browser did not inspect. Run the
+loopback Chromium fixture with `TEAMHUB_TEST_ATTENDANCE_WORK_DATE=1` to use
+different work dates per company. Manager date pickers, attendance history and
+scheduled attendance consumers are unchanged and still require review before
+rollout.

@@ -1,4 +1,4 @@
-import { captureCompanyAttendanceScope } from "./company-attendance-client.mjs";
+import { captureCompanyAttendanceScope, loadCompanyAttendanceStatus, usesCompanyAttendanceWorkDate } from "./company-attendance-client.mjs";
 import { resolveTenantDashboardRoute } from "./company-dashboard-entry.mjs";
 
 const cairoDate=()=>new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Cairo",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
@@ -26,15 +26,17 @@ export function installCompanyOffsiteAttendance({windowRef=globalThis.window,pro
     if(!isVisible()||resolveTenantDashboardRoute(snapshot,id)?.shell!=="employee"){
       last=pending=null;setVisible(false);return;
     }
-    const date=cairoDate();
+    const useServerDate=usesCompanyAttendanceWorkDate(windowRef);
+    const date=useServerDate?null:cairoDate();
     if(pending?.active===active&&pending.date===date)return;
     if(last?.active===active&&last.date===date&&Date.now()-last.time<3000)return;
     setVisible(false);
     const current={active,date};pending=current;
     try{
       const scope=captureCompanyAttendanceScope(provider,id);
-      const allowed=await checkCompanyOffsiteAvailability({supabase,scope,workDate:date});
-      if(pending!==current||closed||!isVisible()||!scope.isCurrent()||cairoDate()!==date)return;
+      const allowed=useServerDate ? (await loadCompanyAttendanceStatus({supabase,scope}))?.offsiteAvailable === true
+        : await checkCompanyOffsiteAvailability({supabase,scope,workDate:date});
+      if(pending!==current||closed||!isVisible()||!scope.isCurrent()||(!useServerDate&&cairoDate()!==date))return;
       last={active,date,time:Date.now()};setVisible(allowed&&!button.disabled);
     }catch{if(pending===current)setVisible(false);}
     finally{if(pending===current)pending=null;}

@@ -74,3 +74,8 @@ test("opt-in company Attendance check depends on verified actor/company before s
   assert.match(source,/p_actor: authData\.user\.id,\s*p_company: actor\.companyId/);
   assert.match(source,/moduleError \|\| enabled !== true/);
 });
+
+test("an expected work date from attendance preflight is checked before any attendance write",()=>{
+  const source=readFileSync(new URL("../supabase/functions/employee-attendance/index.ts",import.meta.url),"utf8");
+  assert.match(source,/action !== "status" && body\.expected_work_date !== undefined && body\.expected_work_date !== date[\s\S]*COMPANY_ATTENDANCE_WORK_DATE_CHANGED[\s\S]*\.from\("attendance"\)/);
+});

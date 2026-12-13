@@ -62,9 +62,9 @@ export async function checkAttendanceThroughEntry({db,sdkModule,authOrigin,restO
   try{
     await import("../supabase/functions/employee-attendance/index.ts");
     assert.equal(typeof entry,"function");
-    const call=(action,company,employee)=>entry(new Request(restOrigin+"/fixture/attendance",{
+    const call=(action,company,employee,expected_work_date)=>entry(new Request(restOrigin+"/fixture/attendance",{
       method:"POST",headers:{Authorization:"Bearer "+sessions[employee].token,"Content-Type":"application/json"},
-      body:JSON.stringify({action,company_id:company,latitude:10,longitude:15,accuracy:10}),
+      body:JSON.stringify({action,company_id:company,latitude:10,longitude:15,accuracy:10,expected_work_date}),
     }));
     const moduleDenied=async(action,company,employee)=>{
       const result=await call(action,company,employee);
@@ -128,7 +128,12 @@ export async function checkAttendanceThroughEntry({db,sdkModule,authOrigin,restO
       dates.push(payload.work_date);
     }
     assert.ok(dates[0]<dates[1],"two companies use distinct local work dates");
-    const alternateWrite=await call("check_in",south,1);
+    const beforeWrongDay=(await db.query("select count(*)::int as n from public.attendance where check_in is not null")).rows[0].n;
+    const wrongDay=await call("check_in",south,1,dates[0]);
+    assert.equal(wrongDay.status,409);
+    assert.equal((await wrongDay.json()).code,"COMPANY_ATTENDANCE_WORK_DATE_CHANGED");
+    assert.equal((await db.query("select count(*)::int as n from public.attendance where check_in is not null")).rows[0].n,beforeWrongDay);
+    const alternateWrite=await call("check_in",south,1,dates[1]);
     assert.equal(alternateWrite.status,200);
     const stored=(await db.query("select work_date::text,check_in from public.attendance where company_id=$1 and check_in is not null",[south])).rows;
     assert.ok(stored.some(row=>row.work_date===localDate(row.check_in,zones[1])));

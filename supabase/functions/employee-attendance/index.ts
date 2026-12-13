@@ -313,6 +313,14 @@ Deno.serve(async (req) => {
       }, 409);
     }
     const { date, minutes } = clock;
+    // A browser preflight may have run before company midnight while GPS was pending.
+    // Do not write into a different work date than the one it reviewed.
+    if (action !== "status" && body.expected_work_date !== undefined && body.expected_work_date !== date) {
+      return respond({
+        code: "COMPANY_ATTENDANCE_WORK_DATE_CHANGED",
+        error: "اتغير تاريخ يوم العمل. حدّث الصفحة وحاول مرة أخرى.",
+      }, 409);
+    }
 
     // تحميل صلاحيات المهام التي يديرها المالك فقط
     const { data: taskSettings, error: taskSettingsError } = await admin

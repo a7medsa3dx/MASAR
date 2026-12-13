@@ -9051,7 +9051,7 @@ async function performAttendanceAction(action, buttonId) {
       throw new Error("انتهت جلسة الدخول أو تعذر التحقق منها. حدّث الصفحة وحاول مرة أخرى.");
     }
 
-    let attendanceClient, todayRecord;
+    let attendanceClient, todayRecord, workDate, attendanceToken;
     if (companyProvider?.enabled === true) {
       attendanceClient = await import("./platform/company-attendance-client.mjs");
       if (stale()) return;
@@ -9060,9 +9060,11 @@ async function performAttendanceAction(action, buttonId) {
         return;
       }
       attendanceScope = attendanceClient.captureCompanyAttendanceScope(companyProvider, authUser.id);
-      const result = await attendanceClient.loadCompanyAttendanceToday({ supabase: db, scope: attendanceScope, workDate: today });
-      if (stale() || !result.current) return;
-      todayRecord = result.record;
+      const result = await attendanceClient.loadCompanyAttendanceToday({
+        supabase: db, scope: attendanceScope, workDate: today, useServerDate: attendanceClient.usesCompanyAttendanceWorkDate(window),
+      });
+      if (stale() || !result.current) { staleCompanyContext = true; return; }
+      ({record: todayRecord, workDate, token: attendanceToken} = result);
     } else {
       let employeeProfile = window.EL?.A?.profile;
       if (!employeeProfile?.id || employeeProfile.id !== authUser.id || employeeProfile.role !== "employee") {
@@ -9125,8 +9127,8 @@ async function performAttendanceAction(action, buttonId) {
 
     let data;
     if (attendanceScope) {
-      const result = await attendanceClient.performCompanyAttendanceAction({ supabase: db, scope: attendanceScope, action, position });
-      if (stale() || !result.current) return;
+      const result = await attendanceClient.performCompanyAttendanceAction({ supabase: db, scope: attendanceScope, action, position, workDate, token: attendanceToken });
+      if (stale() || !result.current) { staleCompanyContext = true; return; }
       data = result.data;
     } else {
       const { data: legacyData, error } = await db.functions.invoke("employee-attendance", {
@@ -18938,18 +18940,19 @@ Emp.checkForgottenCheckout = async function(){
       ? await window.teamHubCompanyContextProviderReady : window.teamHubCompanyContextProvider;
     if (companyProvider?.enabled === true) {
       const active = companyProvider.getSnapshot()?.company?.active;
-      const { captureCompanyAttendanceScope, loadCompanyCheckoutReminder } = await import("./platform/company-attendance-client.mjs");
+      const { captureCompanyAttendanceScope, loadCompanyCheckoutReminder, loadCompanyAttendanceStatus, usesCompanyAttendanceWorkDate } = await import("./platform/company-attendance-client.mjs");
       if (isPreview() || me() !== employeeId || companyProvider.getSnapshot()?.company?.active !== active) return;
       const scope = captureCompanyAttendanceScope(companyProvider, employeeId);
-      const due = await loadCompanyCheckoutReminder({ supabase: db, scope, workDate: today });
-      if (due !== true || !scope.isCurrent() || me() !== employeeId || isPreview() || cairoToday() !== today) return;
-      const reminderKey = scope.companyId + ":" + employeeId + ":" + today;
-      if (!Emp.companyCheckoutReminderKeys || Emp.companyCheckoutReminderDay !== today) {
-        Emp.companyCheckoutReminderDay = today;
-        Emp.companyCheckoutReminderKeys = new Set();
-      }
-      if (Emp.companyCheckoutReminderKeys.has(reminderKey)) return;
-      Emp.companyCheckoutReminderKeys.add(reminderKey);
+      const serverDate = usesCompanyAttendanceWorkDate(window);
+      const workStatus = serverDate ? await loadCompanyAttendanceStatus({ supabase: db, scope }) : null;
+      const due = serverDate ? workStatus?.checkoutDue : await loadCompanyCheckoutReminder({ supabase: db, scope, workDate: today });
+      if (due !== true || !scope.isCurrent() || me() !== employeeId || isPreview() || (!serverDate && cairoToday() !== today)) return;
+      const reminderKey = scope.companyId + ":" + employeeId;
+      const workDate = serverDate ? workStatus.workDate : today;
+      Emp.companyCheckoutReminderDates ??= new Map();
+      const previous = Emp.companyCheckoutReminderDates.get(reminderKey);
+      if (previous && previous >= workDate) return;
+      Emp.companyCheckoutReminderDates.set(reminderKey, workDate);
       toast(getAppLocale() === "en"
         ? "You haven't checked out today. If your shift ended, use Check out in Attendance."
         : "تنبيه: لم يتم تسجيل الانصراف اليوم. لو انتهى دوامك، سجّل الانصراف من قسم الحضور والانصراف.", "warn");

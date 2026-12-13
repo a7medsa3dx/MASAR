@@ -32,12 +32,14 @@ const staticPreview=async(req,res)=>{
       if(html.split(marker).length!==2)throw new Error("Company bootstrap test anchor missing");
       // Enable only in this temporary, loopback-served browser fixture.
       file=html.replace(marker,
-        "window.TEAMHUB_COMPANY_OFFSITE_ATTENDANCE_ENABLED = true; window.TEAMHUB_EMPLOYEE_REPORT_COMPANY_SELECTOR_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_CUSTOMERS_ENABLED = true; window.TEAMHUB_EMPLOYEE_PENDING_ASSIGNMENTS_ENABLED = true; window.TEAMHUB_PRIVATE_EMPLOYEE_RATINGS_ENABLED = true; "+(platformRegistryFixture?"window.TEAMHUB_PLATFORM_REGISTRY_ENABLED = true; ":"")+(leadDashboardFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED = true; ":"")+(leadAttendanceFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_ATTENDANCE_ENABLED = true; ":"")+(notebookFixture?"window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; ":"")+(firstInviteFixture?"window.TEAMHUB_FIRST_COMPANY_INVITE_SIGNIN_ENABLED = true; ":"")+(inviteLinkFixture?"window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED = true; ":"")+(saleAppsFixture?"window.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED = true; ":"")+(saleTermsFixture?"window.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED = true; ":"")+(saleCategoryFixture?"window.TEAMHUB_EMPLOYEE_SALE_CATEGORIES_ENABLED = true; ":"")+(employeeSalesFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_MONTHLY_SALES_ENABLED = true; ":"")+(assignmentReplyFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_ASSIGNMENT_RESPONSE_ENABLED = true; ":"")+(directCustomerFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_DIRECT_CUSTOMER_ENABLED = true; ":"")+(editReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_SAME_DAY_EDIT_ENABLED = true; ":"")+(linkedReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_LINKED_REPORT_ENABLED = true; ":"")+(initialReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_INITIAL_REPORT_ENABLED = true; ":"")+(badgeFixture?"window.TEAMHUB_EMPLOYEE_RATING_BADGE_PUBLICATION_ENABLED = true; ":"")+(leaveRequestFixture?"window.TEAMHUB_EMPLOYEE_LEAVE_REQUESTS_ENABLED = true; ":"")+marker.replace("false","true"));
+        "window.TEAMHUB_COMPANY_OFFSITE_ATTENDANCE_ENABLED = true; window.TEAMHUB_EMPLOYEE_REPORT_COMPANY_SELECTOR_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_CUSTOMERS_ENABLED = true; window.TEAMHUB_EMPLOYEE_PENDING_ASSIGNMENTS_ENABLED = true; window.TEAMHUB_PRIVATE_EMPLOYEE_RATINGS_ENABLED = true; "+(attendanceWorkDateFixture?"window.TEAMHUB_COMPANY_ATTENDANCE_WORK_DATE_ENABLED = true; ":"")+(platformRegistryFixture?"window.TEAMHUB_PLATFORM_REGISTRY_ENABLED = true; ":"")+(leadDashboardFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_DASHBOARD_ENABLED = true; ":"")+(leadAttendanceFixture?"window.TEAMHUB_COMPANY_TEAM_LEADER_ATTENDANCE_ENABLED = true; ":"")+(notebookFixture?"window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; ":"")+(firstInviteFixture?"window.TEAMHUB_FIRST_COMPANY_INVITE_SIGNIN_ENABLED = true; ":"")+(inviteLinkFixture?"window.TEAMHUB_COMPANY_INVITE_LINKS_ENABLED = true; ":"")+(saleAppsFixture?"window.TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED = true; ":"")+(saleTermsFixture?"window.TEAMHUB_EMPLOYEE_SALE_TERMS_PREVIEW_ENABLED = true; ":"")+(saleCategoryFixture?"window.TEAMHUB_EMPLOYEE_SALE_CATEGORIES_ENABLED = true; ":"")+(employeeSalesFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_MONTHLY_SALES_ENABLED = true; ":"")+(assignmentReplyFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_ASSIGNMENT_RESPONSE_ENABLED = true; ":"")+(directCustomerFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_DIRECT_CUSTOMER_ENABLED = true; ":"")+(editReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_SAME_DAY_EDIT_ENABLED = true; ":"")+(linkedReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_LINKED_REPORT_ENABLED = true; ":"")+(initialReportFixture?"window.TEAMHUB_COMPANY_EMPLOYEE_INITIAL_REPORT_ENABLED = true; ":"")+(badgeFixture?"window.TEAMHUB_EMPLOYEE_RATING_BADGE_PUBLICATION_ENABLED = true; ":"")+(leaveRequestFixture?"window.TEAMHUB_EMPLOYEE_LEAVE_REQUESTS_ENABLED = true; ":"")+marker.replace("false","true"));
     }
     const mime={".mjs":"text/javascript",".html":"text/html; charset=utf-8",".png":"image/png",".ico":"image/x-icon"};
     res.writeHead(200,{"Content-Type":mime[extname(name)]??"application/octet-stream","Cache-Control":"no-store"}).end(file);
   }catch{res.writeHead(404).end();}
 };
+const attendanceWorkDateFixture=process.env.TEAMHUB_TEST_ATTENDANCE_WORK_DATE==="1";
+const fixtureAttendanceDay=(companyId)=>attendanceWorkDateFixture ? (companyId===companies[0].id?"2031-01-01":"2031-01-02") : cairoDay;
 const platformRegistryFixture=process.env.TEAMHUB_TEST_PLATFORM_REGISTRY==="1";
 const leadAttendanceFixture=process.env.TEAMHUB_TEST_TEAM_LEADER_ATTENDANCE==="1";
 const attendanceLeadCalls=[];let holdLeaderCounts=false,releaseLeaderCounts,leaderCountsHeld;
@@ -322,11 +324,13 @@ try{
     if(url.pathname==="/functions/v1/employee-attendance"){
       const chunks=[];for await(const chunk of req)chunks.push(chunk);
       const body=JSON.parse(Buffer.concat(chunks).toString()),company=companies.find(row=>row.id===body.company_id);
-      if(body.action==="status")return reply(200,{success:true,company_id:body.company_id,checkout_reminder_due:false,work_date:cairoDay,
+      if(body.action==="status")return reply(200,{success:true,company_id:body.company_id,checkout_reminder_due:false,work_date:fixtureAttendanceDay(body.company_id),
         offsite_check_in_available:offsiteFixture&&company?.id===companies[1].id&&!offsiteRecords.has(company.id)});
       attendanceWrites.push({body,auth});
+      if(attendanceWorkDateFixture&&body.expected_work_date!==fixtureAttendanceDay(body.company_id))
+        return reply(409,{code:"COMPANY_ATTENDANCE_WORK_DATE_CHANGED"});
       if(offsiteFixture&&method==="POST"&&auth==="Bearer "+token&&company?.id===companies[1].id){
-        const existing=offsiteRecords.get(company.id),time=cairoDay+"T10:00:00Z";
+        const existing=offsiteRecords.get(company.id),time=fixtureAttendanceDay(company.id)+"T10:00:00Z";
         if(body.latitude!==null||body.longitude!==null||body.accuracy!==null||
           (body.action==="offsite_check_in"?!!existing:!existing))return reply(403,{error:"Offsite scope mismatch"});
         if(body.action==="offsite_check_in")offsiteRecords.set(company.id,{attendance_type:"offsite",check_in:time});
@@ -1178,6 +1182,10 @@ try{
   assert.ok(attendanceWrites.every(({body,auth})=>auth==="Bearer "+token&&body.action==="check_in"&&
     body.latitude===31.2&&body.longitude===29.9&&body.accuracy===7&&!("employee_id" in body)));
   assert.ok(attendanceReads.length>=3);
+  if(attendanceWorkDateFixture){
+    assert.ok(attendanceReads.every(row=>row.workDate==="eq."+fixtureAttendanceDay(row.scope)));
+    assert.deepEqual(new Set(attendanceReads.map(row=>row.workDate)),new Set(["eq.2031-01-01","eq.2031-01-02"]));
+  }
   assert.ok(attendanceReads.every(row=>row.method==="GET"&&row.employee==="eq."+employee&&row.auth==="Bearer "+token&&/^eq\.\d{4}-\d{2}-\d{2}$/.test(row.workDate)));
   const leaves=page.locator("#employeeLeavesList");
   await leaves.getByText(southLeave,{exact:false}).waitFor();

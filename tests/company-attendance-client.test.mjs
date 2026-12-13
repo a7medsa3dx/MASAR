@@ -78,3 +78,49 @@ test("checkout reminder avoids legacy manager notification when company mode is 
   assert.doesNotMatch(companyPart, /notify_missing_checkout/);
   assert.match(handler, /notify_missing_checkout/);
 });
+
+test("opt-in attendance uses the explicit server day, pins the session and sends the expected date", async () => {
+  const scope = captureCompanyAttendanceScope(makeProvider(), employeeId);
+  const serverDate = "2031-01-02", filters=[], invocations=[];
+  const query={select:()=>query,eq:(...args)=>(filters.push(args),query),maybeSingle:async()=>({data:{attendance_type:"offsite"}})};
+  const supabase={
+    auth:{getSession:async()=>({data:{session:{user:{id:employeeId},access_token:"fixture-signed-session"}}})},
+    functions:{invoke:async(name,request)=>{
+      invocations.push(request);
+      assert.equal(name,"employee-attendance");
+      return {data:{success:true,company_id:companyId,work_date:serverDate,checkout_reminder_due:true,offsite_check_in_available:false}};
+    }},
+    from:name => (assert.equal(name,"attendance"),query)
+  };
+  const preflight=await loadCompanyAttendanceToday({supabase,scope,workDate:"2031-01-01",useServerDate:true});
+  assert.equal(preflight.workDate,serverDate);
+  assert.equal(preflight.record.attendance_type,"offsite");
+  assert.deepEqual(filters,[["company_id",companyId],["employee_id",employeeId],["work_date",serverDate]]);
+  assert.equal((await performCompanyAttendanceAction({supabase,scope,action:"check_out",workDate:preflight.workDate,token:preflight.token})).current,true);
+  assert.equal(invocations[1].body.expected_work_date,serverDate);
+  assert.ok(invocations.every(request=>request.headers.Authorization==="Bearer fixture-signed-session"));
+});
+
+test("opt-in date has no fallback on failure, and ignores stale workspace or same-user session replacement", async () => {
+  for(const scenario of ["wrong-company","invalid-date","fetch-error","switch-company","reauthenticate"]){
+    const provider=makeProvider(),scope=captureCompanyAttendanceScope(provider,employeeId);
+    let token="initial";
+    const supabase={
+      auth:{getSession:async()=>({data:{session:{user:{id:employeeId},access_token:token}}})},
+      from:()=>assert.fail("must not query attendance from an unverified day"),
+      functions:{invoke:async()=>{
+        if(scenario==="switch-company"){
+          provider.snap.company.active={id:secondId};
+          provider.snap.gate.companyId=secondId;
+        }
+        if(scenario==="reauthenticate")token="replacement";
+        if(scenario==="fetch-error")return {error:new Error("fixture status failed")};
+        return {data:{success:true,company_id:scenario==="wrong-company"?secondId:companyId,
+          work_date:scenario==="invalid-date"?"2031-02-31":"2031-02-28",checkout_reminder_due:true,offsite_check_in_available:false}};
+      }}
+    };
+    const reading=loadCompanyAttendanceToday({supabase,scope,workDate:"2031-02-27",useServerDate:true});
+    if(["switch-company","reauthenticate"].includes(scenario)) assert.deepEqual(await reading,{current:false,record:null});
+    else await assert.rejects(reading,/work date|fixture status failed/);
+  }
+});
