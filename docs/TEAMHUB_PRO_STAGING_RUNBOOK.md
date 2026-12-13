@@ -580,6 +580,14 @@ deductions. A future operational path must use a trusted server instant,
 not a date or zone suggested by the browser, and preserve all recorded
 historical dates without backfilling or reclassifying them.
 
+The ungranted calendar adapter and paired, default-off
+`company-employee-report-calendar` Edge handler form a read-only
+connection test. The only request field is the selected company ID. The
+server derives the instant from PostgreSQL, verifies the employee in that
+company, and returns just the company/date/timezone. It is not wired to
+the report form or any writer. Leave hosted grants and
+`TENANT_EMPLOYEE_REPORT_CALENDAR_ENABLED` off pending separate verification.
+
 Do not use an exemption or an elapsed deadline as an inferred submission
 lock. The legacy UI describes those rules in terms of deductions; the
 deployed SQL trigger policy is not present in this checkout. Before wiring

@@ -1,0 +1,12 @@
+-- DRAFT ONLY. Read-only adapter; an instant is never supplied by the caller.
+-- Only a future verified service may pass p_actor. No grants ship here.
+begin;
+create function public.read_company_employee_report_calendar(p_actor uuid,p_company uuid)
+returns jsonb
+language sql stable security definer
+set search_path='' set row_security=off as $fn$
+  select private.resolve_company_employee_report_day(p_actor,p_company,pg_catalog.statement_timestamp())
+$fn$;
+revoke all on function public.read_company_employee_report_calendar(uuid,uuid)
+  from public,anon,authenticated,service_role;
+commit;
