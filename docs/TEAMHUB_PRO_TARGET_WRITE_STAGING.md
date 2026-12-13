@@ -56,3 +56,11 @@ company membership IDs and display labels only, up to 25 at a time. It uses
 the explicit reviewed month and the same effective target permission as the
 individual review. Closed or unavailable months return no names; other
 workspaces and roles cannot use it. No browser caller or grants were added.
+
+The optional employee picker uses the same verified-bearer endpoint but a
+distinct `list_members` request with exact month and explicit cursor. Its
+Edge flag (`TENANT_COMPANY_TARGET_REVIEW_MEMBERS_ENABLED`) and personal
+preview UI flag (`TEAMHUB_PERSONAL_WORKSPACE_EMPLOYEE_TARGET_REVIEW_ENABLED`)
+are off by default. Its SQL gateway ships with no grants. The preview UI
+accepts only known choices from this list, clears old choices/results when
+scope changes, and has no save action.

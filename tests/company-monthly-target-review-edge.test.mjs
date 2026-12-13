@@ -53,3 +53,25 @@ test("review rejects inexact scope, numeric JSON amounts and noneditable amounts
   assert.doesNotMatch(sql,/grant execute|save_reviewed_company_monthly_target/);
   assert.match(sql,/revoke all[\s\S]*from public,anon,authenticated,service_role/);
 });
+
+test("optional member list validates cursors and projects only IDs and labels",async()=>{
+  const first=()=>({company_id:company,month:date,after:null,state:"ready",members:[{id:user,label:"Fixture staff",email:"not returned"}],next_after:null});
+  const list=()=>ask({...body,action:"list_members",after:null});
+  const noList=buildCompanyMonthlyTargetReview({origin,enabled:()=>true,getAuth:()=>assert.fail("picker off")});
+  assert.equal((await noList(list())).status,403);
+  for(const reply of [first(),{...first(),after:user},{...first(),members:[...first().members,...first().members]},
+    {...first(),next_after:user},{...first(),state:"closed"}]){
+    const handler=buildCompanyMonthlyTargetReview({origin,enabled:()=>true,membersEnabled:()=>true,
+      getAuth:()=>({getUser:async()=>({data:{user:{id:user,is_anonymous:false,email_confirmed_at:date}}})}),
+      getUserClient:()=>({rpc:async(name,args)=>{
+        assert.equal(name,"list_reviewed_company_target_members");assert.deepEqual(args,{p_company:company,p_month:date,p_after:null});
+        return {data:reply};
+      }}),
+    });
+    const r=await handler(list());
+    if(reply.after===null&&reply.members.length===1&&reply.next_after===null&&reply.state==="ready"){
+      assert.equal(r.status,200);
+      assert.deepEqual((await r.json()).members,[{id:user,label:"Fixture staff"}]);
+    }else assert.equal(r.status,503);
+  }
+});

@@ -5,7 +5,8 @@ import {buildCompanyMonthlyTargetReview} from "../supabase/functions/company-mon
 const draft=name=>readFile(new URL("../supabase/drafts/"+name+".sql.draft",import.meta.url),"utf8");
 
 export async function prepareCompanyTargetReviewHttp(db){
-  await db.query(`create table public.monthly_company_targets(company_id uuid,month_start date,
+  await db.query(`alter table public.company_memberships add column display_name text;
+    create table public.monthly_company_targets(company_id uuid,month_start date,
     target_amount numeric not null,primary key(company_id,month_start));
     create table public.monthly_employee_targets(company_id uuid,employee_id uuid,month_start date,
       target_amount numeric not null,primary key(company_id,employee_id,month_start));`);
@@ -15,12 +16,13 @@ export async function prepareCompanyTargetReviewHttp(db){
   assert.match(helper,/create or replace function public.get_company_employee_task_setting/);
   await db.query(helper);
   for(const name of ["20261211_company_monthly_target_mutations","20261213_reviewed_company_monthly_target",
-    "20261213_company_monthly_target_review_gateway"])await db.query(await draft(name));
+    "20261213_company_monthly_target_review_gateway","20261213_company_target_review_members","20261213_company_target_review_members_gateway"])await db.query(await draft(name));
   const signature="public.read_reviewed_company_monthly_target(uuid,date,uuid)";
+  const picker="public.list_reviewed_company_target_members(uuid,date,uuid)";
   for(const role of ["anon","authenticated","service_role"])
-    for(const fn of [signature,"private.save_reviewed_company_monthly_target(uuid,date,uuid,numeric,numeric)"])
+    for(const fn of [signature,picker,"private.save_reviewed_company_monthly_target(uuid,date,uuid,numeric,numeric)"])
       assert.equal((await db.query("select has_function_privilege($1,$2,'execute') as allowed",[role,fn])).rows[0].allowed,false);
-  await db.query(`grant execute on function ${signature} to authenticated`); // Disposable fixture only.
+  await db.query(`grant execute on function ${signature},${picker} to authenticated`); // Disposable fixture only.
 }
 
 export async function checkCompanyTargetReviewHttp({db,north,south,owners,session,appOrigin,options,createUserClient}){
@@ -28,10 +30,10 @@ export async function checkCompanyTargetReviewHttp({db,north,south,owners,sessio
   const body={company_id:north,month:testMonth};
   await db.query("insert into public.company_enabled_modules(company_id,module_key,enabled,changed_by) values($1,'targets',true,$2)",[north,owners[0].user.id]);
   await db.query("insert into public.monthly_company_targets values($1,$2,999999999999.99),($3,$2,200.25)",[north,testMonth,south]);
-  await db.query("insert into public.company_memberships(company_id,user_id,role,status,joined_at) values($1,$2,'member','active',now())",[north,employee]);
+  await db.query("insert into public.company_memberships(company_id,user_id,role,status,joined_at,display_name) values($1,$2,'member','active',now(),'Fixture target staff')",[north,employee]);
   await db.query("insert into public.monthly_employee_targets values($1,$2,$3,123.45)",[north,employee,testMonth]);
-  let enabled=true;
-  const handler=buildCompanyMonthlyTargetReview({origin:appOrigin,enabled:()=>enabled,
+  let enabled=true,membersEnabled=false;
+  const handler=buildCompanyMonthlyTargetReview({origin:appOrigin,enabled:()=>enabled,membersEnabled:()=>membersEnabled,
     getAuth:()=>options.getAuthClient().auth,getUserClient:access_token=>createUserClient({access_token})});
   const call=async(actor,wanted=body)=> {
     const response=await handler(new Request(appOrigin+"/fixture/targets",{method:"POST",
@@ -40,6 +42,16 @@ export async function checkCompanyTargetReviewHttp({db,north,south,owners,sessio
     return [response.status,await response.json()];
   };
   try{
+    const list={...body,action:"list_members",after:null};
+    assert.equal((await call(owners[0],list))[0],403);
+    membersEnabled=true;
+    assert.deepEqual(await call(owners[0],list),[200,{...body,after:null,state:"ready",
+      members:[{id:employee,label:"Fixture target staff"}],next_after:null}]);
+    assert.deepEqual(await call(owners[0],{...list,after:employee}),[200,{...body,after:employee,state:"ready",members:[],next_after:null}]);
+    assert.equal((await call(owners[1],list))[0],403);
+    assert.equal((await call(owners[0],{...list,company_id:south}))[0],403);
+    assert.equal((await call(null,list))[0],401);
+    assert.equal((await call(owners[0],{...list,employee_id:employee}))[0],400);
     assert.deepEqual(await call(owners[0]),[200,{...body,employee_id:null,state:"ready",amount:"999999999999.99"}]);
     assert.deepEqual(await call(owners[0],{...body,employee_id:employee}),[200,{...body,employee_id:employee,state:"ready",amount:"123.45"}]);
     assert.deepEqual(await call(owners[0],{...body,month:"2027-02-01"}),[200,{...body,month:"2027-02-01",employee_id:null,state:"unset",amount:null}]);
@@ -51,6 +63,7 @@ export async function checkCompanyTargetReviewHttp({db,north,south,owners,sessio
     await db.query("insert into private.company_commission_periods(company_id,month_start,closed_by,report_rows) values($1,$2,$3,'[]')",
       [north,testMonth,owners[0].user.id]);
     assert.deepEqual(await call(owners[0]),[200,{...body,employee_id:null,state:"closed",amount:null}]);
+    assert.deepEqual(await call(owners[0],list),[200,{...body,after:null,state:"closed",members:[],next_after:null}]);
     await db.query("delete from private.company_commission_periods where company_id=$1 and month_start=$2",[north,testMonth]);
     enabled=false;
     assert.equal((await call(owners[0]))[0],403);
@@ -60,5 +73,5 @@ export async function checkCompanyTargetReviewHttp({db,north,south,owners,sessio
     await db.query("delete from public.company_memberships where company_id=$1 and user_id=$2",[north,employee]);
     await db.query("delete from public.company_enabled_modules where company_id=$1 and module_key='targets'",[north]);
   }
-  console.log("Actual Auth bearer, SDK and PostgREST target review: decimal amount, exact company and staff, closed and missing states; no writes.");
+  console.log("Actual Auth bearer, SDK and PostgREST target review: decimal amount, exact company and staff, minimal employee picker and closed/missing states; no writes.");
 }

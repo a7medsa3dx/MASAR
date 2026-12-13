@@ -151,12 +151,25 @@ export function createClient(url,key,{auth}){
       }
       if(name==="company-monthly-target-review"){
         const north=body.company_id.endsWith("002"),south=body.company_id.endsWith("004");
-        if(Object.keys(body).sort().join(",")!=="company_id,month"||!north&&!south)throw Error("Unexpected target scope");
-        fixtureCalls.push(["target-read",body.company_id,body.month]);
+        if(!north&&!south)throw Error("Unexpected target scope");
+        const staffId="00000000-0000-4000-8000-000000000010";
+        const staff2="00000000-0000-4000-8000-000000000011";
+        if(body.action==="list_members"){
+          if(Object.keys(body).sort().join(",")!=="action,after,company_id,month"||body.after!==null)throw Error("Unexpected picker scope");
+          fixtureCalls.push(["target-staff",body.company_id,body.month]);
+          if(north&&window.fixtureTargetListDelay)await window.fixtureTargetListDelay;
+          return {data:{company_id:body.company_id,month:body.month,after:null,state:"ready",next_after:null,
+            members:north?[{id:staffId,label:"Fixture Target Employee"},{id:staff2,label:"Fixture Second Employee"}]:[]}};
+        }
+        const expected=body.employee_id?"company_id,employee_id,month":"company_id,month";
+        if(Object.keys(body).sort().join(",")!==expected||
+          (body.employee_id&&(!north||![staffId,staff2].includes(body.employee_id))))throw Error("Unexpected target review");
+        fixtureCalls.push(["target-read",body.company_id,body.month,body.employee_id??null]);
         if(north&&window.fixtureTargetDelay)await window.fixtureTargetDelay;
         if(window.fixtureTargetDenied)return {error:{context:Response.json({code:"TARGET_REVIEW_UNAVAILABLE"},{status:403})}};
         const state=south?"unset":body.month==="2027-02-01"?"closed":"ready";
-        return {data:{company_id:body.company_id,month:body.month,employee_id:null,state,amount:state==="ready"?"999999999999.99":null}};
+        return {data:{company_id:body.company_id,month:body.month,employee_id:body.employee_id??null,state,
+          amount:state==="ready"?(body.employee_id?(body.employee_id===staffId?"123.45":"234.56"):"999999999999.99"):null}};
       }
       if(name==="company-sale-type-editor"){
         window.fixtureSaleTypeCalls.push(body);
@@ -244,7 +257,7 @@ try{
   await buildStagingPreview({outDir:withCommissionReview,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceCommissionSummaryEnabled:true,personalWorkspaceCommissionReviewEnabled:true,...settings});
   await buildStagingPreview({outDir:withTargets,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
-    personalWorkspaceTargetReviewEnabled:true,...settings});
+    personalWorkspaceTargetReviewEnabled:true,personalWorkspaceEmployeeTargetReviewEnabled:true,...settings});
   await buildStagingPreview({outDir:withEditor,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceModulesEnabled:true,personalWorkspacePublicEditorEnabled:true,...settings});
   await buildStagingPreview({outDir:withSaleTypes,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
@@ -509,7 +522,32 @@ try{
   await page.evaluate(()=>{window.fixtureTargetDenied=true;});
   await viewTarget.click();
   await page.getByText("عرض التارجت مش متاح للشركة والشهر دول.",{exact:true}).waitFor();
-  assert.equal(await page.locator("[data-personal-company-target-review] button").count(),1);
+  assert.equal(await page.locator("[data-personal-company-target-review] button").count(),3);
+  await page.evaluate(()=>{window.fixtureTargetDenied=false;});
+  const listStaff=page.getByRole("button",{name:"اعرض الموظفين",exact:true});
+  const staffSelect=page.getByLabel("الموظف",{exact:true});
+  await targetMonth.fill("2027-01");
+  await page.evaluate(()=>{window.fixtureTargetListDelay=new Promise(done=>window.releaseTargetList=done);});
+  await listStaff.click();
+  await page.waitForFunction(()=>window.fixtureCalls.some(([k,c])=>k==="target-staff"&&c.endsWith("002")));
+  await southTarget.click();await targetMonth.fill("2027-01");await listStaff.click();
+  await page.getByText("مفيش موظفين مؤهلين في الصفحة دي.",{exact:true}).waitFor();
+  await page.evaluate(()=>{window.releaseTargetList();window.fixtureTargetListDelay=null;});
+  assert.equal(await staffSelect.isVisible(),false);
+  await northTarget.click();await targetMonth.fill("2027-01");await listStaff.click();
+  await staffSelect.selectOption({label:"Fixture Target Employee"});
+  await viewTarget.click();await page.getByText("123.45",{exact:true}).waitFor();
+  await page.evaluate(()=>{window.fixtureTargetDelay=new Promise(done=>window.releaseTarget=done);});
+  await viewTarget.click();
+  await page.waitForFunction(()=>window.fixtureCalls.filter(([k,c,m,id])=>k==="target-read"&&id?.endsWith("010")).length===2);
+  await staffSelect.selectOption({label:"Fixture Second Employee"});
+  await page.evaluate(()=>{window.releaseTarget();window.fixtureTargetDelay=null;});
+  assert.equal(await page.getByText("123.45",{exact:true}).count(),0);
+  await viewTarget.click();await page.getByText("234.56",{exact:true}).waitFor();
+  await targetMonth.fill("2027-02");
+  assert.equal(await staffSelect.isVisible(),false);
+  assert.equal(await page.getByText("234.56",{exact:true}).count(),0);
+  console.log("Employee targets: minimal roster in each company, exact employee cents, late roster and switched employee response discarded, month change clears selection.");
   await page.setViewportSize(originalViewport);
   console.log("Company target review in mobile Chromium: exact cents, two owner companies, no staff, stale selection discarded, closed and denied states, no writes.");
   artifact=withEditor;
