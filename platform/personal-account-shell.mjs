@@ -9,7 +9,7 @@ import {resolvePersonalAreaRoute} from "./personal-area-route.mjs";
 import {loadVerifiedPersonalIdentity,provisionVerifiedPersonalIdentity} from "./personal-identity-client.mjs";
 
 export function mountPersonalAccountShell({
-  root,windowRef=globalThis.window,supabase,enabled=false,link={},mountProfile,mountWorkspaceList,mountCompanyCreate,mountPublicPageEditor,mountInterestInbox,mountInterestSend,mountSaleTypes,mountCommissionSummary,mountTargetReview,mountReportsSetting,showWorkspaceModules=false,
+  root,windowRef=globalThis.window,supabase,enabled=false,link={},mountProfile,mountWorkspaceList,mountCompanyCreate,mountPublicPageEditor,mountInterestInbox,mountInterestSend,mountSaleTypes,mountCommissionSummary,mountTargetReview,mountReportsSetting,showWorkspaceModules=false,showInvitation=true,showReturnLink=true,
 }={}){
   if(enabled!==true||!root||!supabase?.auth)return null;
   const doc=root.ownerDocument;
@@ -48,8 +48,8 @@ export function mountPersonalAccountShell({
   const workspaceList=mountWorkspaceList?el("section"):null;
   const companyCreate=mountCompanyCreate?el("section"):null;
   const interestSend=mountInterestSend?el("section"):null;
-  root.replaceChildren(heading,feedback,authForm,recover,...(interestSend?[interestSend]:[]),profile,invitation,
-    ...[workspaceList,companyCreate].filter(Boolean),signOut,keep);
+  root.replaceChildren(heading,feedback,authForm,recover,...(interestSend?[interestSend]:[]),profile,...(showInvitation?[invitation]:[]),
+    ...[workspaceList,companyCreate].filter(Boolean),signOut,...(showReturnLink?[keep]:[]));
 
   let state="loading",mode="sign_in",closed=false,busy=false,revision=0,userId=null,mounted;
   let authReady=false,subscription,workspaceMounted,creationMounted,interestMounted;
@@ -59,7 +59,7 @@ export function mountPersonalAccountShell({
     const signed=state==="verified";
     authForm.hidden=state!=="signed_out";
     recover.hidden=state!=="username_unavailable";
-    profile.hidden=invitation.hidden=!signed;
+    profile.hidden=!signed||!mountProfile;invitation.hidden=!signed||!showInvitation;
     if(interestSend)interestSend.hidden=!signed;
     if(workspaceList)workspaceList.hidden=!signed;
     if(companyCreate)companyCreate.hidden=!signed;
