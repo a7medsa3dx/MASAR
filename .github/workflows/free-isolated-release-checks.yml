@@ -1,0 +1,71 @@
+name: TEAMHUB free isolated release checks
+
+on:
+  push:
+    branches:
+      - naghm/continuous-development
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'index.html'
+      - 'platform/**'
+      - 'platform-preview.html'
+      - 'scripts/**'
+      - 'tests/**'
+      - 'supabase/**'
+      - '.github/workflows/free-isolated-release-checks.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: teamhub-free-isolated-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  isolated-candidate:
+    name: Synthetic browser, SQL and regression suites
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout exact candidate with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Install disposable local test dependencies
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/teamhub-deps"
+          npm install --prefix "$RUNNER_TEMP/teamhub-deps" --no-audit --no-fund \
+            playwright@1.58.2 @electric-sql/pglite@0.3.14 @supabase/supabase-js@2.120.0
+          npx --yes playwright@1.58.2 install --with-deps chromium
+
+      - name: Run pinned candidate checks against synthetic fixtures only
+        shell: bash
+        env:
+          BASE_SHA: a2417739732e1eead1785510d0aec3cb932b3956
+          TEAMHUB_DEPS: ${{ runner.temp }}/teamhub-deps/node_modules
+        run: |
+          set -euo pipefail
+          export TEAMHUB_CHROMIUM="$(node --input-type=module -e 'import {chromium} from process.env.TEAMHUB_DEPS + "/playwright/index.mjs"; console.log(chromium.executablePath())')"
+          export TEAMHUB_PLAYWRIGHT_MODULE="$TEAMHUB_DEPS/playwright/index.mjs"
+          export TEAMHUB_PGLITE_MODULE="$TEAMHUB_DEPS/@electric-sql/pglite/dist/index.js"
+          export TEAMHUB_BROWSER_SUPABASE_SDK="$TEAMHUB_DEPS/@supabase/supabase-js/dist/umd/supabase.js"
+          node scripts/check-expansion-candidate-local.mjs "$BASE_SHA" "$GITHUB_SHA" | tee "$RUNNER_TEMP/teamhub-release-evidence.json"
+
+      - name: Upload local evidence (not release approval)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: teamhub-local-release-evidence
+          path: ${{ runner.temp }}/teamhub-release-evidence.json
+          if-no-files-found: ignore
+          retention-days: 7
