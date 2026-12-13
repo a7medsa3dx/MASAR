@@ -10,7 +10,7 @@ const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIG
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
 const settings={appOrigin,backendOrigin,publishableKey:"sb_publishable_synthetic_personal_browser_fixture"};
-const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withCommission=join(artifacts,"commission"),withCommissionReview=join(artifacts,"commission-review"),withTargets=join(artifacts,"targets"),withTargetSave=join(artifacts,"target-save"),withEditor=join(artifacts,"editor"),withSaleTypes=join(artifacts,"sale-types"),withInbox=join(artifacts,"inbox"),withSharedCv=join(artifacts,"sharedcv"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
+const off=join(artifacts,"off"),on=join(artifacts,"on"),withCompanies=join(artifacts,"companies"),withCreation=join(artifacts,"creation"),withModules=join(artifacts,"modules"),withReportsSetting=join(artifacts,"reports-setting"),withCommission=join(artifacts,"commission"),withCommissionReview=join(artifacts,"commission-review"),withTargets=join(artifacts,"targets"),withTargetSave=join(artifacts,"target-save"),withEditor=join(artifacts,"editor"),withSaleTypes=join(artifacts,"sale-types"),withInbox=join(artifacts,"inbox"),withSharedCv=join(artifacts,"sharedcv"),withSend=join(artifacts,"send"),withCvSend=join(artifacts,"cvsend");
 const sdkUrl="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/+esm";
 const sdk=`
 export function createClient(url,key,{auth}){
@@ -24,6 +24,7 @@ export function createClient(url,key,{auth}){
   const loadCv=()=>JSON.parse(localStorage.getItem("fixture-cv")??'{"fields":{},"public_fields":[],"has_image":false,"image_public":false}');
   window.fixtureCalls=[];
   window.fixtureSaleTypeCalls=[];
+  const reportsRows=new Map();
   window.refreshFixtureCommissionSession=()=>{session={...session,access_token:"fixture-refreshed"};subscribed("TOKEN_REFRESHED",session);};
   return {auth:{
     async getSession(){return {data:{session}};},
@@ -149,6 +150,27 @@ export function createClient(url,key,{auth}){
         sessionStorage.setItem(key,JSON.stringify(page));
         return {data:page};
       }
+      if(name==="company-reports-setting"){
+        const north=body.company_id.endsWith("002"),south=body.company_id.endsWith("004");
+        if(!north&&!south||window.fixtureReportsDenied===body.company_id)return {error:{context:Response.json({}, {status:403})}};
+        const state=reportsRows.get(body.company_id)??(north?{enabled:true,changed_at:"2026-12-01T00:00:00.123456+00:00"}:
+          {enabled:null,changed_at:null});
+        const common={company_id:body.company_id,module_key:"reports"};
+        if(body.action==="read"){
+          if(Object.keys(body).sort().join(",")!=="action,company_id")throw Error("Unexpected Reports read");
+          if(north&&window.fixtureReportsDelay)await window.fixtureReportsDelay;
+          return {data:{...common,...state}};
+        }
+        fixtureCalls.push(["reports-write",body]);
+        if(body.action!=="save"||Object.keys(body).sort().join(",")!=="action,company_id,confirmed,enabled,expected_changed_at,expected_enabled"||
+          body.confirmed!==true)throw Error("Unexpected Reports write");
+        if(window.fixtureReportsConflict||body.expected_enabled!==state.enabled||body.expected_changed_at!==state.changed_at)
+          return {error:{context:Response.json({}, {status:409})}};
+        const updated={enabled:body.enabled,changed_at:north?"2026-12-01T00:00:01.111111+00:00":"2026-12-01T00:00:01.222222+00:00"};
+        reportsRows.set(body.company_id,updated);
+        if(window.fixtureReportsLost)return {error:new Error("Fixture reports save reply lost")};
+        return {data:{...common,...updated,changed:true}};
+      }
       if(name==="company-monthly-target-save"){
         fixtureCalls.push(["target-save",body]);
         if(body.confirmed!==true||Object.keys(body).sort().join(",")!=="company_id,confirmed,employee_id,expected_amount,month,proposed_amount")
@@ -262,6 +284,8 @@ try{
     personalCompanyCreateEnabled:true,...settings});
   await buildStagingPreview({outDir:withModules,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalCompanyCreateEnabled:true,personalWorkspaceModulesEnabled:true,...settings});
+  await buildStagingPreview({outDir:withReportsSetting,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
+    personalWorkspaceReportsSettingEnabled:true,...settings});
   await buildStagingPreview({outDir:withCommission,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     personalWorkspaceCommissionSummaryEnabled:true,...settings});
   await buildStagingPreview({outDir:withCommissionReview,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
@@ -431,6 +455,60 @@ try{
   assert.equal(await page.getByRole("button",{name:/إدارة الصفحة/}).count(),0);
   assert.equal(await page.getByRole("button",{name:/إعدادات العمولات:/}).count(),0);
   assert.equal(await page.evaluate(()=>window.fixtureCalls.filter(([kind])=>kind==="commission-summary").length),0);
+  assert.equal(await page.getByRole("button",{name:/إعداد التقارير:/}).count(),0);
+  artifact=withReportsSetting;
+  await page.reload();
+  const northReports=page.getByRole("button",{name:"إعداد التقارير: Fixture company 2",exact:true});
+  const southReports=page.getByRole("button",{name:"إعداد التقارير: New Fixture Workspace",exact:true});
+  const reportCard=page.locator("[data-personal-company-reports-setting]");
+  const confirmReports=reportCard.getByRole("button",{name:"أكّد حفظ الإعداد",exact:true});
+  const refreshReports=reportCard.getByRole("button",{name:"حدّث حالة التقارير",exact:true});
+  const disableReports=reportCard.getByRole("button",{name:"راجع إيقاف التقارير",exact:true});
+  const enableReports=reportCard.getByRole("button",{name:"راجع تشغيل التقارير",exact:true});
+  await northReports.waitFor();
+  assert.equal(await page.getByRole("button",{name:"إعداد التقارير: Fixture company 3",exact:true}).count(),0);
+  await page.evaluate(()=>{window.fixtureReportsDelay=new Promise(done=>window.releaseReports=done);});
+  await northReports.click();
+  await page.waitForFunction(()=>window.fixtureCalls.some(([kind,action])=>kind==="company-reports-setting"&&action==="read"));
+  await disableReports.waitFor({state:"hidden"});
+  await southReports.click();
+  await reportCard.getByText("الحالة الحالية: مش متضبط",{exact:true}).waitFor();
+  await page.evaluate(()=>{window.releaseReports();window.fixtureReportsDelay=null;});
+  await enableReports.waitFor();
+  await confirmReports.waitFor({state:"hidden"});
+  await enableReports.click();
+  await reportCard.locator("[data-reports-setting-review]").filter({hasText:/New Fixture Workspace.*مش متضبط.*مفعّل/}).waitFor();
+  assert.equal(await page.evaluate(()=>window.fixtureCalls.filter(([kind])=>kind==="reports-write").length),0);
+  await reportCard.getByRole("button",{name:"إلغاء المراجعة",exact:true}).click();
+  await confirmReports.waitFor({state:"hidden"});
+  await enableReports.click();await confirmReports.click();
+  await reportCard.getByText("اتأكد حفظ إعداد التقارير.",{exact:true}).waitFor();
+  const southSaved=await page.evaluate(()=>window.fixtureCalls.find(([kind])=>kind==="reports-write")[1]);
+  assert.equal(southSaved.company_id.endsWith("004"),true);
+  assert.equal(southSaved.expected_enabled,null);assert.equal(southSaved.expected_changed_at,null);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await northReports.click();
+  await reportCard.getByText("الحالة الحالية: مفعّل",{exact:true}).waitFor();
+  await disableReports.click();
+  await reportCard.locator("[data-reports-setting-review]").filter({hasText:/Fixture company 2.*مفعّل.*متوقف/}).waitFor();
+  await page.evaluate(()=>window.fixtureReportsConflict=true);
+  await confirmReports.click();
+  await reportCard.getByText("الإعداد اتغيّر. حدّث الحالة وراجعها من جديد.",{exact:true}).waitFor();
+  await disableReports.waitFor({state:"hidden"});
+  await page.evaluate(()=>{window.fixtureReportsConflict=false;window.fixtureReportsLost=true;});
+  await refreshReports.click();
+  await disableReports.click();await confirmReports.click();
+  await reportCard.getByText("الحفظ مش متأكد. حدّث الحالة قبل أي محاولة تانية.",{exact:true}).waitFor();
+  await confirmReports.waitFor({state:"hidden"});
+  const northWrites=await page.evaluate(()=>window.fixtureCalls.filter(([kind,body])=>kind==="reports-write"&&body.company_id.endsWith("002")).map(([,body])=>body));
+  assert.deepEqual(northWrites.map(row=>row.expected_changed_at),["2026-12-01T00:00:00.123456+00:00","2026-12-01T00:00:00.123456+00:00"]);
+  await refreshReports.click();
+  await reportCard.getByText("الحالة الحالية: متوقف",{exact:true}).waitFor();
+  await page.evaluate(()=>window.fixtureReportsDenied="00000000-0000-4000-8000-000000000002");
+  await northReports.click();
+  await reportCard.getByText("حالة التقارير مش متاحة للشركة دي.",{exact:true}).waitFor();
+  await enableReports.waitFor({state:"hidden"});
+  console.log("Reports setting in My companies: real mobile view with synthetic owner workspaces, explicit review, precision, stale switch, denied scope, and uncertain-save reconciliation.");
   artifact=withCommission;
   await page.reload();
   const northCommission=page.getByRole("button",{name:"إعدادات العمولات: Fixture company 2",exact:true});

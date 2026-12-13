@@ -562,6 +562,13 @@ service-role grant only for the fixture. Preserve the unrounded timestamp
 and treat a conflict as a request to review again, not as permission to
 auto-retry.
 
+The My companies Reports editor also requires the separate default-off
+`TEAMHUB_PERSONAL_WORKSPACE_REPORTS_SETTING_ENABLED` preview setting.
+It must not open review controls without an authorized read of the
+selected company. Confirm the exact old and new state, then verify the
+save via readback. An ambiguous or stale save requires explicit refresh
+before re-review; never issue a second write automatically.
+
 Do not use an exemption or an elapsed deadline as an inferred submission
 lock. The legacy UI describes those rules in terms of deductions; the
 deployed SQL trigger policy is not present in this checkout. Before wiring
