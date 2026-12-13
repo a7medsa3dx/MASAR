@@ -43,7 +43,7 @@ async function captureLocalConfirmation(){
   }};
 }
 
-export async function checkPersonalConfirmationNative(options,sdkPath,postgrestBinary){
+export async function checkPersonalConfirmationNative(options,sdkPath,postgrestBinary,verifiedScenario=null){
   const mail=await captureLocalConfirmation();
   try{
     const appOrigin="http://127.0.0.1:"+await options.loopbackPort();
@@ -92,6 +92,10 @@ export async function checkPersonalConfirmationNative(options,sdkPath,postgrestB
       assert.equal(identity.status,200);
       const user=await identity.json();
       assert.equal(user.id,userId);assert.equal(user.email,recipient);assert.ok(user.email_confirmed_at);
+      if(verifiedScenario){
+        await options.connected(database,db=>verifiedScenario({db,database,session,createClient,authOrigin,appOrigin,request}));
+        return;
+      }
       // Create synthetic owners in the local Auth instance without sending any SMTP mail.
       const fixtureOwner=async suffix=>{
         const base64=value=>Buffer.from(JSON.stringify(value)).toString("base64url");
