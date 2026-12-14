@@ -1,7 +1,7 @@
 -- Clean workspace candidate only. Do not apply to legacy production.
 -- No legacy commission rules or automatic targets.
 BEGIN;
-ALTER TABLE public.company_memberships ADD CONSTRAINT clean_membership_company_user_unique UNIQUE (company_id,user_id);
+-- Reuse existing company_memberships_company_user_key.
 CREATE TABLE public.monthly_company_targets (
  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
  company_id uuid NOT NULL REFERENCES public.companies(id),
