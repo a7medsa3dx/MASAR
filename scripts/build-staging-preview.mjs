@@ -86,7 +86,7 @@ export function rewriteStagingEntry(source,rawConfig){
   return {html,config};
 }
 
-export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupEnabled=false,...config}={}){
+export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupEnabled=false,workspaces=false,...config}={}){
   if(typeof outDir!=="string"||!outDir)throw new Error("An explicit new output directory is required");
   const source=await realpath(sourceDir);
   const target=resolve(outDir);
@@ -102,7 +102,7 @@ export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupE
     const policyAnchor=/connect-src 'none'/g;
     unique(personalSource,configAnchor,"personal preview configuration");
     unique(personalSource,policyAnchor,"personal preview connection policy");
-    const personalConfig={enabled:true,appOrigin,backendOrigin,publishableKey};
+    const personalConfig={enabled:true,...(workspaces===true?{workspaces:true}:{}),appOrigin,backendOrigin,publishableKey};
     personal=personalSource.replace(configAnchor,(_match,open,close)=>open+JSON.stringify(personalConfig)+close)
       .replace(policyAnchor,"connect-src "+backendOrigin);
     verifyRuntime(personal,checks,"personal.html");
@@ -146,6 +146,7 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
     const result=await buildStagingPreview({outDir:process.argv[2],appOrigin:process.env.TEAMHUB_PREVIEW_ORIGIN,
       backendOrigin:process.env.TEAMHUB_STAGING_SUPABASE_ORIGIN,publishableKey:process.env.TEAMHUB_STAGING_SUPABASE_PUBLISHABLE_KEY,
       verifiedStagingRef:process.env.TEAMHUB_VERIFIED_STAGING_SUPABASE_REF,
+      workspaces:process.env.TEAMHUB_WORKSPACE_CUSTOMIZATION==="true",
       personalSignupEnabled:process.env.TEAMHUB_PERSONAL_SIGNUP_CV_ENABLED==="true"});
     console.log("Isolated preview artifact: "+result);
   }catch(error){

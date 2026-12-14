@@ -19,6 +19,11 @@
     button { width: fit-content; cursor: pointer; background: #e1f1ee; color: #143031; }
     button:disabled { opacity: 0.55; cursor: progress; }
     a { display: inline-block; margin-inline-start: 0.75rem; color: #19565a; }
+    nav,aside { display:flex; flex-wrap:wrap; gap:.4rem; margin-block:1rem; }
+    fieldset,form,label,select,textarea { min-width:0; max-width:100%; box-sizing:border-box; }
+    select,textarea { font:inherit; padding:.5rem; }
+    details { margin-block:.75rem; } summary { cursor:pointer; }
+    section { overflow-wrap:anywhere; } input[type=checkbox] { width:auto; justify-self:start; }
     [hidden] { display: none !important; }
   </style>
 </head>
