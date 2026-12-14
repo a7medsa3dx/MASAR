@@ -1,0 +1,59 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Private prerequisite; it does not decide whether submission/edit is allowed,
+-- change a deadline/penalty, write a report, or expose a client RPC.
+-- Use only inside a future trusted transaction that verifies deployed business rules.
+begin;
+
+create or replace function private.company_employee_report_write_context(
+  p_company_id uuid,
+  p_report_date date
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $function$
+declare
+  actor uuid := (select auth.uid());
+  today date := (pg_catalog.now() at time zone 'Africa/Cairo')::date;
+  existing_id uuid;
+  existing_campaign_id uuid;
+  open_campaign_id uuid;
+  required boolean;
+  exempt boolean;
+  extended_at timestamptz;
+  legacy_return_date date;
+begin
+  if actor is null or not private.has_company_role(p_company_id,array['member']::text[]) then
+    raise exception 'Employee report context not allowed' using errcode = '42501';
+  end if;
+  if p_report_date is null or not pg_catalog.isfinite(p_report_date) or p_report_date > today then
+    raise exception 'Invalid report date' using errcode = '22023';
+  end if;
+  -- No caller-selected employee or campaign. Keep the existing report's
+  -- campaign distinct from any campaign currently open in the workspace.
+  select r.id,r.campaign_id into existing_id,existing_campaign_id
+    from public.daily_reports r where r.company_id=p_company_id
+      and r.employee_id=actor and r.report_date=p_report_date;
+  select c.id into open_campaign_id from public.ad_campaigns c
+    where c.company_id=p_company_id and c.status='open' and c.archived_at is null
+      and c.starts_on <= today and (c.ends_on is null or c.ends_on >= today);
+  required := public.get_company_employee_task_setting(
+    p_company_id,actor,'daily_reports_required',today,'true'::jsonb) = 'true'::jsonb;
+  select exists(select 1 from public.daily_report_exemptions e
+    where e.company_id=p_company_id and e.employee_id=actor and e.report_date=p_report_date) into exempt;
+  select d.deadline_at,d.return_date into extended_at,legacy_return_date
+    from public.daily_report_deferrals d where d.company_id=p_company_id
+      and d.employee_id=actor and d.report_date=p_report_date;
+
+  return pg_catalog.jsonb_build_object(
+    'company_id',p_company_id,'employee_id',actor,'report_date',p_report_date,
+    'report_id',existing_id,'existing_campaign_id',existing_campaign_id,
+    'open_campaign_id',open_campaign_id,'daily_reports_required',required,
+    'exempt',exempt,'explicit_deadline_at',extended_at,'legacy_return_date',legacy_return_date);
+end;
+$function$;
+
+revoke all on function private.company_employee_report_write_context(uuid,date) from public,anon,authenticated;
+commit;

@@ -1,0 +1,155 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Requires the request/review drafts and company-scoped employee_days_off
+-- uniqueness. No Edge route or service grants until all tenant writers
+-- share the same transactional policy boundary.
+begin;
+
+alter table private.company_employee_leave_requests
+  add column if not exists approved_day_id uuid references public.employee_days_off(id) on delete set null;
+
+-- Internal shared writer for request approval and future manual approval.
+-- All such writers must acquire the same company/member row lock before
+-- comparing limits. Do not expose this function as an RPC.
+create or replace function private.record_company_approved_leave_day(
+  p_actor uuid,p_company uuid,p_employee uuid,p_day date,p_type text
+)
+returns uuid
+language plpgsql security invoker
+set search_path = ''
+as $fn$
+declare
+  v_today date := (pg_catalog.statement_timestamp() at time zone 'Africa/Cairo')::date;
+  v_month_start date;
+  v_year_start date;
+  v_weekly integer;
+  v_annual integer;
+  v_consecutive integer;
+  v_left integer;
+  v_right integer;
+  v_id uuid;
+begin
+  if p_actor is null or p_company is null or p_employee is null or p_day is null
+    or not pg_catalog.isfinite(p_day) or p_day<v_today or p_day>v_today+365
+    or p_type is null or p_type not in ('weekly_day_off','annual_leave','public_holiday') then
+    raise exception using errcode='22023',message='Invalid approved leave day';
+  end if;
+  perform 1 from public.company_memberships reviewer
+    join public.companies c on c.id=reviewer.company_id
+    join public.profiles p on p.id=reviewer.user_id
+    where reviewer.company_id=p_company and reviewer.user_id=p_actor and reviewer.role in ('owner','admin')
+      and reviewer.status='active' and c.status='active' and p.active is true and p.account_status='active'
+      for share of reviewer,c,p;
+  if not found then raise exception using errcode='42501',message='Company leave approval unavailable'; end if;
+  perform 1 from public.company_memberships employee
+    join public.profiles p on p.id=employee.user_id
+    where employee.company_id=p_company and employee.user_id=p_employee
+      and employee.role='member' and employee.status='active' and p.active is true and p.account_status='active'
+      for no key update of employee for share of p;
+  if not found then raise exception using errcode='42501',message='Company leave approval unavailable'; end if;
+  if exists(select 1 from public.employee_days_off d where d.company_id=p_company
+    and d.employee_id=p_employee and d.leave_date=p_day) then
+    raise exception using errcode='PT409',message='Approved leave already exists for this date';
+  end if;
+
+  select s.monthly_leave_limit,s.annual_leave_allowance,s.max_consecutive_annual_days
+    into v_weekly,v_annual,v_consecutive
+    from public.employee_leave_settings s where s.company_id=p_company and s.employee_id=p_employee for share;
+  v_weekly:=coalesce(v_weekly,4);v_annual:=coalesce(v_annual,9);v_consecutive:=coalesce(v_consecutive,3);
+  if v_weekly not between 0 and 31 or v_annual not between 0 and 366 or v_consecutive not between 1 and 31 then
+    raise exception using errcode='PT409',message='Invalid company leave allowance';
+  end if;
+
+  if p_type='weekly_day_off' then
+    v_month_start:=pg_catalog.date_trunc('month',p_day::timestamp)::date;
+    if (select count(*) from public.employee_days_off d where d.company_id=p_company and d.employee_id=p_employee
+      and d.leave_type='weekly_day_off' and d.leave_date>=v_month_start and d.leave_date<(v_month_start+interval '1 month')::date)>=v_weekly then
+      raise exception using errcode='PT409',message='Weekly leave allowance reached for this month';
+    end if;
+  elsif p_type='annual_leave' then
+    v_year_start:=pg_catalog.date_trunc('year',p_day::timestamp)::date;
+    if (select count(*) from public.employee_days_off d where d.company_id=p_company and d.employee_id=p_employee
+      and d.leave_type='annual_leave' and d.leave_date>=v_year_start and d.leave_date<(v_year_start+interval '1 year')::date)>=v_annual then
+      raise exception using errcode='PT409',message='Annual leave allowance reached for this year';
+    end if;
+    -- Count the consecutive approved annual days adjacent to this date on
+    -- both sides, including across month/year boundaries. Stop at first gap.
+    select coalesce(min(n)-1,v_consecutive) into v_left from pg_catalog.generate_series(1,v_consecutive) as g(n)
+      where not exists(select 1 from public.employee_days_off d where d.company_id=p_company and d.employee_id=p_employee
+        and d.leave_type='annual_leave' and d.leave_date=p_day-g.n);
+    select coalesce(min(n)-1,v_consecutive) into v_right from pg_catalog.generate_series(1,v_consecutive) as g(n)
+      where not exists(select 1 from public.employee_days_off d where d.company_id=p_company and d.employee_id=p_employee
+        and d.leave_type='annual_leave' and d.leave_date=p_day+g.n);
+    if v_left+1+v_right>v_consecutive then
+      raise exception using errcode='PT409',message='Consecutive annual leave limit reached';
+    end if;
+  end if;
+
+  insert into public.employee_days_off as d(company_id,employee_id,leave_date,leave_type,reason,created_by)
+    values(p_company,p_employee,p_day,p_type,p_type,p_actor)
+    on conflict (company_id,employee_id,leave_date) do nothing returning d.id into v_id;
+  if v_id is null then raise exception using errcode='PT409',message='Approved leave already exists for this date'; end if;
+  return v_id;
+end;
+$fn$;
+
+create or replace function public.approve_company_employee_leave_request(
+  p_actor uuid,p_company uuid,p_receipt uuid,p_expected_employee uuid,p_expected_date date,p_expected_type text
+)
+returns table(request_id uuid,status text)
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_request private.company_employee_leave_requests%rowtype;
+  v_day uuid;
+begin
+  if p_actor is null or p_company is null or p_receipt is null or p_expected_employee is null
+    or p_expected_date is null or not pg_catalog.isfinite(p_expected_date)
+    or p_expected_type is null or p_expected_type not in ('annual_leave','weekly_day_off') then
+    raise exception using errcode='22023',message='Invalid leave review';
+  end if;
+  perform 1 from public.company_memberships reviewer
+    join public.companies c on c.id=reviewer.company_id
+    join public.profiles p on p.id=reviewer.user_id
+    where reviewer.company_id=p_company and reviewer.user_id=p_actor and reviewer.role in ('owner','admin')
+      and reviewer.status='active' and c.status='active' and p.active is true and p.account_status='active'
+      for share of reviewer,c,p;
+  if not found then raise exception using errcode='42501',message='Company leave approval unavailable'; end if;
+
+  select r.* into v_request from private.company_employee_leave_requests r
+    where r.company_id=p_company and r.id=p_receipt for update;
+  if not found then raise exception using errcode='42501',message='Company leave approval unavailable'; end if;
+  if v_request.employee_id<>p_expected_employee or v_request.leave_date<>p_expected_date
+    or v_request.leave_type<>p_expected_type then
+    raise exception using errcode='PT409',message='Reload the exact leave request';
+  end if;
+  if v_request.status='approved' and v_request.reviewed_by=p_actor then
+    perform 1 from public.employee_days_off d join public.company_memberships m
+      on m.company_id=d.company_id and m.user_id=d.employee_id
+      join public.profiles p on p.id=m.user_id
+      where d.id=v_request.approved_day_id and d.company_id=p_company and d.employee_id=v_request.employee_id
+        and d.leave_date=v_request.leave_date and d.leave_type=v_request.leave_type
+        and m.role='member' and m.status='active' and p.active is true and p.account_status='active';
+    if not found then raise exception using errcode='PT409',message='Approved leave no longer matches'; end if;
+    return query select v_request.id,v_request.status;
+    return;
+  end if;
+  if v_request.status<>'pending' then raise exception using errcode='PT409',message='Leave request already decided'; end if;
+  v_day:=private.record_company_approved_leave_day(p_actor,p_company,v_request.employee_id,v_request.leave_date,v_request.leave_type);
+
+  update private.company_employee_leave_requests r set
+    status='approved',reviewed_by=p_actor,reviewed_at=pg_catalog.statement_timestamp(),approved_day_id=v_day
+    where r.id=v_request.id and r.company_id=p_company and r.status='pending' returning r.* into v_request;
+  if not found then raise exception using errcode='PT409',message='Leave request already decided'; end if;
+  return query select v_request.id,v_request.status;
+end;
+$fn$;
+
+revoke all on function private.record_company_approved_leave_day(uuid,uuid,uuid,date,text)
+  from public,anon,authenticated,service_role;
+revoke all on function public.approve_company_employee_leave_request(uuid,uuid,uuid,uuid,date,text)
+  from public,anon,authenticated,service_role;
+-- Intentionally no service grant. Add it only when the manual tenant Edge
+-- writer is routed through this same locked transaction boundary.
+commit;

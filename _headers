@@ -1,0 +1,9 @@
+/invite
+  Cache-Control: private, no-store
+  Referrer-Policy: no-referrer
+/invite/
+  Cache-Control: private, no-store
+  Referrer-Policy: no-referrer
+/platform-registry
+  Cache-Control: private, no-store
+  Referrer-Policy: no-referrer

@@ -1,0 +1,485 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Phase 2d: restrictive tenant guard for all 52 operational tables.
+-- Requires the workspace foundation, operational company_id backfill, and
+-- workspace membership RLS helper functions to be applied and verified on staging.
+-- All 58 current public base tables already have RLS enabled (read-only catalog check).
+--
+-- IMPORTANT: this protects authenticated Data API requests only. Service-role
+-- Edge Functions bypass RLS and SECURITY DEFINER RPCs may bypass it; every such
+-- server-side path must be independently tenant-authorized before multi-company
+-- memberships are enabled.
+--
+-- Existing permissive employee/owner policies remain in place for their row-level
+-- business rules. These restrictive policies AND the existing permissive policies,
+-- preventing a legacy global is_owner() policy from granting cross-company rows.
+begin;
+
+drop policy if exists tenant_guard_ad_campaigns on public.ad_campaigns;
+create policy tenant_guard_ad_campaigns
+on public.ad_campaigns
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_attendance on public.attendance;
+create policy tenant_guard_attendance
+on public.attendance
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_custom_fields on public.custom_fields;
+create policy tenant_guard_custom_fields
+on public.custom_fields
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_custom_records on public.custom_records;
+create policy tenant_guard_custom_records
+on public.custom_records
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_custom_sections on public.custom_sections;
+create policy tenant_guard_custom_sections
+on public.custom_sections
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_customer_assignments on public.customer_assignments;
+create policy tenant_guard_customer_assignments
+on public.customer_assignments
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_customer_identity_conflicts on public.customer_identity_conflicts;
+create policy tenant_guard_customer_identity_conflicts
+on public.customer_identity_conflicts
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_customer_sale_executions on public.customer_sale_executions;
+create policy tenant_guard_customer_sale_executions
+on public.customer_sale_executions
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_daily_report_customer_apps on public.daily_report_customer_apps;
+create policy tenant_guard_daily_report_customer_apps
+on public.daily_report_customer_apps
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_daily_report_customers on public.daily_report_customers;
+create policy tenant_guard_daily_report_customers
+on public.daily_report_customers
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_daily_report_deferrals on public.daily_report_deferrals;
+create policy tenant_guard_daily_report_deferrals
+on public.daily_report_deferrals
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_daily_report_exemptions on public.daily_report_exemptions;
+create policy tenant_guard_daily_report_exemptions
+on public.daily_report_exemptions
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_daily_reports on public.daily_reports;
+create policy tenant_guard_daily_reports
+on public.daily_reports
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_chat_messages on public.employee_chat_messages;
+create policy tenant_guard_employee_chat_messages
+on public.employee_chat_messages
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_chat_preferences on public.employee_chat_preferences;
+create policy tenant_guard_employee_chat_preferences
+on public.employee_chat_preferences
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_chat_reactions on public.employee_chat_reactions;
+create policy tenant_guard_employee_chat_reactions
+on public.employee_chat_reactions
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_customer_apps on public.employee_customer_apps;
+create policy tenant_guard_employee_customer_apps
+on public.employee_customer_apps
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_customers on public.employee_customers;
+create policy tenant_guard_employee_customers
+on public.employee_customers
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_daily_notes on public.employee_daily_notes;
+create policy tenant_guard_employee_daily_notes
+on public.employee_daily_notes
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_days_off on public.employee_days_off;
+create policy tenant_guard_employee_days_off
+on public.employee_days_off
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_deduction_notifications on public.employee_deduction_notifications;
+create policy tenant_guard_employee_deduction_notifications
+on public.employee_deduction_notifications
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_deductions on public.employee_deductions;
+create policy tenant_guard_employee_deductions
+on public.employee_deductions
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_employment_acknowledgements on public.employee_employment_acknowledgements;
+create policy tenant_guard_employee_employment_acknowledgements
+on public.employee_employment_acknowledgements
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_employment_responses on public.employee_employment_responses;
+create policy tenant_guard_employee_employment_responses
+on public.employee_employment_responses
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_employment_terms on public.employee_employment_terms;
+create policy tenant_guard_employee_employment_terms
+on public.employee_employment_terms
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_leave_settings on public.employee_leave_settings;
+create policy tenant_guard_employee_leave_settings
+on public.employee_leave_settings
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_note_audience on public.employee_note_audience;
+create policy tenant_guard_employee_note_audience
+on public.employee_note_audience
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_note_reactions on public.employee_note_reactions;
+create policy tenant_guard_employee_note_reactions
+on public.employee_note_reactions
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_note_replies on public.employee_note_replies;
+create policy tenant_guard_employee_note_replies
+on public.employee_note_replies
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_push_subscriptions on public.employee_push_subscriptions;
+create policy tenant_guard_employee_push_subscriptions
+on public.employee_push_subscriptions
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_sale_requests on public.employee_sale_requests;
+create policy tenant_guard_employee_sale_requests
+on public.employee_sale_requests
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_smart_message_deliveries on public.employee_smart_message_deliveries;
+create policy tenant_guard_employee_smart_message_deliveries
+on public.employee_smart_message_deliveries
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_smart_messages on public.employee_smart_messages;
+create policy tenant_guard_employee_smart_messages
+on public.employee_smart_messages
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_task_settings on public.employee_task_settings;
+create policy tenant_guard_employee_task_settings
+on public.employee_task_settings
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_task_settings_audit on public.employee_task_settings_audit;
+create policy tenant_guard_employee_task_settings_audit
+on public.employee_task_settings_audit
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_employee_work_schedules on public.employee_work_schedules;
+create policy tenant_guard_employee_work_schedules
+on public.employee_work_schedules
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_leave_requests on public.leave_requests;
+create policy tenant_guard_leave_requests
+on public.leave_requests
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_leaves on public.leaves;
+create policy tenant_guard_leaves
+on public.leaves
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_manager_alerts on public.manager_alerts;
+create policy tenant_guard_manager_alerts
+on public.manager_alerts
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_master_customer_apps on public.master_customer_apps;
+create policy tenant_guard_master_customer_apps
+on public.master_customer_apps
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_master_customers on public.master_customers;
+create policy tenant_guard_master_customers
+on public.master_customers
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_monthly_company_targets on public.monthly_company_targets;
+create policy tenant_guard_monthly_company_targets
+on public.monthly_company_targets
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_monthly_employee_targets on public.monthly_employee_targets;
+create policy tenant_guard_monthly_employee_targets
+on public.monthly_employee_targets
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_sales_transactions on public.sales_transactions;
+create policy tenant_guard_sales_transactions
+on public.sales_transactions
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_work_policy_acknowledgements on public.work_policy_acknowledgements;
+create policy tenant_guard_work_policy_acknowledgements
+on public.work_policy_acknowledgements
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_work_policy_articles on public.work_policy_articles;
+create policy tenant_guard_work_policy_articles
+on public.work_policy_articles
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_work_policy_proposals on public.work_policy_proposals;
+create policy tenant_guard_work_policy_proposals
+on public.work_policy_proposals
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_work_policy_releases on public.work_policy_releases;
+create policy tenant_guard_work_policy_releases
+on public.work_policy_releases
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_work_policy_round_members on public.work_policy_round_members;
+create policy tenant_guard_work_policy_round_members
+on public.work_policy_round_members
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_work_policy_vote_rounds on public.work_policy_vote_rounds;
+create policy tenant_guard_work_policy_vote_rounds
+on public.work_policy_vote_rounds
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_work_policy_votes on public.work_policy_votes;
+create policy tenant_guard_work_policy_votes
+on public.work_policy_votes
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+drop policy if exists tenant_guard_work_schedules on public.work_schedules;
+create policy tenant_guard_work_schedules
+on public.work_schedules
+as restrictive
+for all
+to authenticated
+using (private.has_active_company_membership(company_id))
+with check (private.has_active_company_membership(company_id));
+
+commit;

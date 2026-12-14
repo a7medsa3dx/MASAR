@@ -1,0 +1,193 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Depends on private company ratings and the global profile privacy/block drafts.
+-- No Edge or public UI. The private rating and its feedback never change.
+begin;
+
+create table if not exists private.company_rating_badge_policies (
+  company_id uuid primary key references public.companies(id),
+  allowed boolean not null default false,
+  generation uuid not null default gen_random_uuid()
+);
+create table if not exists private.employee_rating_badge_consents (
+  employee_id uuid primary key references public.profiles(id),
+  rating_id uuid not null references private.company_employee_ratings(id),
+  policy_generation uuid not null,
+  consented_at timestamptz not null default now(),
+  revoked_at timestamptz
+);
+alter table private.company_rating_badge_policies enable row level security;
+alter table private.employee_rating_badge_consents enable row level security;
+revoke all on private.company_rating_badge_policies,private.employee_rating_badge_consents
+  from public,anon,authenticated,service_role;
+
+-- Minimal current policy for the exact active company administrator; no ratings read.
+create or replace function public.get_company_rating_badge_permission(p_actor_id uuid,p_company_id uuid)
+returns boolean
+language plpgsql stable security definer
+set search_path = ''
+set row_security = off
+as $fn$
+begin
+  if p_actor_id is null or p_company_id is null then
+    raise exception using errcode='22023',message='Invalid badge permission lookup';
+  end if;
+  if not exists(
+    select 1 from public.companies c
+    join public.company_memberships m on m.company_id=c.id
+    join public.profiles p on p.id=m.user_id
+    where c.id=p_company_id and c.status='active' and m.user_id=p_actor_id
+      and m.role in ('owner','admin') and m.status='active'
+      and p.active is true and p.account_status='active'
+  ) then raise exception using errcode='42501',message='Badge permission not allowed'; end if;
+  return coalesce((select policy.allowed from private.company_rating_badge_policies policy
+    where policy.company_id=p_company_id),false);
+end;
+$fn$;
+
+create or replace function public.set_company_rating_badge_permission(p_actor_id uuid,p_company_id uuid,p_allowed boolean)
+returns boolean
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+begin
+  if p_actor_id is null or p_company_id is null or p_allowed is null then
+    raise exception using errcode='22023',message='Invalid badge permission';
+  end if;
+  perform 1 from public.companies c where c.id=p_company_id and c.status='active' for share;
+  if not found then raise exception using errcode='42501',message='Badge permission not allowed'; end if;
+  perform 1 from public.company_memberships m join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company_id and m.user_id=p_actor_id and m.role in ('owner','admin')
+      and m.status='active' and p.active is true and p.account_status='active' for share of m,p;
+  if not found then raise exception using errcode='42501',message='Badge permission not allowed'; end if;
+  insert into private.company_rating_badge_policies as policy(company_id,allowed)
+    values(p_company_id,p_allowed)
+    on conflict (company_id) do update set allowed=excluded.allowed,generation=pg_catalog.gen_random_uuid()
+      where policy.allowed is distinct from excluded.allowed;
+  -- New permission generation never revives employees' old consent.
+  return p_allowed;
+end;
+$fn$;
+
+create or replace function public.share_own_rating_badge(p_actor_id uuid,p_company_id uuid,p_rating_id uuid)
+returns boolean
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_generation uuid;
+begin
+  if p_actor_id is null or p_company_id is null or p_rating_id is null then
+    raise exception using errcode='22023',message='Invalid badge selection';
+  end if;
+  perform 1 from public.companies c where c.id=p_company_id and c.status='active' for share;
+  if not found then raise exception using errcode='42501',message='Badge sharing not allowed'; end if;
+  perform 1 from public.company_memberships m join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company_id and m.user_id=p_actor_id and m.role='member' and m.status='active'
+      and p.active is true and p.account_status='active' and p.discoverable is true and p.profile_visibility='public'
+      for share of m,p;
+  if not found or not exists (
+    select 1 from private.company_employee_ratings r
+      where r.id=p_rating_id and r.employee_id=p_actor_id and r.company_id=p_company_id
+  ) then raise exception using errcode='42501',message='Badge sharing not allowed'; end if;
+  select policy.generation into v_generation from private.company_rating_badge_policies policy
+    where policy.company_id=p_company_id and policy.allowed is true for share;
+  if not found then raise exception using errcode='42501',message='Badge sharing not allowed'; end if;
+  insert into private.employee_rating_badge_consents(employee_id,rating_id,policy_generation)
+    values(p_actor_id,p_rating_id,v_generation)
+    on conflict (employee_id) do update set
+      rating_id=excluded.rating_id,policy_generation=excluded.policy_generation,
+      consented_at=pg_catalog.statement_timestamp(),revoked_at=null;
+  return true;
+end;
+$fn$;
+
+create or replace function public.revoke_own_rating_badge(p_actor_id uuid)
+returns boolean
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+begin
+  perform 1 from public.profiles p where p.id=p_actor_id and p.active is true and p.account_status='active' for share;
+  if not found then raise exception using errcode='42501',message='Badge unavailable'; end if;
+  update private.employee_rating_badge_consents consent set revoked_at=pg_catalog.statement_timestamp()
+    where consent.employee_id=p_actor_id and consent.revoked_at is null;
+  return found;
+end;
+$fn$;
+
+-- Consent is also invalidated on a loss of eligibility so reopening a
+-- workspace-profile or reactivating membership never silently republishes.
+create or replace function private.invalidate_employee_rating_badge()
+returns trigger
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+begin
+  if tg_table_name='profiles' then
+    if new.active is not true or new.account_status is distinct from 'active' or
+       new.discoverable is not true or new.profile_visibility is distinct from 'public' then
+      update private.employee_rating_badge_consents consent set revoked_at=pg_catalog.statement_timestamp()
+        where consent.employee_id=new.id and consent.revoked_at is null;
+    end if;
+  elsif tg_table_name='company_memberships' then
+    if new.status is distinct from 'active' or new.role is distinct from 'member' then
+      update private.employee_rating_badge_consents consent set revoked_at=pg_catalog.statement_timestamp()
+        from private.company_employee_ratings rating
+        where consent.employee_id=new.user_id and consent.rating_id=rating.id and rating.company_id=new.company_id
+          and consent.revoked_at is null;
+    end if;
+  elsif tg_table_name='companies' and new.status is distinct from 'active' then
+    update private.company_rating_badge_policies policy set allowed=false,generation=pg_catalog.gen_random_uuid()
+      where policy.company_id=new.id and policy.allowed is true;
+  end if;
+  return new;
+end;
+$fn$;
+revoke all on function private.invalidate_employee_rating_badge() from public,anon,authenticated,service_role;
+drop trigger if exists employee_rating_badge_profile_guard on public.profiles;
+create trigger employee_rating_badge_profile_guard after update of active,account_status,discoverable,profile_visibility
+  on public.profiles for each row execute function private.invalidate_employee_rating_badge();
+drop trigger if exists employee_rating_badge_membership_guard on public.company_memberships;
+create trigger employee_rating_badge_membership_guard after update of status,role
+  on public.company_memberships for each row execute function private.invalidate_employee_rating_badge();
+drop trigger if exists employee_rating_badge_company_guard on public.companies;
+create trigger employee_rating_badge_company_guard after update of status
+  on public.companies for each row execute function private.invalidate_employee_rating_badge();
+
+create or replace function public.get_shared_employee_rating_score(p_viewer_id uuid,p_profile_id uuid)
+returns integer
+language sql stable security definer
+set search_path = ''
+set row_security = off
+as $fn$
+  select r.score from private.employee_rating_badge_consents consent
+  join private.company_employee_ratings r on r.id=consent.rating_id and r.employee_id=consent.employee_id
+  join private.company_rating_badge_policies policy on policy.company_id=r.company_id
+    and policy.allowed is true and policy.generation=consent.policy_generation
+  join public.companies company on company.id=r.company_id and company.status='active'
+  join public.company_memberships m on m.company_id=r.company_id and m.user_id=r.employee_id
+    and m.status='active' and m.role='member'
+  join public.profiles subject on subject.id=r.employee_id and subject.active is true and subject.account_status='active'
+    and subject.discoverable is true and subject.profile_visibility='public'
+  join public.profiles viewer on viewer.id=p_viewer_id and viewer.active is true and viewer.account_status='active'
+  where consent.employee_id=p_profile_id and consent.revoked_at is null
+    and not exists(select 1 from public.user_blocks b
+      where (b.blocker_id=p_viewer_id and b.blocked_id=p_profile_id)
+         or (b.blocker_id=p_profile_id and b.blocked_id=p_viewer_id));
+$fn$;
+
+revoke all on function public.get_company_rating_badge_permission(uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.get_company_rating_badge_permission(uuid,uuid) to service_role;
+revoke all on function public.set_company_rating_badge_permission(uuid,uuid,boolean) from public,anon,authenticated,service_role;
+revoke all on function public.share_own_rating_badge(uuid,uuid,uuid) from public,anon,authenticated,service_role;
+revoke all on function public.revoke_own_rating_badge(uuid) from public,anon,authenticated,service_role;
+revoke all on function public.get_shared_employee_rating_score(uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.set_company_rating_badge_permission(uuid,uuid,boolean) to service_role;
+grant execute on function public.share_own_rating_badge(uuid,uuid,uuid) to service_role;
+grant execute on function public.revoke_own_rating_badge(uuid) to service_role;
+grant execute on function public.get_shared_employee_rating_score(uuid,uuid) to service_role;
+commit;

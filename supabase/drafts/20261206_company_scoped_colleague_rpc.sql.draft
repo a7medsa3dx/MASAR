@@ -1,0 +1,106 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Replace the legacy global colleague list with same-company membership reads.
+-- Requires workspace foundation, operational company_id/settings backfill, and
+-- private.has_active_company_membership(uuid) from the workspace RLS draft.
+begin;
+
+create or replace function private.require_single_active_company_id()
+returns uuid
+language plpgsql
+stable
+security definer
+set search_path = ''
+set row_security = off
+as $function$
+declare
+  v_company_id uuid;
+  v_count integer;
+begin
+  if auth.uid() is null then
+    raise exception 'Authentication required';
+  end if;
+
+  select count(*) into v_count
+  from public.company_memberships m
+  join public.profiles p on p.id = m.user_id
+  join public.companies c on c.id = m.company_id
+  where m.user_id = auth.uid()
+    and m.status = 'active'
+    and p.account_status = 'active'
+    and c.status = 'active';
+
+  if v_count = 0 then
+    raise exception 'No active company membership';
+  end if;
+  if v_count > 1 then
+    raise exception 'COMPANY_SELECTION_REQUIRED';
+  end if;
+
+  select m.company_id into v_company_id
+  from public.company_memberships m
+  join public.profiles p on p.id = m.user_id
+  join public.companies c on c.id = m.company_id
+  where m.user_id = auth.uid()
+    and m.status = 'active'
+    and p.account_status = 'active'
+    and c.status = 'active'
+  limit 1;
+
+  return v_company_id;
+end;
+$function$;
+
+create or replace function public.list_company_members(p_company_id uuid)
+returns table(id uuid, full_name text, job_title text)
+language plpgsql
+stable
+security definer
+set search_path = ''
+set row_security = off
+as $function$
+begin
+  if auth.uid() is null or not private.has_active_company_membership(p_company_id) then
+    raise exception 'Active membership in the selected company is required';
+  end if;
+
+  return query
+  select m.user_id,
+         coalesce(nullif(btrim(m.display_name), ''), p.full_name),
+         m.job_title
+  from public.company_memberships m
+  join public.profiles p on p.id = m.user_id
+  where m.company_id = p_company_id
+    and m.status = 'active'
+    and p.account_status = 'active'
+    and m.role <> 'owner'
+    and m.user_id <> auth.uid()
+  order by coalesce(nullif(btrim(m.display_name), ''), p.full_name);
+end;
+$function$;
+
+-- Backward-compatible for the existing one-company UI. Multi-company callers
+-- must switch to list_company_members(selected_company_id).
+create or replace function public.list_colleagues()
+returns table(id uuid, full_name text, job_title text)
+language plpgsql
+stable
+security definer
+set search_path = ''
+set row_security = off
+as $function$
+declare
+  v_company_id uuid;
+begin
+  v_company_id := private.require_single_active_company_id();
+  return query select * from public.list_company_members(v_company_id);
+end;
+$function$;
+
+revoke all on function private.require_single_active_company_id() from public, anon, authenticated;
+grant execute on function private.require_single_active_company_id() to authenticated;
+revoke all on function public.list_company_members(uuid) from public, anon, authenticated;
+grant execute on function public.list_company_members(uuid) to authenticated;
+revoke all on function public.list_colleagues() from public, anon, authenticated;
+grant execute on function public.list_colleagues() to authenticated;
+
+commit;

@@ -1,0 +1,120 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Internal transaction for a first report without linked customer rows.
+-- Requires tenant columns/FKs, company-scoped daily report uniqueness, the
+-- effective task-setting helper and isolated verification of legacy triggers.
+-- Does not replace the legacy writer, grant RPC access, edit an existing
+-- report, or calculate deductions, exemptions or deferrals.
+begin;
+
+create or replace function private.write_initial_company_employee_report(
+  p_actor uuid,p_company_id uuid,p_expected_day date,p_expected_campaign_id uuid,
+  p_total integer,p_interested integer,p_no_reply integer,p_not_interested integer,
+  p_with_them integer,p_notes text,p_allow_linked boolean
+)
+returns uuid
+language plpgsql security invoker
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_actor uuid := p_actor;
+  v_cairo_today date := (pg_catalog.statement_timestamp() at time zone 'Africa/Cairo')::date;
+  v_campaign uuid;
+  v_title text;
+  v_report uuid;
+  v_notes text := nullif(pg_catalog.regexp_replace(p_notes,'^[[:space:]]+|[[:space:]]+$','','g'),'');
+begin
+  if p_company_id is null or v_actor is null then
+    raise exception using errcode='42501',message='Company report submission not allowed';
+  end if;
+  if p_expected_day is null or p_expected_day<>v_cairo_today or p_expected_campaign_id is null then
+    raise exception using errcode='22023',message='Reload the current Cairo-day report';
+  end if;
+  if p_total is null or p_interested is null or p_no_reply is null or p_not_interested is null
+    or p_with_them is null or p_total<=0 or p_interested<0 or p_no_reply<0 or p_not_interested<0
+    or p_with_them<0 or p_interested::bigint+p_no_reply+p_not_interested+p_with_them<>p_total
+    or pg_catalog.char_length(p_notes)>4000 then
+    raise exception using errcode='22023',message='Invalid report counts or notes';
+  end if;
+
+  -- Exact membership and account state are locked for the insert. No
+  -- permission or report identity is inferred from caller-selected IDs.
+  perform 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company_id and m.user_id=v_actor
+      and m.role='member' and m.status='active' and c.status='active'
+      and p.active is true and p.account_status='active'
+    for share of c,m,p;
+  if not found or public.get_company_employee_task_setting(
+    p_company_id,v_actor,'daily_reports_required',v_cairo_today,'true'::jsonb
+  ) is distinct from 'true'::jsonb then
+    raise exception using errcode='42501',message='Company report submission not allowed';
+  end if;
+  if p_with_them<>0 and p_allow_linked is distinct from true then
+    raise exception using errcode='PT409',message='This report requires linked customer submission';
+  end if;
+
+  begin
+    select c.id,c.title into strict v_campaign,v_title
+    from public.ad_campaigns c
+    where c.company_id=p_company_id and c.status='open' and c.archived_at is null
+      and c.starts_on<=v_cairo_today and (c.ends_on is null or c.ends_on>=v_cairo_today)
+    for share;
+  exception when no_data_found or too_many_rows then
+    raise exception using errcode='PT409',message='No unambiguous open company campaign';
+  end;
+  if v_campaign<>p_expected_campaign_id or v_title is null or pg_catalog.btrim(v_title)='' then
+    raise exception using errcode='PT409',message='Reload the open company campaign';
+  end if;
+  -- Keep ordinary INSERT triggers intact. Explicit company/date/author/
+  -- campaign avoids dependence on single-company defaults.
+  insert into public.daily_reports
+    (company_id,employee_id,report_date,campaign_id,campaign_title_snapshot,
+     total_messages,interested,no_reply,not_interested,with_them,notes)
+  values
+    (p_company_id,v_actor,v_cairo_today,v_campaign,v_title,
+     p_total,p_interested,p_no_reply,p_not_interested,p_with_them,v_notes)
+  on conflict (company_id,employee_id,report_date) do nothing
+  returning id into v_report;
+  if v_report is null then
+    raise exception using errcode='PT409',message='A report already exists for this company day';
+  end if;
+  return v_report;
+end;
+$fn$;
+
+revoke all on function private.write_initial_company_employee_report(uuid,uuid,date,uuid,integer,integer,integer,integer,integer,text,boolean)
+  from public, anon, authenticated, service_role;
+
+create or replace function private.submit_initial_company_employee_report(
+  p_company_id uuid,p_expected_day date,p_expected_campaign_id uuid,p_total integer,p_interested integer,
+  p_no_reply integer,p_not_interested integer,p_with_them integer,p_notes text
+)
+returns uuid
+language sql security definer
+set search_path = ''
+as $fn$
+  select private.write_initial_company_employee_report((select auth.uid()),p_company_id,p_expected_day,
+    p_expected_campaign_id,p_total,p_interested,p_no_reply,p_not_interested,p_with_them,p_notes,false)
+$fn$;
+
+-- Adapter prepared for the trusted Edge service only; all execution remains
+-- revoked until an isolated staging switchover has been independently verified.
+create or replace function public.submit_employee_daily_report_initial(
+  p_actor uuid,p_company_id uuid,p_expected_day date,p_expected_campaign_id uuid,p_total integer,
+  p_interested integer,p_no_reply integer,p_not_interested integer,p_with_them integer,p_notes text
+)
+returns table (report_id uuid,company_id uuid,report_date date,campaign_id uuid)
+language sql security definer
+set search_path = ''
+as $fn$
+  select private.write_initial_company_employee_report(p_actor,p_company_id,p_expected_day,p_expected_campaign_id,
+    p_total,p_interested,p_no_reply,p_not_interested,p_with_them,p_notes,false),p_company_id,p_expected_day,p_expected_campaign_id
+$fn$;
+revoke all on function public.submit_employee_daily_report_initial(uuid,uuid,date,uuid,integer,integer,integer,integer,integer,text)
+  from public, anon, authenticated, service_role;
+
+revoke all on function private.submit_initial_company_employee_report(uuid,date,uuid,integer,integer,integer,integer,integer,text)
+  from public, anon, authenticated, service_role;
+commit;

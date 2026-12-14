@@ -1,0 +1,65 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Depends on workspace profiles, global privacy, and bilateral user_blocks.
+-- Text-only foundation. No company operational records or public anonymous API.
+begin;
+
+create table if not exists public.profile_text_posts (
+  id uuid primary key default gen_random_uuid(),
+  author_id uuid not null references public.profiles(id) on delete cascade,
+  body text not null check (char_length(body) between 1 and 3000 and body ~ '[^[:space:]]'),
+  visibility text not null default 'private' check (visibility in ('private','public')),
+  created_at timestamptz not null default now()
+);
+-- Additive during a staging-only refresh of these unapplied drafts.
+alter table public.profile_text_posts add column if not exists removed_at timestamptz;
+create index if not exists profile_text_posts_author_created_idx
+  on public.profile_text_posts (author_id,created_at desc,id desc);
+
+-- The predicate needs both block directions and the authoritative global
+-- profile state, even if the caller cannot read the underlying profile rows.
+create or replace function private.can_read_profile_text_post(p_author uuid,p_visibility text)
+returns boolean
+language sql stable security definer
+set search_path = ''
+set row_security = off
+as $function$
+  select exists (
+    select 1 from public.profiles viewer
+    join public.profiles author on author.id = p_author
+    where viewer.id = (select auth.uid())
+      and viewer.active is true and viewer.account_status = 'active'
+      and author.active is true and author.account_status = 'active'
+      and (
+        viewer.id = author.id
+        or (
+          p_visibility = 'public'
+          and author.discoverable is true and author.profile_visibility = 'public'
+          and not exists (
+            select 1 from public.user_blocks b
+            where (b.blocker_id = viewer.id and b.blocked_id = author.id)
+               or (b.blocker_id = author.id and b.blocked_id = viewer.id)
+          )
+        )
+      )
+  );
+$function$;
+
+revoke all on function private.can_read_profile_text_post(uuid,text) from public, anon, authenticated;
+grant execute on function private.can_read_profile_text_post(uuid,text) to authenticated;
+
+alter table public.profile_text_posts enable row level security;
+revoke all on public.profile_text_posts from public, anon, authenticated;
+grant select on public.profile_text_posts to authenticated;
+
+drop policy if exists profile_text_posts_select on public.profile_text_posts;
+create policy profile_text_posts_select on public.profile_text_posts
+  for select to authenticated
+  using (private.can_read_profile_text_post(author_id,visibility));
+
+drop policy if exists profile_text_posts_exclude_removed on public.profile_text_posts;
+create policy profile_text_posts_exclude_removed on public.profile_text_posts
+  as restrictive for select to authenticated using (removed_at is null);
+
+-- No INSERT/UPDATE/DELETE is granted. A future write path must derive the
+-- author from the signed-in session and keep private as the initial default.
+commit;

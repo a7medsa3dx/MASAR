@@ -42,7 +42,19 @@ export function createAuthenticatedCompanySession({ supabase, onChange = () => {
   });
 
   const companyController = createCompanySessionController({
-    invoke: (name, options) => supabase.functions.invoke(name, options),
+    invoke: async (name, options) => {
+      // Bind each response to the identity that initiated the request. The
+      // controller revision protects account switches; this check also rejects
+      // a malformed server response carrying another user's actor context.
+      const expectedUserId = userId;
+      const result = await supabase.functions.invoke(name, options);
+      const actorUserId = result?.data?.actor?.user_id;
+      if (result?.data?.success === true &&
+          (typeof expectedUserId !== "string" || actorUserId !== expectedUserId)) {
+        return { data: { code: "AUTH_CONTEXT_MISMATCH" }, error: null };
+      }
+      return result;
+    },
     onChange: () => {
       if (!stopped && state.authStatus === "authenticated") publish();
     }
@@ -55,6 +67,7 @@ export function createAuthenticatedCompanySession({ supabase, onChange = () => {
     if (!nextUserId) {
       const changed = userId !== null || state.authStatus !== "unauthenticated";
       userId = null;
+      pendingResolution = Promise.resolve();
       state = { authStatus: "unauthenticated", userId: null, company: null };
       if (changed) companyController.reset();
       publish();
@@ -87,6 +100,8 @@ export function createAuthenticatedCompanySession({ supabase, onChange = () => {
       if (stopped) throw new Error("Company session runtime has been stopped");
       if (started) return getSnapshot();
       started = true;
+      // The subscription may report an auth event before returning.
+      const observedAuthRevision = authEventRevision;
 
       try {
         const authResult = supabase.auth.onAuthStateChange((_event, session) => {
@@ -100,15 +115,33 @@ export function createAuthenticatedCompanySession({ supabase, onChange = () => {
         return getSnapshot();
       }
 
+      let result;
       try {
-        const result = await supabase.auth.getSession();
-        if (stopped) return this.getSnapshot();
-        if (result?.error) failAuth(result.error);
-        else applySession(result?.data?.session || null);
+        result = await supabase.auth.getSession();
       } catch (error) {
-        failAuth(error);
+        result = { error };
       }
-      return this.getSnapshot();
+      if (stopped) return getSnapshot();
+      // A newer auth event wins even when the older storage read rejected.
+      if (authEventRevision !== observedAuthRevision) {
+        await pendingResolution;
+      } else if (result?.error) {
+        failAuth(result.error);
+      } else {
+        await applySession(result?.data?.session || null);
+      }
+      return getSnapshot();
+    },
+
+    revalidate(options) {
+      if (stopped || state.authStatus !== "authenticated") return Promise.resolve(getSnapshot().company);
+      return companyController.revalidate(options);
+    },
+
+    reloadCompanyChoices() {
+      if(stopped||state.authStatus!=="authenticated")return Promise.resolve(getSnapshot().company);
+      const current=companyController.getSnapshot();
+      return current.status==="ready"&&current.active?companyController.revalidate({force:true}):companyController.load();
     },
 
     selectCompany(companyId) {
@@ -125,6 +158,9 @@ export function createAuthenticatedCompanySession({ supabase, onChange = () => {
       try { subscription?.unsubscribe?.(); } catch (_) {}
       subscription = null;
       userId = null;
+      // Clear the in-memory tenant snapshot before disposing the controller.
+      // This also invalidates any in-flight company-context response.
+      companyController.reset();
       companyController.dispose();
       state = { authStatus: "stopped", userId: null, company: null };
     }

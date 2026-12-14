@@ -1,0 +1,27 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Run on isolated staging only after unified calendar SQL and Edge writers.
+-- This does not enable either runtime flag.
+begin;
+
+do $check$
+begin
+  if pg_catalog.to_regprocedure('public.record_company_manual_leave_days(uuid,uuid,uuid,jsonb)') is null or
+    pg_catalog.to_regprocedure('public.cancel_company_approved_leave_day(uuid,uuid,uuid)') is null then
+    raise exception 'Unified tenant calendar policy is required before granting request approval';
+  end if;
+  if not pg_catalog.has_function_privilege('service_role',
+       'public.record_company_manual_leave_days(uuid,uuid,uuid,jsonb)','execute') or
+    not pg_catalog.has_function_privilege('service_role',
+       'public.cancel_company_approved_leave_day(uuid,uuid,uuid)','execute') or
+    (select count(*) from pg_catalog.pg_policy p where p.polrelid='public.employee_days_off'::regclass
+      and not p.polpermissive
+      and p.polname in ('company_calendar_service_insert_only','company_calendar_service_update_only','company_calendar_service_delete_only'))<>3 then
+    raise exception 'Unified tenant calendar policy is required before granting request approval';
+  end if;
+end;
+$check$;
+
+revoke all on function public.approve_company_employee_leave_request(uuid,uuid,uuid,uuid,date,text)
+  from public,anon,authenticated,service_role;
+grant execute on function public.approve_company_employee_leave_request(uuid,uuid,uuid,uuid,date,text) to service_role;
+commit;

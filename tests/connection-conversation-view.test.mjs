@@ -80,3 +80,20 @@ test("rejects missing root or controller", () => {
   assert.throws(()=>mountConnectionConversationView({controller:{},documentRef}),/root/i);
   assert.throws(()=>mountConnectionConversationView({root:new FakeElement("root"),documentRef}),/controller/i);
 });
+
+
+test("keeps an accessible error message visible after a failed send", async () => {
+  const h = setup();
+  h.controller.sendMessage = async () => { throw new Error("network failure"); };
+  const view = mountConnectionConversationView({ root: h.root, controller: h.controller, documentRef, locale: "en" });
+  const section = h.root.children[0];
+  const form = section.children[4];
+  form.children[0].value = "hello";
+  form.submit();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(section.children[3].textContent, "Could not send message");
+  view.render();
+  assert.equal(section.children[3].textContent, "Could not send message");
+  view.destroy();
+});

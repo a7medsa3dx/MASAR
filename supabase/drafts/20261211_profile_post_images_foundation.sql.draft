@@ -1,0 +1,153 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Depends on profile_text_posts_foundation and Supabase Storage's managed schema.
+-- No Edge upload/read or signed URL is enabled by this draft.
+begin;
+
+-- Provision the private bucket via the Storage API, not SQL. Refuse to
+-- continue if that separate, staging-only setup does not match.
+do $check$
+begin
+  if not exists (
+    select 1 from storage.buckets where id='teamhub-profile-post-images'
+      and name=id and public is false and file_size_limit=5242880
+      and allowed_mime_types=array['image/jpeg','image/png','image/webp']::text[]
+  ) then raise exception 'Existing post image bucket differs from the reviewed private configuration'; end if;
+end;
+$check$;
+
+-- A restrictive policy also closes this bucket to existing permissive legacy rules.
+-- Never add a public URL or a bearer-independent signed URL for these objects.
+drop policy if exists teamhub_post_images_no_direct_client_access on storage.objects;
+create policy teamhub_post_images_no_direct_client_access on storage.objects
+  as restrictive for all to anon,authenticated
+  using (bucket_id is distinct from 'teamhub-profile-post-images')
+  with check (bucket_id is distinct from 'teamhub-profile-post-images');
+
+create table if not exists private.profile_post_images (
+  id uuid primary key,
+  post_id uuid not null references public.profile_text_posts(id) on delete cascade,
+  ordinal integer not null check (ordinal between 1 and 4),
+  mime_type text not null check (mime_type in ('image/jpeg','image/png','image/webp')),
+  byte_length integer not null check (byte_length between 1 and 5242880),
+  unique(post_id,ordinal)
+);
+alter table private.profile_post_images enable row level security;
+revoke all on private.profile_post_images from public,anon,authenticated,service_role;
+
+-- Share the exact same current audience predicate with text posts. The explicit
+-- viewer helper is internal; only the existing auth.uid() wrapper is client callable.
+create or replace function private.can_view_profile_text_post(p_viewer uuid,p_author uuid,p_visibility text)
+returns boolean language sql stable security invoker
+set search_path = ''
+as $fn$
+  select exists (
+    select 1 from public.profiles viewer
+    join public.profiles author on author.id=p_author
+    where viewer.id=p_viewer
+      and viewer.active is true and viewer.account_status='active'
+      and author.active is true and author.account_status='active'
+      and (viewer.id=author.id or (
+        p_visibility='public' and author.discoverable is true and author.profile_visibility='public'
+        and not exists (
+          select 1 from public.user_blocks b
+          where (b.blocker_id=viewer.id and b.blocked_id=author.id)
+             or (b.blocker_id=author.id and b.blocked_id=viewer.id)
+        )
+      ))
+  );
+$fn$;
+revoke all on function private.can_view_profile_text_post(uuid,uuid,text) from public,anon,authenticated,service_role;
+
+create or replace function private.can_read_profile_text_post(p_author uuid,p_visibility text)
+returns boolean language sql stable security definer
+set search_path = ''
+set row_security = off
+as $fn$
+  select private.can_view_profile_text_post((select auth.uid()),p_author,p_visibility);
+$fn$;
+revoke all on function private.can_read_profile_text_post(uuid,text) from public,anon,authenticated;
+grant execute on function private.can_read_profile_text_post(uuid,text) to authenticated;
+
+-- Only the future trusted uploader can finalize an immutable object after
+-- decoding/validating and writing it without upsert. Database metadata is a
+-- second check, not a substitute for byte validation and metadata removal.
+create or replace function public.attach_private_profile_post_image(
+  p_actor uuid,p_post uuid,p_image uuid,p_position integer,p_mime text,p_bytes integer
+)
+returns uuid language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  object_name text;
+  linked_id uuid;
+begin
+  if p_actor is null or p_post is null or p_image is null or p_position is null or p_position not between 1 and 4
+    or p_mime is null or p_mime not in ('image/jpeg','image/png','image/webp')
+    or p_bytes is null or p_bytes not between 1 and 5242880 then
+    raise exception using errcode='22023',message='Invalid post image parameters';
+  end if;
+  perform 1 from public.profile_text_posts post
+  join public.profiles owner on owner.id=post.author_id
+  where post.id=p_post and post.author_id=p_actor and post.visibility='private'
+    and post.removed_at is null and owner.active is true and owner.account_status='active' for update of post;
+  if not found then raise exception using errcode='42501',message='Post image unavailable'; end if;
+
+  object_name:=p_actor::text||'/'||p_post::text||'/'||p_image::text;
+  perform 1 from storage.objects o where o.bucket_id='teamhub-profile-post-images'
+    and o.name=object_name and o.metadata->>'mimetype'=p_mime and o.metadata->>'size'=p_bytes::text;
+  if not found then raise exception using errcode='22023',message='Post image file not confirmed'; end if;
+
+  insert into private.profile_post_images(id,post_id,ordinal,mime_type,byte_length)
+    values(p_image,p_post,p_position,p_mime,p_bytes)
+    on conflict do nothing returning id into linked_id;
+  if linked_id is not null then return linked_id; end if;
+  if exists(select 1 from private.profile_post_images i where i.id=p_image and i.post_id=p_post
+    and i.ordinal=p_position and i.mime_type=p_mime and i.byte_length=p_bytes) then return p_image; end if;
+  raise exception using errcode='PT409',message='Post image slot already used';
+end;
+$fn$;
+
+-- Public/client responses will receive only this ID, order and approved type,
+-- after a server-side viewer check for the exact parent post.
+create or replace function public.list_profile_post_images(p_viewer uuid,p_post uuid)
+returns table(image_id uuid,ordinal integer,mime_type text)
+language sql stable security definer
+set search_path = ''
+set row_security = off
+as $fn$
+  select i.id,i.ordinal,i.mime_type
+  from public.profile_text_posts post join private.profile_post_images i on i.post_id=post.id
+  join storage.objects o on o.bucket_id='teamhub-profile-post-images'
+    and o.name=post.author_id::text||'/'||post.id::text||'/'||i.id::text
+    and o.metadata->>'mimetype'=i.mime_type and o.metadata->>'size'=i.byte_length::text
+  where post.id=p_post and post.removed_at is null
+    and private.can_view_profile_text_post(p_viewer,post.author_id,post.visibility)
+  order by i.ordinal;
+$fn$;
+
+-- Server-side download locator only. Do not return this path to clients.
+-- Reauthorize at download time; the list response is never a download grant.
+create or replace function public.resolve_profile_post_image(p_viewer uuid,p_post uuid,p_image uuid)
+returns table(object_name text,mime_type text,byte_length integer)
+language sql stable security definer
+set search_path = ''
+set row_security = off
+as $fn$
+  select o.name,i.mime_type,i.byte_length
+  from public.profile_text_posts post join private.profile_post_images i on i.post_id=post.id
+  join storage.objects o on o.bucket_id='teamhub-profile-post-images'
+    and o.name=post.author_id::text||'/'||post.id::text||'/'||i.id::text
+    and o.metadata->>'mimetype'=i.mime_type and o.metadata->>'size'=i.byte_length::text
+  where post.id=p_post and i.id=p_image and post.removed_at is null
+    and private.can_view_profile_text_post(p_viewer,post.author_id,post.visibility);
+$fn$;
+
+revoke all on function public.attach_private_profile_post_image(uuid,uuid,uuid,integer,text,integer) from public,anon,authenticated,service_role;
+revoke all on function public.list_profile_post_images(uuid,uuid) from public,anon,authenticated,service_role;
+revoke all on function public.resolve_profile_post_image(uuid,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.attach_private_profile_post_image(uuid,uuid,uuid,integer,text,integer) to service_role;
+grant execute on function public.list_profile_post_images(uuid,uuid) to service_role;
+grant execute on function public.resolve_profile_post_image(uuid,uuid,uuid) to service_role;
+
+commit;

@@ -1,0 +1,58 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Requires refreshed comment foundation. Retains the comment row and rate
+-- history, without granting access to the hidden parent or other comments.
+begin;
+
+create or replace function public.list_own_profile_text_post_comments(p_actor_id uuid,p_page integer)
+returns table(id uuid,post_id uuid,body text,created_at timestamptz)
+language plpgsql stable security definer
+set search_path = ''
+set row_security = off
+as $fn$
+begin
+  if p_actor_id is null or p_page is null or p_page<0 or p_page>99 then
+    raise exception using errcode='22023',message='Invalid comment page';
+  end if;
+  if not exists (select 1 from public.profiles p where p.id=p_actor_id and p.active is true and p.account_status='active') then
+    raise exception using errcode='42501',message='Comments unavailable';
+  end if;
+  return query select c.id,c.post_id,c.body,c.created_at
+    from private.profile_text_post_comments c
+    where c.author_id=p_actor_id and c.removed_at is null
+    order by c.created_at desc,c.id desc limit 21 offset (p_page*20);
+end;
+$fn$;
+
+create or replace function public.remove_own_profile_text_post_comment(
+  p_actor_id uuid,p_post_id uuid,p_comment_id uuid
+)
+returns uuid
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_removed uuid;
+begin
+  if p_actor_id is null or p_post_id is null or p_comment_id is null then
+    raise exception using errcode='22023',message='Invalid comment removal';
+  end if;
+  perform 1 from public.profiles p
+    where p.id=p_actor_id and p.active is true and p.account_status='active' for share;
+  if not found then raise exception using errcode='42501',message='Comment unavailable'; end if;
+  -- No parent visibility test: an active author can hide their own existing
+  -- comment after either party blocks the other, or after parent unpublish.
+  -- The exact parent ID is still mandatory and no parent data is returned.
+  update private.profile_text_post_comments c set removed_at=pg_catalog.statement_timestamp()
+    where c.id=p_comment_id and c.post_id=p_post_id and c.author_id=p_actor_id and c.removed_at is null
+    returning c.id into v_removed;
+  if v_removed is null then raise exception using errcode='42501',message='Comment unavailable'; end if;
+  return v_removed;
+end;
+$fn$;
+
+revoke all on function public.list_own_profile_text_post_comments(uuid,integer) from public,anon,authenticated,service_role;
+revoke all on function public.remove_own_profile_text_post_comment(uuid,uuid,uuid) from public,anon,authenticated,service_role;
+grant execute on function public.list_own_profile_text_post_comments(uuid,integer) to service_role;
+grant execute on function public.remove_own_profile_text_post_comment(uuid,uuid,uuid) to service_role;
+commit;

@@ -1,0 +1,168 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Apply after the initial report draft, exact tenant FKs and report uniqueness.
+-- Verify real column types/triggers in isolated staging before a service grant.
+-- Existing globally readable application types are NOT automatically enabled.
+begin;
+
+create table if not exists private.company_report_application_allowlist (
+  company_id uuid not null references public.companies(id) on delete cascade,
+  application_type_key text not null check (pg_catalog.char_length(application_type_key) between 1 and 40),
+  primary key (company_id,application_type_key)
+);
+alter table private.company_report_application_allowlist enable row level security;
+revoke all on private.company_report_application_allowlist from public, anon, authenticated, service_role;
+
+create or replace function public.submit_employee_daily_report_initial_with_customers(
+  p_actor uuid,p_company_id uuid,p_expected_day date,p_expected_campaign_id uuid,
+  p_total integer,p_interested integer,p_no_reply integer,p_not_interested integer,
+  p_with_them integer,p_notes text,p_customers jsonb
+)
+returns table(report_id uuid,company_id uuid,report_date date,campaign_id uuid,customer_count integer)
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_report uuid;
+  v_customer_id public.employee_customers.id%type;
+  v_application_id public.application_types.id%type;
+  v_customer jsonb;
+  v_app jsonb;
+  v_phone text;
+  v_whatsapp text;
+  v_foreign boolean;
+  v_key text;
+  v_amount text;
+  v_phones text[] := '{}'::text[];
+  v_whatsapps text[] := '{}'::text[];
+  v_apps text[];
+begin
+  if pg_catalog.jsonb_typeof(p_customers) is distinct from 'array'
+    or p_with_them is null or p_with_them not between 1 and 100 then
+    raise exception using errcode='22023',message='Include one customer per matching report count';
+  end if;
+  if pg_catalog.jsonb_array_length(p_customers)<>p_with_them then
+    raise exception using errcode='22023',message='Include one customer per matching report count';
+  end if;
+  -- The shared transaction checks company, campaign, Cairo date, membership,
+  -- effective report requirement and report uniqueness before writing.
+  v_report:=private.write_initial_company_employee_report(p_actor,p_company_id,p_expected_day,p_expected_campaign_id,
+    p_total,p_interested,p_no_reply,p_not_interested,p_with_them,p_notes,true);
+  if public.get_company_employee_task_setting(
+    p_company_id,p_actor,'customer_registration_enabled',p_expected_day,'true'::jsonb
+  ) is distinct from 'true'::jsonb then
+    raise exception using errcode='42501',message='Company customer registration not allowed';
+  end if;
+
+  for v_customer in select value from pg_catalog.jsonb_array_elements(p_customers) loop
+    if pg_catalog.jsonb_typeof(v_customer) is distinct from 'object' then
+      raise exception using errcode='22023',message='Invalid linked customer';
+    end if;
+    if (select count(*) from pg_catalog.jsonb_object_keys(v_customer))<>5
+      or not (v_customer ?& array['phone','whatsapp_username','is_foreign','notes','apps'])
+      or pg_catalog.jsonb_typeof(v_customer->'phone') not in ('string','null')
+      or pg_catalog.jsonb_typeof(v_customer->'whatsapp_username') not in ('string','null')
+      or pg_catalog.jsonb_typeof(v_customer->'notes') not in ('string','null')
+      or pg_catalog.jsonb_typeof(v_customer->'is_foreign') is distinct from 'boolean'
+      or pg_catalog.jsonb_typeof(v_customer->'apps') is distinct from 'array'
+      or pg_catalog.char_length(v_customer->>'notes')>2000 then
+      raise exception using errcode='22023',message='Invalid linked customer';
+    end if;
+    if pg_catalog.jsonb_array_length(v_customer->'apps') not between 1 and 16 then
+      raise exception using errcode='22023',message='Add an approved application for each customer';
+    end if;
+
+    v_phone:=nullif(pg_catalog.btrim(v_customer->>'phone'),'');
+    v_whatsapp:=nullif(pg_catalog.lower(pg_catalog.regexp_replace(
+      pg_catalog.btrim(v_customer->>'whatsapp_username'),'^@','')),'');
+    v_foreign:=(v_customer->>'is_foreign')::boolean;
+    if (v_phone is null and v_whatsapp is null)
+      or (v_foreign and (v_phone is null or v_phone !~ '^\+[1-9][0-9]{4,14}$' or v_whatsapp is not null))
+      or (not v_foreign and v_phone is not null and v_phone !~ '^01[0125][0-9]{8}$')
+      or (v_whatsapp is not null and v_whatsapp !~ '^[a-z0-9._]{3,40}$') then
+      raise exception using errcode='22023',message='Invalid linked customer contact';
+    end if;
+    if (v_phone is not null and v_phone=any(v_phones))
+      or (v_whatsapp is not null and v_whatsapp=any(v_whatsapps)) then
+      raise exception using errcode='PT409',message='Duplicate contact in this report';
+    end if;
+    if v_phone is not null then v_phones:=pg_catalog.array_append(v_phones,v_phone); end if;
+    if v_whatsapp is not null then v_whatsapps:=pg_catalog.array_append(v_whatsapps,v_whatsapp); end if;
+
+    insert into public.employee_customers(company_id,employee_id,report_date,campaign_id,
+      source_report_id,source_kind,phone,phone_raw,whatsapp_username,is_foreign,notes)
+    values(p_company_id,p_actor,p_expected_day,p_expected_campaign_id,v_report,'daily_report',
+      v_phone,v_phone,case when v_whatsapp is not null then '@'||v_whatsapp end,
+      v_foreign,nullif(pg_catalog.btrim(v_customer->>'notes'),'')) returning id into v_customer_id;
+
+    v_apps:='{}'::text[];
+    for v_app in select value from pg_catalog.jsonb_array_elements(v_customer->'apps') loop
+      if pg_catalog.jsonb_typeof(v_app) is distinct from 'object' then
+        raise exception using errcode='22023',message='Invalid customer application';
+      end if;
+      if (select count(*) from pg_catalog.jsonb_object_keys(v_app))<>2
+        or not (v_app ?& array['application_type_id','amount'])
+        or pg_catalog.jsonb_typeof(v_app->'application_type_id') not in ('string','number')
+        or pg_catalog.jsonb_typeof(v_app->'amount') is distinct from 'number' then
+        raise exception using errcode='22023',message='Invalid customer application';
+      end if;
+      v_key:=v_app->>'application_type_id';
+      v_amount:=v_app->>'amount';
+      if pg_catalog.char_length(v_key) not between 1 and 40
+        or v_amount !~ '^[0-9]{1,10}(\.[0-9]{1,2})?$' then
+        raise exception using errcode='22023',message='Invalid customer application';
+      end if;
+      if v_amount::numeric<=0 or v_key=any(v_apps) then
+        raise exception using errcode='22023',message='Invalid or duplicate customer application';
+      end if;
+      v_apps:=pg_catalog.array_append(v_apps,v_key);
+      select t.id into v_application_id
+        from private.company_report_application_allowlist a
+        join public.application_types t on t.id::text=a.application_type_key and t.active is true
+        where a.company_id=p_company_id and a.application_type_key=v_key
+        for share of a,t;
+      if not found then
+        raise exception using errcode='42501',message='Application is not approved for this company';
+      end if;
+      insert into public.employee_customer_apps(company_id,customer_id,application_type_id,amount)
+      values(p_company_id,v_customer_id,v_application_id,v_amount::numeric);
+    end loop;
+  end loop;
+  return query select v_report,p_company_id,p_expected_day,p_expected_campaign_id,p_with_them;
+end;
+$fn$;
+revoke all on function public.submit_employee_daily_report_initial_with_customers(uuid,uuid,date,uuid,integer,integer,integer,integer,integer,text,jsonb)
+  from public, anon, authenticated, service_role;
+-- Private allowlist read adapter; a company must deliberately approve each
+-- catalog entry. Grant only after isolated staging has verified privileges.
+create or replace function public.list_employee_report_company_applications(p_actor uuid,p_company_id uuid)
+returns table(company_id uuid,application_type_id text,label text)
+language plpgsql stable security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_day date := (pg_catalog.statement_timestamp() at time zone 'Africa/Cairo')::date;
+begin
+  if not exists (
+    select 1 from public.company_memberships m join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company_id and m.user_id=p_actor and m.role='member' and m.status='active'
+      and c.status='active' and p.active is true and p.account_status='active'
+  ) or public.get_company_employee_task_setting(p_company_id,p_actor,'customer_registration_enabled',v_day,'true'::jsonb)
+      is distinct from 'true'::jsonb
+    or public.get_company_employee_task_setting(p_company_id,p_actor,'daily_reports_required',v_day,'true'::jsonb)
+      is distinct from 'true'::jsonb then
+    raise exception using errcode='42501',message='Report applications not available';
+  end if;
+  return query select p_company_id,a.application_type_key,pg_catalog.btrim(t.name)::text
+    from private.company_report_application_allowlist a
+    join public.application_types t on t.id::text=a.application_type_key and t.active is true
+    where a.company_id=p_company_id and nullif(pg_catalog.btrim(t.name),'') is not null
+    order by pg_catalog.btrim(t.name),a.application_type_key
+    limit 101;
+end;
+$fn$;
+revoke all on function public.list_employee_report_company_applications(uuid,uuid)
+  from public, anon, authenticated, service_role;
+commit;

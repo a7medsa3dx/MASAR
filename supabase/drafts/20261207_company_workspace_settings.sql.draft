@@ -1,0 +1,68 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Phase 1b: company-owned settings required by the company-context Edge Function.
+-- Apply only after reviewing the workspace/membership foundation and a staging snapshot.
+-- Copies the existing singleton company_settings values without altering the source row.
+begin;
+
+create table if not exists public.company_workspace_settings (
+  company_id uuid primary key
+    references public.companies(id) on delete restrict,
+  address text not null default '',
+  latitude double precision null,
+  longitude double precision null,
+  allowed_radius_m integer not null default 150
+    check (allowed_radius_m > 0 and allowed_radius_m <= 10000),
+  grace_minutes integer not null default 15
+    check (grace_minutes >= 0 and grace_minutes <= 1440),
+  break_minutes integer not null default 60
+    check (break_minutes >= 0 and break_minutes <= 1440),
+  timezone text not null default 'Africa/Cairo',
+  work_start time not null default '10:00',
+  work_end time not null default '18:00',
+  manager_logo_url text null,
+  employee_logo_url text null,
+  late_check_in_enabled boolean not null default false,
+  late_check_in_amount numeric(12,2) not null default 0
+    check (late_check_in_amount >= 0),
+  early_check_out_enabled boolean not null default false,
+  early_check_out_amount numeric(12,2) not null default 0
+    check (early_check_out_amount >= 0),
+  daily_report_deduction_enabled boolean not null default false,
+  daily_report_activation_date date null,
+  daily_report_deduction_amount numeric(12,2) not null default 0
+    check (daily_report_deduction_amount >= 0),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint company_workspace_settings_coordinates_check check (
+    (latitude is null and longitude is null) or
+    (latitude between -90 and 90 and longitude between -180 and 180)
+  )
+);
+
+-- Backfill only the first workspace created from the legacy singleton row.
+-- Extended deduction controls use conservative disabled/zero defaults because
+-- the legacy company_settings table does not contain those configuration fields.
+insert into public.company_workspace_settings (
+  company_id, address, latitude, longitude, allowed_radius_m,
+  grace_minutes, break_minutes, timezone, work_start, work_end,
+  manager_logo_url, employee_logo_url
+)
+select
+  c.id, coalesce(cs.address, ''), cs.latitude, cs.longitude,
+  cs.allowed_radius_m, cs.grace_minutes, cs.break_minutes,
+  cs.timezone, coalesce(cs.work_start, time '10:00'),
+  coalesce(cs.work_end, time '18:00'),
+  cs.manager_logo_url, cs.employee_logo_url
+from public.companies c
+join public.company_settings cs
+  on c.name = coalesce(nullif(btrim(cs.company_name), ''), 'Existing Workspace')
+where cs.id is true
+on conflict (company_id) do nothing;
+
+-- Fail closed. A reviewed server-side access path must be available before API grants.
+alter table public.company_workspace_settings enable row level security;
+
+comment on table public.company_workspace_settings is
+  'Company-owned operational settings. RLS is enabled; API policies/grants are intentionally deferred until the tenant access model is approved.';
+
+commit;

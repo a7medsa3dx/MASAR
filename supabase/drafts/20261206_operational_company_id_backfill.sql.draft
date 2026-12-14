@@ -1,0 +1,199 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Phase 2c: add company_id to all 52 legacy operational tables and copy singleton settings.
+-- Requires the workspace membership foundation draft first.
+-- This is an additive backfill only: it does NOT create tenant RLS guards.
+-- Do not execute until reviewed on an isolated staging clone.
+begin;
+
+do $$
+declare
+  v_legacy_company_id uuid;
+  v_table text;
+  v_tables text[] := array[
+    'ad_campaigns',
+    'attendance',
+    'custom_fields',
+    'custom_records',
+    'custom_sections',
+    'customer_assignments',
+    'customer_identity_conflicts',
+    'customer_sale_executions',
+    'daily_report_customer_apps',
+    'daily_report_customers',
+    'daily_report_deferrals',
+    'daily_report_exemptions',
+    'daily_reports',
+    'employee_chat_messages',
+    'employee_chat_preferences',
+    'employee_chat_reactions',
+    'employee_customer_apps',
+    'employee_customers',
+    'employee_daily_notes',
+    'employee_days_off',
+    'employee_deduction_notifications',
+    'employee_deductions',
+    'employee_employment_acknowledgements',
+    'employee_employment_responses',
+    'employee_employment_terms',
+    'employee_leave_settings',
+    'employee_note_audience',
+    'employee_note_reactions',
+    'employee_note_replies',
+    'employee_push_subscriptions',
+    'employee_sale_requests',
+    'employee_smart_message_deliveries',
+    'employee_smart_messages',
+    'employee_task_settings',
+    'employee_task_settings_audit',
+    'employee_work_schedules',
+    'leave_requests',
+    'leaves',
+    'manager_alerts',
+    'master_customer_apps',
+    'master_customers',
+    'monthly_company_targets',
+    'monthly_employee_targets',
+    'sales_transactions',
+    'work_policy_acknowledgements',
+    'work_policy_articles',
+    'work_policy_proposals',
+    'work_policy_releases',
+    'work_policy_round_members',
+    'work_policy_vote_rounds',
+    'work_policy_votes',
+    'work_schedules'
+  ];
+begin
+  select c.id into v_legacy_company_id
+  from public.companies c
+  join public.company_settings cs
+    on cs.id is true
+   and c.name = coalesce(nullif(btrim(cs.company_name), ''), 'Existing Workspace')
+  order by c.created_at, c.id
+  limit 1;
+
+  if v_legacy_company_id is null then
+    raise exception 'Legacy workspace not found. Apply and verify the workspace foundation draft first.';
+  end if;
+
+  foreach v_table in array v_tables loop
+    execute format('alter table public.%I add column if not exists company_id uuid', v_table);
+    execute format('update public.%I set company_id = $1 where company_id is null', v_table)
+      using v_legacy_company_id;
+    -- Temporary single-workspace default preserves legacy app writes during the cutover.
+    -- Remove these defaults before enabling multiple active company memberships.
+    execute format(
+      'alter table public.%I alter column company_id set default %L::uuid',
+      v_table,
+      v_legacy_company_id
+    );
+    execute format('alter table public.%I alter column company_id set not null', v_table);
+
+    if not exists (
+      select 1 from pg_constraint
+      where conrelid = format('public.%I', v_table)::regclass
+        and conname = v_table || '_company_id_fkey'
+    ) then
+      execute format(
+        'alter table public.%I add constraint %I foreign key (company_id) references public.companies(id) on delete restrict not valid',
+        v_table,
+        v_table || '_company_id_fkey'
+      );
+    end if;
+
+    execute format(
+      'alter table public.%I validate constraint %I',
+      v_table,
+      v_table || '_company_id_fkey'
+    );
+
+    execute format(
+      'create index if not exists %I on public.%I (company_id)',
+      v_table || '_company_id_idx',
+      v_table
+    );
+  end loop;
+end $$;
+
+-- Replace the singleton company configuration with a company-keyed copy.
+-- The legacy singleton tables remain intact during the compatibility period.
+create table if not exists public.company_workspace_settings (
+  company_id uuid primary key references public.companies(id) on delete restrict,
+  address text not null,
+  latitude double precision null,
+  longitude double precision null,
+  allowed_radius_m integer not null,
+  grace_minutes integer not null,
+  break_minutes integer not null,
+  timezone text not null,
+  work_start time without time zone null,
+  work_end time without time zone null,
+  manager_logo_url text null,
+  employee_logo_url text null,
+  late_check_in_enabled boolean not null,
+  late_check_in_amount numeric not null,
+  early_check_out_enabled boolean not null,
+  early_check_out_amount numeric not null,
+  daily_report_deduction_enabled boolean not null,
+  daily_report_activation_date date null,
+  daily_report_deduction_amount numeric not null,
+  updated_at timestamptz not null default now()
+);
+
+insert into public.company_workspace_settings (
+  company_id, address, latitude, longitude, allowed_radius_m,
+  grace_minutes, break_minutes, timezone, work_start, work_end,
+  manager_logo_url, employee_logo_url,
+  late_check_in_enabled, late_check_in_amount,
+  early_check_out_enabled, early_check_out_amount,
+  daily_report_deduction_enabled, daily_report_activation_date,
+  daily_report_deduction_amount, updated_at
+)
+select
+  c.id, cs.address, cs.latitude, cs.longitude, cs.allowed_radius_m,
+  cs.grace_minutes, cs.break_minutes, cs.timezone, cs.work_start, cs.work_end,
+  cs.manager_logo_url, cs.employee_logo_url,
+  coalesce(ads.late_check_in_enabled, true),
+  coalesce(ads.late_check_in_amount, 50),
+  coalesce(ads.early_check_out_enabled, true),
+  coalesce(ads.early_check_out_amount, 50),
+  coalesce(drds.enabled, false),
+  drds.activation_date,
+  coalesce(drds.deduction_amount, 50),
+  greatest(cs.updated_at, coalesce(ads.updated_at, cs.updated_at), coalesce(drds.updated_at, cs.updated_at))
+from public.company_settings cs
+join lateral (
+  select id from public.companies
+  where name = coalesce(nullif(btrim(cs.company_name), ''), 'Existing Workspace')
+  order by created_at, id
+  limit 1
+) c on true
+left join public.attendance_deduction_settings ads on ads.id is true
+left join public.daily_report_deduction_settings drds on drds.id is true
+where cs.id is true
+on conflict (company_id) do update set
+  address = excluded.address,
+  latitude = excluded.latitude,
+  longitude = excluded.longitude,
+  allowed_radius_m = excluded.allowed_radius_m,
+  grace_minutes = excluded.grace_minutes,
+  break_minutes = excluded.break_minutes,
+  timezone = excluded.timezone,
+  work_start = excluded.work_start,
+  work_end = excluded.work_end,
+  manager_logo_url = excluded.manager_logo_url,
+  employee_logo_url = excluded.employee_logo_url,
+  late_check_in_enabled = excluded.late_check_in_enabled,
+  late_check_in_amount = excluded.late_check_in_amount,
+  early_check_out_enabled = excluded.early_check_out_enabled,
+  early_check_out_amount = excluded.early_check_out_amount,
+  daily_report_deduction_enabled = excluded.daily_report_deduction_enabled,
+  daily_report_activation_date = excluded.daily_report_activation_date,
+  daily_report_deduction_amount = excluded.daily_report_deduction_amount,
+  updated_at = excluded.updated_at;
+
+alter table public.company_workspace_settings enable row level security;
+comment on table public.company_workspace_settings is
+  'Tenant-keyed workspace configuration copied from legacy singleton settings; API access remains denied until dedicated RLS policies are reviewed.';
+
+commit;

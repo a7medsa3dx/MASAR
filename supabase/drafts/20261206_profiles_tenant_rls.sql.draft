@@ -1,0 +1,44 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Phase 2b: replace legacy global-owner profile access with tenant-aware reads.
+-- Requires the workspace membership foundation and workspace membership RLS drafts.
+-- This intentionally creates NO client INSERT/UPDATE/DELETE policies.
+-- Do not execute until all direct frontend profile writes have been moved to
+-- trusted, authenticated Edge Functions and staging regression tests pass.
+begin;
+
+-- Keep direct profile reads under RLS; deny all browser-side profile mutations.
+revoke insert, update, delete on public.profiles from public, anon, authenticated;
+grant select on public.profiles to authenticated;
+
+drop policy if exists "Owner manages profiles" on public.profiles;
+drop policy if exists "Read own profile or owner reads all" on public.profiles;
+drop policy if exists "active_account_required" on public.profiles;
+
+create policy profiles_read_self_or_same_company_staff
+on public.profiles
+for select
+to authenticated
+using (
+  (id = (select auth.uid()) and account_status = 'active')
+  or exists (
+    select 1
+    from public.company_memberships target_membership
+    where target_membership.user_id = profiles.id
+      and target_membership.status = 'active'
+      and private.has_company_role(
+        target_membership.company_id,
+        array['owner','admin','manager']::text[]
+      )
+  )
+);
+
+-- No INSERT, UPDATE, or DELETE policy is intentional:
+-- profile writes must be self-scoped or same-company admin actions implemented
+-- by trusted Edge Functions that verify the bearer token and DB membership.
+-- Global identity fields (username/auth_email/account_status) must never be
+-- writable by another company's owner or by client-supplied role claims.
+
+comment on policy profiles_read_self_or_same_company_staff on public.profiles is
+  'Authenticated users can read their own profile; active company owners/admins/managers can read profiles of active members in their company. No direct client writes are allowed.';
+
+commit;

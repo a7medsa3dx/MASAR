@@ -1,0 +1,404 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Phase 2g: tenant-aware, security-invoker reporting views.
+-- Requires company/membership foundation, company_id backfill, tenant RLS guards,
+-- composite tenant FKs, and company-scoped unique constraints on an isolated staging DB.
+-- Every view keeps its legacy output columns in the same order and appends company_id.
+begin;
+
+create or replace function public.get_company_employee_task_setting(
+  p_company_id uuid,
+  p_employee_id uuid,
+  p_setting_key text,
+  p_as_of date default ((now() at time zone 'Africa/Cairo')::date),
+  p_default jsonb default 'null'::jsonb
+)
+returns jsonb
+language sql
+stable
+set search_path = 'public'
+as $function$
+  select coalesce(
+    (
+      select case when s.setting_value = 'null'::jsonb then p_default else s.setting_value end
+      from public.employee_task_settings s
+      where s.company_id = p_company_id
+        and s.employee_id = p_employee_id
+        and s.setting_key = p_setting_key
+        and s.effective_from <= coalesce(p_as_of, (now() at time zone 'Africa/Cairo')::date)
+      order by s.effective_from desc, s.updated_at desc
+      limit 1
+    ),
+    p_default
+  );
+$function$;
+
+revoke all on function public.get_company_employee_task_setting(uuid, uuid, text, date, jsonb)
+  from public, anon, authenticated;
+grant execute on function public.get_company_employee_task_setting(uuid, uuid, text, date, jsonb)
+  to authenticated;
+
+create or replace view public.monthly_employee_sales_performance
+with (security_invoker = true)
+as
+with sales_summary as (
+  select
+    st.company_id,
+    st.employee_id,
+    date_trunc('month', st.sale_date::timestamp with time zone)::date as month_start,
+    coalesce(sum(st.amount) filter (where st.sale_type = 'plus'), 0::numeric) as plus_sales,
+    coalesce(sum(st.amount) filter (where st.sale_type = 'triple_zero'), 0::numeric) as triple_zero_sales,
+    count(*) filter (where st.sale_type = 'plus') as plus_count,
+    count(*) filter (where st.sale_type = 'triple_zero') as triple_zero_count
+  from public.sales_transactions st
+  group by st.company_id, st.employee_id, date_trunc('month', st.sale_date::timestamp with time zone)::date
+),
+employee_months as (
+  -- Keep all active employees in months with a company target. Otherwise an
+  -- employee gets a row only for their own visible target or recorded sales.
+  select m.company_id, roster.user_id as employee_id, m.month_start
+  from public.monthly_company_targets m
+  join public.company_memberships roster on roster.company_id = m.company_id
+    and roster.status = 'active' and roster.role = 'member'
+  union
+  select company_id, employee_id, month_start from public.monthly_employee_targets
+  union
+  select company_id, employee_id, month_start from sales_summary
+)
+select
+  cm.user_id as employee_id,
+  coalesce(cm.employee_code, p.employee_code) as employee_code,
+  coalesce(cm.display_name, p.full_name) as full_name,
+  m.month_start,
+  coalesce(s.plus_sales, 0::numeric) as plus_sales,
+  coalesce(s.triple_zero_sales, 0::numeric) as triple_zero_sales,
+  coalesce(s.plus_count, 0::bigint) as plus_count,
+  coalesce(s.triple_zero_count, 0::bigint) as triple_zero_count,
+  coalesce(s.plus_sales, 0::numeric) + coalesce(s.triple_zero_sales, 0::numeric) as total_sales,
+  t.target_amount,
+  case
+    when coalesce((public.get_company_employee_task_setting(
+      cm.company_id, cm.user_id, 'sales_target_enabled',
+      case when m.month_start = date_trunc('month', public.cairo_today()::timestamp with time zone)::date
+        then public.cairo_today() else m.month_start end,
+      'true'::jsonb
+    ) #>> '{}')::boolean, true)
+      and coalesce(t.target_amount, 0::numeric) > 0::numeric
+    then round((coalesce(s.plus_sales, 0::numeric) + coalesce(s.triple_zero_sales, 0::numeric)) / t.target_amount * 100::numeric, 2)
+    else null::numeric
+  end as achievement_percentage,
+  case
+    when public.get_company_employee_task_setting(
+      cm.company_id, cm.user_id, 'commission_rate',
+      case when m.month_start = date_trunc('month', public.cairo_today()::timestamp with time zone)::date
+        then public.cairo_today() else m.month_start end,
+      'null'::jsonb
+    ) <> 'null'::jsonb
+    then round(
+      (coalesce(s.plus_sales, 0::numeric) + coalesce(s.triple_zero_sales, 0::numeric)) *
+      (((public.get_company_employee_task_setting(
+        cm.company_id, cm.user_id, 'commission_rate',
+        case when m.month_start = date_trunc('month', public.cairo_today()::timestamp with time zone)::date
+          then public.cairo_today() else m.month_start end,
+        '0'::jsonb
+      ) #>> '{}')::numeric) / 100::numeric),
+      2
+    )
+    when coalesce((public.get_company_employee_task_setting(
+      cm.company_id, cm.user_id, 'sales_target_enabled',
+      case when m.month_start = date_trunc('month', public.cairo_today()::timestamp with time zone)::date
+        then public.cairo_today() else m.month_start end,
+      'true'::jsonb
+    ) #>> '{}')::boolean, true)
+      and coalesce(t.target_amount, 0::numeric) > 0::numeric
+      and (coalesce(s.plus_sales, 0::numeric) + coalesce(s.triple_zero_sales, 0::numeric)) >= t.target_amount
+    then round(coalesce(s.plus_sales, 0::numeric) * 0.01 + coalesce(s.triple_zero_sales, 0::numeric) * 0.005, 2)
+    when coalesce((public.get_company_employee_task_setting(
+      cm.company_id, cm.user_id, 'sales_target_enabled',
+      case when m.month_start = date_trunc('month', public.cairo_today()::timestamp with time zone)::date
+        then public.cairo_today() else m.month_start end,
+      'true'::jsonb
+    ) #>> '{}')::boolean, true)
+      and coalesce(t.target_amount, 0::numeric) > 0::numeric
+      and (coalesce(s.plus_sales, 0::numeric) + coalesce(s.triple_zero_sales, 0::numeric)) >= (t.target_amount * 0.70)
+    then round((coalesce(s.plus_sales, 0::numeric) + coalesce(s.triple_zero_sales, 0::numeric)) * 0.005, 2)
+    else 0::numeric
+  end as commission_amount,
+  cm.company_id
+from public.company_memberships cm
+join public.profiles p on p.id = cm.user_id
+join employee_months m on m.company_id = cm.company_id and m.employee_id = cm.user_id
+left join public.monthly_employee_targets t
+  on t.company_id = cm.company_id and t.employee_id = cm.user_id and t.month_start = m.month_start
+left join sales_summary s
+  on s.company_id = cm.company_id and s.employee_id = cm.user_id and s.month_start = m.month_start
+where cm.status = 'active'
+  and cm.role = 'member'
+  and p.account_status = 'active';
+
+create or replace view public.monthly_company_sales_performance
+with (security_invoker = true)
+as
+with all_employee_sales as (
+  select
+    st.company_id,
+    st.employee_id,
+    date_trunc('month', st.sale_date::timestamp with time zone)::date as month_start,
+    coalesce(sum(st.amount) filter (where st.sale_type = 'plus'), 0::numeric) as plus_sales,
+    coalesce(sum(st.amount) filter (where st.sale_type = 'triple_zero'), 0::numeric) as triple_zero_sales,
+    count(*) as transaction_count
+  from public.sales_transactions st
+  join public.company_memberships cm
+    on cm.company_id = st.company_id
+   and cm.user_id = st.employee_id
+   and cm.status = 'active'
+   and cm.role = 'member'
+  join public.profiles p on p.id = cm.user_id and p.account_status = 'active'
+  group by st.company_id, st.employee_id, date_trunc('month', st.sale_date::timestamp with time zone)::date
+),
+company_sales as (
+  select
+    company_id,
+    month_start,
+    sum(plus_sales) as plus_sales,
+    sum(triple_zero_sales) as triple_zero_sales,
+    sum(transaction_count) as transaction_count
+  from all_employee_sales
+  group by company_id, month_start
+),
+target_eligible_sales as (
+  select
+    a.company_id,
+    a.month_start,
+    sum(a.plus_sales + a.triple_zero_sales) as eligible_total_sales
+  from all_employee_sales a
+  where coalesce((public.get_company_employee_task_setting(
+    a.company_id, a.employee_id, 'sales_target_enabled',
+    case when a.month_start = date_trunc('month', public.cairo_today()::timestamp with time zone)::date
+      then public.cairo_today() else a.month_start end,
+    'true'::jsonb
+  ) #>> '{}')::boolean, true)
+  group by a.company_id, a.month_start
+),
+company_months as (
+  -- Sales and individual targets are valid activity even before a company target exists.
+  select company_id, month_start from public.monthly_company_targets
+  union
+  select company_id, month_start from company_sales
+  union
+  select e.company_id, e.month_start
+  from public.monthly_employee_targets e
+  join public.company_memberships cm on cm.company_id = e.company_id
+    and cm.user_id = e.employee_id and cm.status = 'active' and cm.role = 'member'
+  join public.profiles p on p.id = cm.user_id and p.account_status = 'active'
+)
+select
+  c.month_start,
+  ct.target_amount as company_target,
+  coalesce(s.plus_sales, 0::numeric) as plus_sales,
+  coalesce(s.triple_zero_sales, 0::numeric) as triple_zero_sales,
+  coalesce(s.plus_sales, 0::numeric) + coalesce(s.triple_zero_sales, 0::numeric) as total_sales,
+  coalesce(s.transaction_count, 0::numeric) as transaction_count,
+  round(coalesce(t.eligible_total_sales, 0::numeric) / nullif(ct.target_amount, 0::numeric) * 100::numeric, 2) as achievement_percentage,
+  ct.target_amount - coalesce(t.eligible_total_sales, 0::numeric) as remaining_target,
+  coalesce(t.eligible_total_sales, 0::numeric) as eligible_total_sales,
+  c.company_id
+from company_months c
+left join public.monthly_company_targets ct
+  on ct.company_id = c.company_id and ct.month_start = c.month_start
+left join company_sales s on s.company_id = c.company_id and s.month_start = c.month_start
+left join target_eligible_sales t on t.company_id = c.company_id and t.month_start = c.month_start
+where private.has_company_role(c.company_id, array['owner','admin']::text[]);
+
+create or replace view public.campaign_summary
+with (security_invoker = true)
+as
+select
+  c.id as campaign_id,
+  c.title,
+  c.status,
+  c.starts_on,
+  c.ends_on,
+  (select count(*)::integer from public.daily_reports r
+    where r.company_id = c.company_id and r.campaign_id = c.id) as reports_count,
+  (select coalesce(sum(r.total_messages), 0::bigint)::integer from public.daily_reports r
+    where r.company_id = c.company_id and r.campaign_id = c.id) as total_messages,
+  (select coalesce(sum(r.interested), 0::bigint)::integer from public.daily_reports r
+    where r.company_id = c.company_id and r.campaign_id = c.id) as interested,
+  (select coalesce(sum(r.no_reply), 0::bigint)::integer from public.daily_reports r
+    where r.company_id = c.company_id and r.campaign_id = c.id) as no_reply,
+  (select coalesce(sum(r.not_interested), 0::bigint)::integer from public.daily_reports r
+    where r.company_id = c.company_id and r.campaign_id = c.id) as not_interested,
+  (select count(*)::integer from public.employee_customers e
+    where e.company_id = c.company_id and e.campaign_id = c.id) as customers_registered,
+  c.archived_at,
+  c.company_id
+from public.ad_campaigns c
+where private.has_company_role(c.company_id, array['owner','admin']::text[]);
+
+create or replace view public.master_app_summary
+with (security_invoker = true)
+as
+select
+  t.id as application_type_id,
+  t.name as app_name,
+  count(a.id)::integer as customers_count,
+  coalesce(sum(a.amount), 0::numeric) as total_amount,
+  c.id as company_id
+from public.companies c
+cross join public.application_types t
+left join public.master_customer_apps a
+  on a.company_id = c.id and a.application_type_id = t.id
+where private.has_company_role(c.id, array['owner','admin']::text[])
+group by c.id, t.id, t.name;
+
+create or replace view public.master_customer_employee_apps
+with (security_invoker = true)
+as
+select
+  latest.master_customer_id,
+  latest.employee_customer_id,
+  latest.employee_id,
+  latest.employee_name,
+  latest.employee_app_id,
+  latest.application_type_id,
+  latest.amount,
+  latest.app_updated_at,
+  latest.registration_created_at,
+  latest.customer_updated_at,
+  latest.company_id
+from (
+  select distinct on (c.company_id, c.master_customer_id, c.employee_id, a.application_type_id)
+    c.company_id,
+    c.master_customer_id,
+    c.id as employee_customer_id,
+    c.employee_id,
+    p.full_name as employee_name,
+    a.id as employee_app_id,
+    a.application_type_id,
+    a.amount,
+    a.updated_at as app_updated_at,
+    c.created_at as registration_created_at,
+    c.updated_at as customer_updated_at
+  from public.employee_customers c
+  join public.employee_customer_apps a
+    on a.customer_id = c.id and a.company_id = c.company_id
+  left join public.profiles p on p.id = c.employee_id
+  where c.master_customer_id is not null
+  order by c.company_id, c.master_customer_id, c.employee_id, a.application_type_id,
+    a.updated_at desc, c.updated_at desc, c.created_at desc
+) latest
+union all
+select
+  c.master_customer_id,
+  c.id as employee_customer_id,
+  c.employee_id,
+  p.full_name as employee_name,
+  null::uuid as employee_app_id,
+  null::uuid as application_type_id,
+  null::numeric(14,2) as amount,
+  null::timestamp with time zone as app_updated_at,
+  c.created_at as registration_created_at,
+  c.updated_at as customer_updated_at,
+  c.company_id
+from public.employee_customers c
+left join public.profiles p on p.id = c.employee_id
+where c.master_customer_id is not null
+  and not exists (
+    select 1 from public.employee_customers c2
+    join public.employee_customer_apps a2 on a2.customer_id = c2.id
+    where c2.company_id = c.company_id
+      and c2.master_customer_id = c.master_customer_id
+      and c2.employee_id = c.employee_id
+  );
+
+create or replace view public.owner_customer_overview
+with (security_invoker = true)
+as
+select
+  ec.id,
+  ec.employee_id,
+  coalesce(cm.display_name, p.full_name) as employee_name,
+  ec.report_date,
+  ec.phone,
+  ec.is_foreign,
+  ec.notes,
+  ec.created_at,
+  ec.master_customer_id,
+  ec.master_added_at,
+  coalesce((
+    select jsonb_agg(jsonb_build_object('app', t.name, 'amount', a.amount) order by t.name)
+    from public.employee_customer_apps a
+    join public.application_types t on t.id = a.application_type_id
+    where a.company_id = ec.company_id and a.customer_id = ec.id
+  ), '[]'::jsonb) as apps,
+  case
+    when ec.phone is null and ec.whatsapp_username_normalized is null then 0::bigint
+    else (
+      select count(distinct o.employee_id)
+      from public.employee_customers o
+      where o.company_id = ec.company_id
+        and o.employee_id <> ec.employee_id
+        and (
+          (ec.canonical_phone is not null and coalesce(o.canonical_phone, o.phone) = coalesce(ec.canonical_phone, ec.phone))
+          or (ec.whatsapp_username_normalized is not null and o.whatsapp_username_normalized = ec.whatsapp_username_normalized)
+        )
+    )
+  end as other_employees_count,
+  (
+    (ec.phone is not null and exists (
+      select 1 from public.master_customers m
+      where m.company_id = ec.company_id and m.phone = coalesce(ec.canonical_phone, ec.phone)
+    ))
+    or
+    (ec.whatsapp_username_normalized is not null and exists (
+      select 1 from public.master_customers m
+      where m.company_id = ec.company_id and m.whatsapp_username_normalized = ec.whatsapp_username_normalized
+    ))
+  ) as in_master,
+  ec.source_kind,
+  ec.source_report_id,
+  ec.phone_raw,
+  ec.canonical_phone,
+  ec.company_id
+from public.employee_customers ec
+join public.profiles p on p.id = ec.employee_id
+left join public.company_memberships cm
+  on cm.company_id = ec.company_id and cm.user_id = ec.employee_id and cm.status = 'active'
+where private.has_company_role(ec.company_id, array['owner','admin']::text[]);
+
+-- Manager history is a narrow, read-only projection of known sale types.
+-- Do not expose customer contact information through this view.
+create or replace view public.company_sales_history
+with (security_invoker = true)
+as
+select st.id, st.company_id, st.employee_id, st.sale_date, st.sale_type, st.amount
+from public.sales_transactions st
+join public.company_memberships cm
+  on cm.company_id = st.company_id and cm.user_id = st.employee_id
+  and cm.status = 'active' and cm.role = 'member'
+join public.profiles p on p.id = cm.user_id and p.account_status = 'active'
+where private.has_company_role(st.company_id, array['owner','admin']::text[])
+  and st.sale_type in ('plus','triple_zero');
+
+revoke all on public.company_sales_history from public, anon, authenticated;
+grant select on public.company_sales_history to authenticated;
+
+-- No anonymous reporting or customer-directory access. All six views remain
+-- security_invoker=true, so base-table RLS applies to the invoking user.
+revoke all on public.monthly_employee_sales_performance,
+  public.monthly_company_sales_performance,
+  public.campaign_summary,
+  public.master_app_summary,
+  public.master_customer_employee_apps,
+  public.owner_customer_overview
+from public, anon, authenticated;
+
+grant select on public.monthly_employee_sales_performance,
+  public.monthly_company_sales_performance,
+  public.campaign_summary,
+  public.master_app_summary,
+  public.master_customer_employee_apps,
+  public.owner_customer_overview
+to authenticated;
+
+commit;

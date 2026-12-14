@@ -1,0 +1,9 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {loadCompanyMemberAdminRoster} from "../platform/company-member-admin-directory-client.mjs";
+const gate={allowed:true,decision:"open_dashboard",companyId:"11111111-1111-4111-8111-111111111111",role:"owner"};
+const provider={enabled:true,getSnapshot:()=>({gate})};
+test("loads roster only for the trusted selected company",async()=>{let call;const employees=[{id:"e1",full_name:"Employee",active:false}];const result=await loadCompanyMemberAdminRoster({contextProvider:provider,supabase:{functions:{invoke:async(...args)=>(call=args,{data:{success:true,company_id:gate.companyId,employees},error:null})}}});assert.deepEqual(result,employees);assert.equal(call[0],"company-member-admin-directory");assert.deepEqual(call[1].body,{company_id:gate.companyId});});
+test("fails closed for disabled context and non-admin roles",async()=>{await assert.rejects(()=>loadCompanyMemberAdminRoster({contextProvider:{enabled:false},supabase:{functions:{invoke:async()=>{throw Error("must not invoke")}}}}));await assert.rejects(()=>loadCompanyMemberAdminRoster({contextProvider:{enabled:true,getSnapshot:()=>({gate:{...gate,role:"manager"}})},supabase:{functions:{invoke:async()=>{throw Error("must not invoke")}}}}));});
+test("rejects a mismatched response company or malformed roster",async()=>{await assert.rejects(()=>loadCompanyMemberAdminRoster({contextProvider:provider,supabase:{functions:{invoke:async()=>({data:{success:true,company_id:"other",employees:[]},error:null})}}}));});
+test("propagates feature gate and server authorization errors",async()=>{await assert.rejects(()=>loadCompanyMemberAdminRoster({contextProvider:provider,supabase:{functions:{invoke:async()=>({data:{success:false,code:"MEMBER_MANAGEMENT_NOT_ENABLED",error:"disabled"},error:null})}}}),e=>e.code==="MEMBER_MANAGEMENT_NOT_ENABLED");});

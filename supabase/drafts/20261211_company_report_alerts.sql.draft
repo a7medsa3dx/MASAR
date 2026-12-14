@@ -1,0 +1,28 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- This feed is shared by the company's owners/admins, not a personal inbox.
+-- Only verified report alerts appear. Legacy free text and write actions are
+-- intentionally not exposed here. Requires tenant role and task-setting drafts.
+begin;
+
+create or replace view public.company_report_alerts
+with (security_invoker = true)
+as
+select
+  a.company_id,
+  a.id,
+  a.kind,
+  a.is_read,
+  a.created_at
+from public.manager_alerts a
+join public.daily_reports r
+  on r.company_id = a.company_id and r.id::text = a.ref_id::text
+where a.kind in ('new_report', 'report_edited')
+  and private.has_company_role(a.company_id, array['owner','admin']::text[])
+  and public.get_company_employee_task_setting(
+    a.company_id, r.employee_id, 'reports_visible_to_manager',
+    (now() at time zone 'Africa/Cairo')::date, 'true'::jsonb
+  ) = 'true'::jsonb;
+
+revoke all on public.company_report_alerts from public, anon, authenticated;
+grant select on public.company_report_alerts to authenticated;
+commit;

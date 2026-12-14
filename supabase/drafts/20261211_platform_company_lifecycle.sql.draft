@@ -1,0 +1,98 @@
+-- DRAFT ONLY: isolated fixtures; no deployment, RPC grant, or UI activation.
+-- Requires workspace membership foundation and platform_admins.
+begin;
+
+alter table public.companies
+  add column lifecycle_version bigint not null default 0 check (lifecycle_version >= 0);
+
+create table public.platform_company_lifecycle_audit (
+  company_id uuid not null,
+  lifecycle_version bigint not null check (lifecycle_version > 0),
+  actor_id uuid not null,
+  previous_status text not null,
+  next_status text not null,
+  changed_at timestamptz not null,
+  primary key (company_id, lifecycle_version),
+  check ((previous_status = 'active' and next_status = 'suspended')
+      or (previous_status = 'suspended' and next_status = 'active'))
+);
+
+alter table public.platform_company_lifecycle_audit enable row level security;
+revoke all on public.platform_company_lifecycle_audit from public, anon, authenticated, service_role;
+
+create function public.reject_platform_company_lifecycle_audit_change()
+returns trigger
+language plpgsql
+set search_path = pg_catalog
+as $$
+begin
+  raise exception using errcode = '55000', message = 'Lifecycle audit is append-only.';
+end;
+$$;
+
+revoke all on function public.reject_platform_company_lifecycle_audit_change()
+  from public, anon, authenticated, service_role;
+
+create trigger platform_company_lifecycle_audit_append_only
+before update or delete or truncate on public.platform_company_lifecycle_audit
+for each statement execute function public.reject_platform_company_lifecycle_audit_change();
+
+-- Only the database owner can exercise this draft. No caller-facing endpoint.
+-- If ever exposed, derive actor ID from server-verified Auth with fresh MFA;
+-- never accept actor ID as a browser-controlled argument.
+create function public.apply_platform_company_lifecycle(
+  p_actor uuid,
+  p_company uuid,
+  p_expected_status text,
+  p_expected_version bigint,
+  p_next_status text
+) returns table (status text, lifecycle_version bigint)
+language plpgsql
+security invoker
+set search_path = pg_catalog
+as $$
+declare
+  current_status text;
+  current_version bigint;
+  changed_at timestamptz;
+begin
+  -- Hold the active identity rows through the mutation, including audit insert.
+  perform 1
+    from public.platform_admins a join public.profiles p on p.id = a.user_id
+   where a.user_id = p_actor and a.status = 'active'
+     and p.active is true and p.account_status = 'active'
+   for share of a, p;
+  if not found then
+    raise exception using errcode = '42501', message = 'Platform administrator required.';
+  end if;
+
+  if p_company is null or p_expected_version is null or p_expected_version < 0
+      or p_expected_status is null or p_next_status is null
+      or not ((p_expected_status = 'active' and p_next_status = 'suspended')
+           or (p_expected_status = 'suspended' and p_next_status = 'active')) then
+    raise exception using errcode = '22023', message = 'Invalid lifecycle transition.';
+  end if;
+
+  select c.status, c.lifecycle_version into current_status, current_version
+    from public.companies c where c.id = p_company for update;
+  if not found or current_status is distinct from p_expected_status
+      or current_version is distinct from p_expected_version then
+    raise exception using errcode = '40001', message = 'Company lifecycle changed or unavailable.';
+  end if;
+
+  changed_at := clock_timestamp();
+  update public.companies c
+     set status = p_next_status, lifecycle_version = current_version + 1, updated_at = changed_at
+   where c.id = p_company;
+  insert into public.platform_company_lifecycle_audit
+    (company_id, lifecycle_version, actor_id, previous_status, next_status, changed_at)
+    values (p_company, current_version + 1, p_actor, current_status, p_next_status, changed_at);
+
+  return query select p_next_status, current_version + 1;
+end;
+$$;
+
+revoke all on function public.apply_platform_company_lifecycle(uuid, uuid, text, bigint, text)
+  from public, anon, authenticated, service_role;
+
+commit;

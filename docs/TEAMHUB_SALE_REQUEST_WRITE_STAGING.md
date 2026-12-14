@@ -1,0 +1,35 @@
+# Employee pending sale request: remaining rollout checks
+
+Current development work covers sale-request history and the draft
+company-specific application catalog. The default-off
+`TEAMHUB_EMPLOYEE_SALE_APPLICATION_CATALOG_ENABLED` Today panel previews
+only that catalog with the current verified member and selected company.
+It rejects out-of-scope or oversized results and does not fall back to
+global or report apps. Neither surface can submit a sale request.
+No request, sale, execution, approval, or commission changes occur.
+The RPC still has no execute grant in the draft; a reviewed isolated
+grant and synthetic company mappings are required for real staging.
+
+The old form sends `employee_sale_requests.application` as a label with
+`sale_date`, `sale_type`, amount and customer contact. It sets `pending`
+and leaves review fields empty. The checkout does not establish the real
+column types/defaults, insert triggers, or whether legacy approvals map
+application labels and customer data inside the selected company.
+
+Before adding a caller, in isolated staging only:
+
+1. Run `supabase/checks/employee_sale_request_schema_preflight.sql` for
+   metadata only. A missing column, unexpected table kind, disabled RLS,
+   or a user-defined INSERT trigger/rule requires review; the count is
+   not a statement that the schema or hooks are safe.
+2. Compare date and money precision, ID generation, required columns,
+   and the accepted `Plus` / `Triple Zero` shapes. Review both row- and
+   statement-level hooks, notification and approval routines. Verify that
+   a pending insert cannot create a ledger/execution record.
+3. Verify approved labels map to the existing company-specific application
+   IDs. Seed the empty catalog only from confirmed mappings; do not copy
+   the report catalog, the global client list, or a different company's values.
+4. Prove per-employee and per-company scope on synthetic rows, then prepare
+   a pending-only endpoint with explicit Auth identity and duplicate-safe
+   receipts. Do not enable or reuse the old manager approve call as part
+   of submission.

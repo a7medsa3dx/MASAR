@@ -1,0 +1,33 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Phase 2a: decouple global Auth identity email from company employee codes.
+-- Apply only after reviewing the profile/Auth mapping on a staging clone.
+begin;
+
+alter table public.profiles
+  add column if not exists auth_email text;
+
+update public.profiles p
+set auth_email = u.email
+from auth.users u
+where u.id = p.id
+  and nullif(btrim(u.email), '') is not null
+  and (p.auth_email is null or btrim(p.auth_email) = '');
+
+do $$
+begin
+  if exists (
+    select 1
+    from public.profiles
+    where auth_email is null or btrim(auth_email) = ''
+  ) then
+    raise exception 'Auth email backfill incomplete: every profile must map to an Auth user email';
+  end if;
+end $$;
+
+create unique index if not exists profiles_auth_email_lower_uidx
+  on public.profiles (lower(btrim(auth_email)));
+
+comment on column public.profiles.auth_email is
+  'Stable global Supabase Auth email mapping. Independent of company-scoped employee codes.';
+
+commit;

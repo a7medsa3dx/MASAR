@@ -1,0 +1,124 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Atomically consume a verified invitation and activate the company membership.
+-- The caller must be an authenticated Edge Function using service_role.
+begin;
+
+create or replace function public.accept_company_invitation(
+  p_token_hash text,
+  p_user_id uuid,
+  p_email text
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_invitation public.company_invitations%rowtype;
+  v_company_status text;
+begin
+  if p_token_hash is null
+     or p_token_hash !~ '^[0-9a-f]{64}$'
+     or p_user_id is null
+     or p_email is null then
+    raise exception using errcode = '22023', message = 'Invalid invitation request';
+  end if;
+
+  select i.* into v_invitation
+  from public.company_invitations i
+  where i.token_hash = p_token_hash
+  for update;
+
+  if not found or v_invitation.status <> 'pending' then
+    raise exception using errcode = 'P0002', message = 'Invitation is unavailable';
+  end if;
+
+  if v_invitation.expires_at <= pg_catalog.now() then
+    raise exception using errcode = 'P0002', message = 'Invitation has expired';
+  end if;
+
+  if lower(v_invitation.email) <> lower(btrim(p_email)) then
+    raise exception using errcode = '42501', message = 'Invitation email does not match';
+  end if;
+
+  if not exists (
+    select 1 from public.profiles p
+    where p.id = p_user_id
+      and p.active is true
+      and p.account_status = 'active'
+  ) then
+    raise exception using errcode = '42501', message = 'Active account required';
+  end if;
+
+  select c.status into v_company_status
+  from public.companies c
+  where c.id = v_invitation.company_id
+  for update;
+
+  if v_company_status is distinct from 'active' then
+    raise exception using errcode = '42501', message = 'Company is not active';
+  end if;
+
+  -- Revalidate an assigned team's lifecycle at acceptance time.
+  if v_invitation.team_id is not null then
+    perform 1
+    from public.company_teams t
+    where t.id = v_invitation.team_id
+      and t.company_id = v_invitation.company_id
+      and t.status = 'active'
+    for update;
+    if not found then
+      raise exception using errcode = '42501', message = 'Invitation team is no longer active';
+    end if;
+  end if;
+
+  perform 1
+  from public.company_memberships m
+  where m.company_id = v_invitation.company_id
+    and m.user_id = p_user_id
+  for update;
+
+  if found then
+    raise exception using errcode = '23505', message = 'Account already has a company membership';
+  end if;
+
+  insert into public.company_memberships (
+    company_id, user_id, role, status, joined_at
+  ) values (
+    v_invitation.company_id, p_user_id, v_invitation.invited_role, 'active', pg_catalog.now()
+  );
+
+  if v_invitation.team_id is not null then
+    insert into public.company_team_memberships (
+      company_id, team_id, user_id, company_role, team_role, status, joined_at
+    ) values (
+      v_invitation.company_id, v_invitation.team_id, p_user_id,
+      v_invitation.invited_role, v_invitation.invited_role, 'active', pg_catalog.now()
+    );
+  end if;
+
+  update public.company_invitations
+  set status = 'accepted',
+      accepted_user_id = p_user_id,
+      accepted_at = pg_catalog.now(),
+      updated_at = pg_catalog.now()
+  where id = v_invitation.id;
+
+  return pg_catalog.jsonb_build_object(
+    'company_id', v_invitation.company_id,
+    'role', v_invitation.invited_role,
+    'team_id', v_invitation.team_id,
+    'status', 'accepted'
+  );
+end;
+$function$;
+
+revoke all on function public.accept_company_invitation(text, uuid, text)
+  from public, anon, authenticated;
+grant execute on function public.accept_company_invitation(text, uuid, text)
+  to service_role;
+
+comment on function public.accept_company_invitation(text, uuid, text) is
+  'Atomically consumes one pending, unexpired, email-bound invitation and activates membership. Service-role only; DRAFT ONLY.';
+
+commit;

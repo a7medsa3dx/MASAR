@@ -1,0 +1,23 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Requires the company_id backfill, notebook SELECT rules, and tenant guards.
+-- The current note composer uses share_all=true, share_scope='all',
+-- is_shared=false for Public; do not infer publication from older flags alone.
+begin;
+
+create or replace view public.company_team_notes
+with (security_invoker = true)
+as
+select n.company_id,n.id,n.title,n.body,n.updated_at,
+  coalesce(m.display_name,p.full_name) as employee_name
+from public.employee_daily_notes n
+join public.company_memberships m on m.company_id = n.company_id and m.user_id = n.employee_id
+  and m.role = 'member' and m.status = 'active'
+join public.profiles p on p.id = m.user_id and p.active is true and p.account_status = 'active'
+where private.has_company_role(n.company_id,array['owner','admin']::text[])
+  and n.kind = 'note' and n.share_all is true and n.share_scope = 'all' and n.is_shared is false
+  and n.updated_at is not null and isfinite(n.updated_at)
+  and nullif(btrim(n.body),'') is not null;
+
+revoke all on public.company_team_notes from public, anon, authenticated;
+grant select on public.company_team_notes to authenticated;
+commit;

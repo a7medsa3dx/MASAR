@@ -1,0 +1,134 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Depends on 20261211_profile_post_images_foundation.
+-- No client grants, bucket writes, or cleanup are performed by this draft.
+begin;
+
+create table if not exists private.profile_post_image_uploads (
+  post_id uuid not null references public.profile_text_posts(id) on delete cascade,
+  actor_id uuid not null references public.profiles(id) on delete cascade,
+  request_id uuid not null,
+  image_id uuid not null default pg_catalog.gen_random_uuid() unique,
+  ordinal integer not null check (ordinal between 1 and 4),
+  mime_type text not null check (mime_type in ('image/jpeg','image/png','image/webp')),
+  byte_length integer not null check (byte_length between 1 and 5242880),
+  sha256 text not null check (sha256 ~ '^[0-9a-f]{64}$'),
+  created_at timestamptz not null default pg_catalog.statement_timestamp(),
+  finalized_at timestamptz,
+  primary key (post_id,request_id),
+  unique (post_id,ordinal)
+);
+create index if not exists profile_post_image_uploads_actor_created_idx
+  on private.profile_post_image_uploads(actor_id,created_at desc);
+alter table private.profile_post_image_uploads enable row level security;
+revoke all on private.profile_post_image_uploads from public,anon,authenticated,service_role;
+
+create or replace function public.reserve_private_profile_post_image(
+  p_actor uuid,p_post uuid,p_request uuid,p_ordinal integer,p_mime text,p_bytes integer,p_sha256 text
+)
+returns table(image_id uuid,finalized boolean)
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  existing private.profile_post_image_uploads%rowtype;
+begin
+  if p_actor is null or p_post is null or p_request is null or p_ordinal is null or p_ordinal not between 1 and 4
+    or p_mime is null or p_mime not in ('image/jpeg','image/png','image/webp')
+    or p_bytes is null or p_bytes not between 1 and 5242880 or p_sha256 is null or p_sha256 !~ '^[0-9a-f]{64}$' then
+    raise exception using errcode='22023',message='Invalid image reservation';
+  end if;
+  -- Serialize the same uploader across posts for the allocation limit. The
+  -- parent row lock additionally serializes reservations/finalization and
+  -- waits for a concurrent visibility or removal transition.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('teamhub-post-images:'||p_actor::text,0));
+  perform 1 from public.profile_text_posts post join public.profiles owner on owner.id=post.author_id
+    where post.id=p_post and post.author_id=p_actor and post.visibility='private'
+      and post.removed_at is null and owner.active is true and owner.account_status='active'
+      for update of post for share of owner;
+  if not found then raise exception using errcode='42501',message='Image upload unavailable'; end if;
+
+  select r.* into existing from private.profile_post_image_uploads r where r.post_id=p_post and r.request_id=p_request;
+  if found then
+    if existing.actor_id<>p_actor or existing.ordinal<>p_ordinal or existing.mime_type<>p_mime
+      or existing.byte_length<>p_bytes or existing.sha256<>p_sha256 then
+      raise exception using errcode='PT409',message='Image upload request differs';
+    end if;
+    return query select existing.image_id,existing.finalized_at is not null;
+    return;
+  end if;
+
+  if exists(select 1 from private.profile_post_image_uploads r where r.post_id=p_post and r.ordinal=p_ordinal)
+    or exists(select 1 from private.profile_post_images i where i.post_id=p_post and i.ordinal=p_ordinal) then
+    raise exception using errcode='PT409',message='Image slot already reserved';
+  end if;
+  if (select count(*) from private.profile_post_image_uploads r where r.actor_id=p_actor
+    and r.created_at>pg_catalog.statement_timestamp()-interval '1 minute')>=8 then
+    raise exception using errcode='PT429',message='Too many image reservations';
+  end if;
+
+  return query insert into private.profile_post_image_uploads as created(
+    post_id,actor_id,request_id,ordinal,mime_type,byte_length,sha256
+  ) values(p_post,p_actor,p_request,p_ordinal,p_mime,p_bytes,p_sha256)
+  returning created.image_id,false;
+end;
+$fn$;
+
+create or replace function public.finalize_private_profile_post_image(
+  p_actor uuid,p_post uuid,p_request uuid,p_verified_sha256 text
+)
+returns uuid
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  reservation private.profile_post_image_uploads%rowtype;
+  object_name text;
+begin
+  if p_actor is null or p_post is null or p_request is null or p_verified_sha256 is null or
+    p_verified_sha256 !~ '^[0-9a-f]{64}$' then
+    raise exception using errcode='22023',message='Invalid image finalization';
+  end if;
+  perform 1 from public.profile_text_posts post join public.profiles owner on owner.id=post.author_id
+    where post.id=p_post and post.author_id=p_actor and post.visibility='private'
+      and post.removed_at is null and owner.active is true and owner.account_status='active'
+      for update of post for share of owner;
+  if not found then raise exception using errcode='42501',message='Image upload unavailable'; end if;
+
+  select r.* into reservation from private.profile_post_image_uploads r
+    where r.post_id=p_post and r.request_id=p_request and r.actor_id=p_actor;
+  if not found then raise exception using errcode='42501',message='Image upload unavailable'; end if;
+  -- The trusted Edge service must compute p_verified_sha256 from the actual
+  -- stored immutable bytes, never from a browser value or MIME metadata.
+  if reservation.sha256<>p_verified_sha256 then
+    raise exception using errcode='PT409',message='Stored image differs';
+  end if;
+  object_name:=p_actor::text||'/'||p_post::text||'/'||reservation.image_id::text;
+  perform 1 from storage.objects o where o.bucket_id='teamhub-profile-post-images'
+    and o.name=object_name and o.metadata->>'mimetype'=reservation.mime_type
+    and o.metadata->>'size'=reservation.byte_length::text;
+  if not found then raise exception using errcode='PT409',message='Stored image unavailable'; end if;
+
+  if reservation.finalized_at is null then
+    insert into private.profile_post_images (id,post_id,ordinal,mime_type,byte_length)
+      values(reservation.image_id,p_post,reservation.ordinal,reservation.mime_type,reservation.byte_length);
+    update private.profile_post_image_uploads r set finalized_at=pg_catalog.statement_timestamp()
+      where r.post_id=p_post and r.request_id=p_request;
+  elsif not exists (
+    select 1 from private.profile_post_images i where i.id=reservation.image_id and i.post_id=p_post
+      and i.ordinal=reservation.ordinal and i.mime_type=reservation.mime_type and i.byte_length=reservation.byte_length
+  ) then raise exception using errcode='PT409',message='Image attachment no longer matches'; end if;
+  return reservation.image_id;
+end;
+$fn$;
+
+-- Retire the earlier foundation attach RPC so all writes must reserve a
+-- slot and confirm the exact stored image. No rolling fallback or upsert.
+revoke all on function public.attach_private_profile_post_image(uuid,uuid,uuid,integer,text,integer) from public,anon,authenticated,service_role;
+revoke all on function public.reserve_private_profile_post_image(uuid,uuid,uuid,integer,text,integer,text) from public,anon,authenticated,service_role;
+revoke all on function public.finalize_private_profile_post_image(uuid,uuid,uuid,text) from public,anon,authenticated,service_role;
+grant execute on function public.reserve_private_profile_post_image(uuid,uuid,uuid,integer,text,integer,text) to service_role;
+grant execute on function public.finalize_private_profile_post_image(uuid,uuid,uuid,text) to service_role;
+
+commit;

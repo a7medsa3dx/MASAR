@@ -2,7 +2,9 @@ name: TEAMHUB quality checks
 
 on:
   push:
-    branches: [main, feat/global-unique-usernames]
+    branches: [main, feat/global-unique-usernames, feat/teamhub-pro-social-expansion, codex/personal-workspace-integration]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +12,7 @@ permissions:
 
 concurrency:
   group: teamhub-quality-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   static-validation:
@@ -22,15 +24,360 @@ jobs:
           node-version: 22
       - name: Validate inline JavaScript and required UI
         run: node scripts/validate-inline.mjs
+      - name: Validate platform expansion preview
+        run: node tests/validate-platform-preview.mjs
+      - name: Verify independent personal identity contract
+        run: node --test tests/personal-identity.test.mjs tests/personal-account-auth.test.mjs tests/personal-cv-image.test.mjs tests/personal-cv-view.test.mjs
+      - name: Verify exact local candidate evidence gate
+        run: node --test tests/expansion-candidate-local.test.mjs
+      - name: Verify Edge Function authentication contracts
+        run: node --test tests/validate-edge-auth-contract.test.mjs
+      - name: Verify recovered deployed Edge Function contracts
+        run: node --test tests/recovered-edge-function-contract.test.mjs
+      - name: Verify company-scoped attendance Edge Function
+        run: node --test tests/attendance-tenant-edge.test.mjs
+      - name: Verify same-company chat push routing
+        run: node --test tests/tenant-chat-push-edge.test.mjs
+      - name: Verify tenant-scoped scheduled push dispatch
+        run: node --test tests/tenant-push-dispatch-edge.test.mjs
+      - name: Verify tenant company-context Edge Function contract
+        run: node --test tests/validate-company-context-edge.test.mjs
+      - name: Test tenant domain invariants
+        run: node --test tests/tenant-core.test.mjs
+      - name: Test tenant row, parent-child and storage isolation contracts
+        run: node --test tests/tenant-boundary-policy.test.mjs
+      - name: Validate global connections migration draft
+        run: node --test tests/global-connections-draft.test.mjs
+      - name: Validate global discovery privacy migration draft
+        run: node --test tests/global-discovery-privacy-draft.test.mjs
+      - name: Validate company workspace settings migration draft
+        run: node --test tests/company-workspace-settings-draft.test.mjs
+      - name: Validate atomic company and owner bootstrap draft
+        run: node --test tests/atomic-company-bootstrap-draft.test.mjs
+      - name: Validate last active company owner protection draft
+        run: node --test tests/last-active-company-owner-guard-draft.test.mjs
+      - name: Validate company invitations foundation draft
+        run: node --test tests/company-invitations-foundation-draft.test.mjs
+      - name: Validate company invitations lifecycle
+        run: node --test tests/company-invitations-lifecycle.test.mjs tests/company-invite-origin.test.mjs tests/company-staff-invitation.test.mjs
+      - name: Validate additive workspace migration draft
+        run: node --test tests/workspace-migration-draft.test.mjs
+      - name: Validate company teams migration draft
+        run: node --test tests/company-teams-migration-draft.test.mjs
+      - name: Validate read-only company teams RLS draft
+        run: node --test tests/company-teams-rls-draft.test.mjs
+      - name: Validate authenticated company team management endpoint
+        run: node --test tests/validate-company-team-manage.test.mjs
+      - name: Validate tenant-scoped company member update endpoint
+        run: node --test tests/validate-admin-update-company-member.test.mjs
+      - name: Validate admin-only company employee roster endpoint
+        run: node --test tests/validate-company-member-admin-directory.test.mjs
+      - name: Test admin company employee roster projection
+        run: node --test tests/company-member-admin-roster.test.mjs
+      - name: Test legacy employee roster adapter
+        run: node --test tests/company-member-admin-roster-adapter.test.mjs
+      - name: Verify gated legacy employee roster cutover
+        run: node --test tests/frontend-company-member-roster-cutover.test.mjs
+      - name: Verify tenant-aware employee leave settings cutover
+        run: node --test tests/frontend-company-leave-settings-cutover.test.mjs
+      - name: Verify tenant-aware administrative employee selectors
+        run: node --test tests/frontend-company-admin-employee-selectors.test.mjs
+      - name: Audit employment terms tenant cutover blockers
+        run: node --test tests/frontend-employment-terms-cutover-audit.test.mjs
+      - name: Test tenant-scoped employment terms Edge Function
+        run: node --test tests/company-employment-terms-edge.test.mjs
+      - name: Test tenant-scoped employment terms browser client
+        run: node --test tests/company-employment-terms-client.test.mjs
+      - name: Test atomic employment terms draft RPC migration
+        run: node --test tests/employment-terms-atomic-save-draft.test.mjs
+      - name: Test fail-closed company member admin browser client
+        run: node --test tests/company-member-admin-client.test.mjs
+      - name: Test fail-closed company admin roster browser client
+        run: node --test tests/company-member-admin-directory-client.test.mjs
+      - name: Test fail-closed company leave settings browser client
+        run: node --test tests/company-member-leave-settings-client.test.mjs
+      - name: Validate tenant-authorized company leave settings endpoint
+        run: node --test tests/company-member-leave-settings-edge.test.mjs
+      - name: Validate tenant-gated company settings update endpoint
+        run: node --test tests/validate-admin-update-company-settings.test.mjs
+      - name: Validate tenant member administration feature gates
+        run: node --test tests/validate-tenant-member-admin-gates.test.mjs
+      - name: Validate tenant-authorized employee creation contract
+        run: node --test tests/admin-create-employee-contract.test.mjs
+      - name: Validate fail-closed workspace RLS draft
+        run: node --test tests/workspace-rls-draft.test.mjs
+      - name: Validate least-privilege workspace membership RLS draft
+        run: node --test tests/workspace-membership-rls-draft.test.mjs
+      - name: Validate stable Auth email migration draft
+        run: node --test tests/stable-auth-email-draft.test.mjs
+      - name: Validate tenant-scoped profile RLS draft
+        run: node --test tests/profiles-tenant-rls-draft.test.mjs
+      - name: Validate deferred legacy avatar RPC revocation
+        run: node --test tests/revoke-legacy-avatar-rpc-draft.test.mjs
+      - name: Validate anon SECURITY DEFINER RPC revocations
+        run: node --test tests/revoke-anon-definer-rpc-draft.test.mjs
+      - name: Validate company-scoped colleague RPC draft
+        run: node --test tests/company-scoped-colleague-rpc-draft.test.mjs
+      - name: Validate company-scoped sales contribution RPC draft
+        run: node --test tests/company-scoped-sales-contribution-rpc-draft.test.mjs
+      - name: Validate operational company ID backfill draft
+        run: node --test tests/operational-company-id-backfill-draft.test.mjs
+      - name: Validate operational tenant RLS guard draft
+        run: node --test tests/operational-tenant-rls-guards-draft.test.mjs
+      - name: Validate composite tenant foreign key draft
+        run: node --test tests/tenant-composite-foreign-keys-draft.test.mjs
+      - name: Validate tenant-scoped unique constraints draft
+        run: node --test tests/tenant-unique-constraints-draft.test.mjs
+      - name: Validate tenant-aware views draft
+        run: node --test tests/tenant-aware-views-draft.test.mjs
+      - name: Verify frontend tenant cutover inventory
+        run: node --test tests/frontend-tenant-inventory.test.mjs
+      - name: Audit attendance and leave frontend tenant cutover
+        run: node --test tests/frontend-attendance-leave-cutover.test.mjs
+      - name: Audit sales and reporting frontend tenant cutover
+        run: node --test tests/frontend-sales-report-cutover.test.mjs
+      - name: Audit communications and notification frontend tenant cutover
+        run: node --test tests/frontend-communications-cutover.test.mjs
+      - name: Audit global profile identity frontend cutover
+        run: node --test tests/frontend-profile-identity-cutover.test.mjs
+      - name: Validate tenant-scoped company directory pagination
+        run: node --test tests/validate-company-employee-directory.test.mjs
+      - name: Verify per-resource tenant migration domains
+        run: node --test tests/frontend-resource-inventory.test.mjs
+      - name: Enforce legacy frontend tenant cutover gate
+        run: node --test tests/frontend-tenant-cutover-gate.test.mjs
+      - name: Test fail-closed company query scoping helper
+        run: node --test tests/company-query-scope.test.mjs
+      - name: Validate tenant-aware Storage policies draft
+        run: node --test tests/tenant-storage-policies-draft.test.mjs
+      - name: Test canonical tenant Storage object paths
+        run: node --test tests/storage-object-paths.test.mjs
+      - name: Test server-authoritative company storage path context
+        run: node --test tests/company-storage-context.test.mjs
+      - name: Enforce legacy Storage upload cutover gate
+        run: node --test tests/frontend-storage-cutover-gate.test.mjs
+      - name: Test global identity and membership contracts
+        run: node --test tests/identity-contract.test.mjs
+      - name: Test multi-company context and permission resolution
+        run: node --test tests/company-context.test.mjs
+      - name: Test server-authoritative company session adapter
+        run: node --test tests/company-session.test.mjs
+      - name: Test in-memory company session controller lifecycle
+        run: node --test tests/company-session-controller.test.mjs
+      - name: Test Supabase Auth to company session runtime
+        run: node --test tests/company-session-runtime.test.mjs
+      - name: Test fail-closed company dashboard entry gate
+        run: node --test tests/company-dashboard-gate.test.mjs
+      - name: Test localized company selection view model
+        run: node --test tests/company-selection-view-model.test.mjs
+      - name: Test authenticated multi-company selection flow
+        run: node --test tests/company-selection-runtime.test.mjs
+      - name: Test global identity and selected-company employee projection
+        run: node --test tests/company-employee-projection.test.mjs
+      - name: Verify legacy employee-code cutover inventory
+        run: node --test tests/employee-code-inventory.test.mjs
+      - name: Verify self-service global profile privacy settings
+        run: node --test tests/validate-profile-privacy-settings.test.mjs
+      - name: Test private profile post handler
+        run: node --test tests/profile-text-posts-foundation.test.mjs tests/profile-text-posts-handler.test.mjs tests/profile-text-posts-view.test.mjs
+      - name: Verify authenticated global profile avatar updates
+        run: node --test tests/validate-employee-avatar-update.test.mjs
+      - name: Verify authenticated global block management endpoint
+        run: node --test tests/validate-user-block.test.mjs
+      - name: Verify global connection request endpoint
+        run: node --test tests/validate-connection-request.test.mjs
+      - name: Verify privacy-filtered connection inbox endpoint
+        run: node --test tests/validate-connection-inbox.test.mjs
+      - name: Test bounded request body reader
+        run: node --test tests/read-limited-request-body.test.mjs
+      - name: Verify bounded JSON contracts across tenant Edge Functions
+        run: node --test tests/tenant-edge-bounded-json-endpoints.test.mjs
+      - name: Verify privacy-first global user discovery endpoint
+        run: node --test tests/validate-global-user-discovery.test.mjs
+      - name: Verify employee-owned company directory consent endpoint
+        run: node --test tests/validate-employee-directory-consent.test.mjs
+      - name: Verify authenticated company employee directory endpoint
+        run: node --test tests/validate-company-directory-edge.test.mjs
+      - name: Test safe same-company employee directory projection
+        run: node --test tests/company-directory.test.mjs
+      - name: Test opt-in legacy app company session bridge
+        run: node --test tests/legacy-app-company-session.test.mjs
+      - name: Test gated company context provider facade
+        run: node --test tests/company-context-provider.test.mjs
+      - name: Test idempotent legacy company context bootstrap
+        run: node --test tests/legacy-company-context-bootstrap.test.mjs
+      - name: Test privacy-first discovery policy
+        run: node --test tests/discovery-policy.test.mjs
+      - name: Test connection and messaging policies
+        run: node --test tests/relationship-policy.test.mjs
+      - name: Test accepted-connection direct messaging authorization
+        run: node --test tests/connection-chat-policy.test.mjs
+      - name: Validate atomic connection and block mutation SQL draft
+        run: node --test tests/atomic-connection-mutations-draft.test.mjs
+      - name: Validate accepted-connection messaging SQL draft
+        run: node --test tests/connection-messaging-draft.test.mjs
+      - name: Validate accepted-connection message endpoint
+        run: node --test tests/validate-connection-message.test.mjs
+      - name: Validate accepted-connection conversation read endpoint
+        run: node --test tests/validate-connection-conversation.test.mjs
+      - name: Test browser connection messaging client
+        run: node --test tests/connection-messaging-client.test.mjs
+      - name: Test connection conversation controller
+        run: node --test tests/connection-conversation-controller.test.mjs
+      - name: Test connection conversation DOM view
+        run: node --test tests/connection-conversation-view.test.mjs
+      - name: Test enhanced connection conversation DOM view
+        run: node --test tests/connection-conversation-dom-view.test.mjs
+      - name: Test accepted connection conversation runtime
+        run: node --test tests/accepted-connection-conversation.test.mjs
+      - name: Test global user discovery browser client
+        run: node --test tests/global-user-discovery-client.test.mjs
+      - name: Test global user discovery browser view
+        run: node --test tests/global-user-discovery-view.test.mjs
+      - name: Test global connection lifecycle client
+        run: node --test tests/global-connection-client.test.mjs
+      - name: Test global connection inbox and accepted contacts view
+        run: node --test tests/global-connection-inbox-view.test.mjs
+      - name: Test opt-in global social runtime composition
+        run: node --test tests/global-social-runtime.test.mjs
+      - name: Test opt-in legacy app social bridge integration
+        run: node --test tests/legacy-global-social-bridge.test.mjs
+      - name: Validate platform oversight authorization endpoint
+        run: node --test tests/platform-oversight-edge.test.mjs
+      - name: Test platform safety policies
+        run: node --test tests/safety-policy.test.mjs
+      - name: Test private-first achievement publication
+        run: node --test tests/achievement-policy.test.mjs
+      - name: Test profile visibility and directory consent
+        run: node --test tests/profile-visibility.test.mjs
+      - name: Validate tenant username update cutover gate
+        run: node --test tests/validate-employee-account-update.test.mjs
+      - name: Test tenant-scoped operational profile access
+        run: node --test tests/profile-access-policy.test.mjs
+      - name: Test tenant-safe privileged RPC boundaries
+        run: node --test tests/rpc-tenant-policy.test.mjs
       - uses: denoland/setup-deno@v2
         with:
           deno-version: v2.x
-      - name: Type-check Supabase Edge Functions
+      - name: Test server-side tenant authorization contracts
+        run: deno test tests/tenant-auth-edge.test.ts
+      - name: Test bounded profile post PNG normalization
+        run: deno test tests/profile-post-png-edge.test.ts
+      - name: Type-check _shared/tenant-auth Edge Function
+        run: deno check supabase/functions/_shared/tenant-auth.ts
+      - name: Type-check personal identity Edge Function
+        run: deno check supabase/functions/personal-identity/index.ts
+      - name: Verify signup, CV and invitation SQL integration
+        run: deno test --allow-read tests/personal-signup-provision-sql.test.ts
+      - name: Typecheck personal CV endpoint
+        run: deno check supabase/functions/personal-cv/index.ts
+      - name: Verify personal identity with the SDK on loopback
+        run: deno test --allow-env --allow-net=127.0.0.1 tests/personal-identity-loopback.test.ts
+      - name: Type-check company-context Edge Function
+        run: deno check supabase/functions/company-context/index.ts
+      - name: Type-check platform-oversight Edge Function
+        run: deno check supabase/functions/platform-oversight/index.ts
+      - name: Type-check company-team-manage Edge Function
+        run: deno check supabase/functions/company-team-manage/index.ts
+      - name: Type-check company-invitations Edge Function
+        run: deno check supabase/functions/company-invitations/index.ts
+      - name: Type-check company-employee-directory Edge Function
+        run: deno check supabase/functions/company-employee-directory/index.ts
+      - name: Type-check company-member-admin-directory Edge Function
+        run: deno check supabase/functions/company-member-admin-directory/index.ts
+      - name: Type-check company-member-leave-settings Edge Function
+        run: deno check supabase/functions/company-member-leave-settings/index.ts
+      - name: Type-check employee-account-update Edge Function
+        run: deno check supabase/functions/employee-account-update/index.ts
+      - name: Type-check employee-directory-consent Edge Function
+        run: deno check supabase/functions/employee-directory-consent/index.ts
+      - name: Type-check global-user-discovery Edge Function
+        run: deno check supabase/functions/global-user-discovery/index.ts
+      - name: Type-check connection-request Edge Function
+        run: deno check supabase/functions/connection-request/index.ts
+      - name: Type-check connection-inbox Edge Function
+        run: deno check supabase/functions/connection-inbox/index.ts
+      - name: Type-check user-block Edge Function
+        run: deno check supabase/functions/user-block/index.ts
+      - name: Type-check connection-message Edge Function
+        run: deno check supabase/functions/connection-message/index.ts
+      - name: Type-check connection-conversation Edge Function
+        run: deno check supabase/functions/connection-conversation/index.ts
+      - name: Type-check profile-privacy-settings Edge Function
+        run: deno check supabase/functions/profile-privacy-settings/index.ts
+      - name: Type-check profile-text-posts Edge Function
+        run: deno check supabase/functions/profile-text-posts/index.ts
+      - name: Type-check profile post image reader Edge Function
+        run: deno check supabase/functions/profile-post-images/index.ts
+      - name: Type-check company employee ratings Edge Function
+        run: deno check supabase/functions/company-employee-ratings/index.ts
+      - name: Type-check employee leave request Edge Function
+        run: deno check supabase/functions/company-employee-leave-requests/index.ts
+      - name: Type-check company leave review Edge Function
+        run: deno check supabase/functions/company-leave-request-review/index.ts
+      - name: Type-check employee-login Edge Function
+        run: deno check supabase/functions/employee-login/index.ts
+      - name: Type-check admin-create-employee Edge Function
+        run: deno check supabase/functions/admin-create-employee/index.ts
+      - name: Type-check admin-update-company-member Edge Function
+        run: deno check supabase/functions/admin-update-company-member/index.ts
+      - name: Type-check admin-update-company-settings Edge Function
+        run: deno check supabase/functions/admin-update-company-settings/index.ts
+      - name: Type-check company-create Edge Function
+        run: deno check supabase/functions/company-create/index.ts
+      - name: Type-check admin-reset-employee-password Edge Function
+        run: deno check supabase/functions/admin-reset-employee-password/index.ts
+      - name: Type-check employee-account-update Edge Function
+        run: deno check supabase/functions/employee-account-update/index.ts
+      - name: Type-check employee-avatar-update Edge Function
+        run: deno check supabase/functions/employee-avatar-update/index.ts
+      - name: Type-check send-chat-push Edge Function
+        run: deno check supabase/functions/send-chat-push/index.ts
+      - name: Type-check push-dispatch Edge Function
+        run: deno check supabase/functions/push-dispatch/index.ts
+      - name: Type-check company-employment-terms Edge Function
+        run: deno check supabase/functions/company-employment-terms/index.ts
+      - name: Type-check employee-attendance Edge Function
+        run: deno check supabase/functions/employee-attendance/index.ts
+
+  local-sql-smoke:
+    name: Synthetic SQL fixtures (no Supabase project)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Run in-memory PostgreSQL fixtures
+        shell: bash
         run: |
-          deno check supabase/functions/employee-login/index.ts
-          deno check supabase/functions/admin-create-employee/index.ts
-          deno check supabase/functions/admin-reset-employee-password/index.ts
-          deno check supabase/functions/employee-account-update/index.ts
+          deps="$(mktemp -d)"
+          trap 'rm -rf "$deps"' EXIT
+          npm install --cache "$deps/npm-cache" --prefix "$deps" --ignore-scripts --no-audit --no-fund @electric-sql/pglite@0.3.15
+          TEAMHUB_PGLITE_MODULE="$deps/node_modules/@electric-sql/pglite/dist/index.js" \
+            node scripts/check-teamhub-sql-local.mjs
+          TEAMHUB_PGLITE_MODULE="$deps/node_modules/@electric-sql/pglite/dist/index.js" \
+            node --test tests/personal-cv-sql.test.mjs
+
+  personal-browser-integration:
+    if: github.ref == 'refs/heads/codex/personal-workspace-integration'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install isolated browser dependencies
+        run: |
+          npm install --no-save --no-package-lock playwright
+          npx playwright install --with-deps chromium
+      - name: Run personal account browser fixture
+        run: |
+          export TEAMHUB_CHROMIUM="$(node -e 'process.stdout.write(require("playwright").chromium.executablePath())')"
+          node tests/personal-account-browser.mjs
 
   production-smoke:
     if: github.ref == 'refs/heads/main'
@@ -49,7 +396,7 @@ jobs:
       - name: Wait for Cloudflare Pages deployment
         run: |
           for attempt in $(seq 1 18); do
-            if curl --fail --silent --show-error https://el-lithy-group.pages.dev/ -o /dev/null; then
+            if curl --fail --silent --show-error https://teamhub-pro.pages.dev/ -o /dev/null; then
               echo "Production site is responding."
               break
             fi

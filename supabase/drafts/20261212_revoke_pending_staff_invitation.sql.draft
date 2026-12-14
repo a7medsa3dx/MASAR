@@ -1,0 +1,62 @@
+-- DRAFT ONLY — no API role receives execution here.
+begin;
+create or replace function public.revoke_pending_staff_invitation(
+  p_actor_id uuid, p_company_id uuid, p_invitation_id uuid
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+begin
+  if p_actor_id is null or p_company_id is null or p_invitation_id is null then
+    raise exception using errcode = '22023', message = 'Invalid staff invitation request';
+  end if;
+
+  -- Match acceptance lock order: invitation before company, then membership.
+  -- These locks keep authorization and invite state valid until commit.
+  perform 1 from public.company_invitations i
+  where i.id = p_invitation_id and i.company_id = p_company_id
+    and i.invited_role = 'member' and i.team_id is null
+    and i.status = 'pending' and i.expires_at > pg_catalog.clock_timestamp()
+  for update;
+  if not found then
+    raise exception using errcode = 'P0002', message = 'Staff invitation is no longer available';
+  end if;
+
+  perform 1 from public.companies c
+  where c.id = p_company_id and c.status = 'active'
+  for share;
+  if not found then
+    raise exception using errcode = '42501', message = 'Active workspace required';
+  end if;
+  perform 1 from public.profiles p
+  where p.id = p_actor_id and p.active is true and p.account_status = 'active'
+  for share;
+  if not found then
+    raise exception using errcode = '42501', message = 'Active account required';
+  end if;
+  perform 1 from public.company_memberships m
+  where m.company_id = p_company_id and m.user_id = p_actor_id
+    and m.status = 'active' and m.role in ('owner','admin')
+  for share;
+  if not found then
+    raise exception using errcode = '42501', message = 'Active workspace manager required';
+  end if;
+
+  update public.company_invitations i
+  set status = 'revoked', updated_at = pg_catalog.clock_timestamp()
+  where i.id = p_invitation_id and i.company_id = p_company_id
+    and i.invited_role = 'member' and i.team_id is null
+    and i.status = 'pending' and i.expires_at > pg_catalog.clock_timestamp();
+  if not found then
+    raise exception using errcode = 'P0002', message = 'Staff invitation is no longer available';
+  end if;
+
+  return pg_catalog.jsonb_build_object('company_id',p_company_id,'actor_user_id',p_actor_id,
+    'invitation_id',p_invitation_id,'status','revoked');
+end;
+$function$;
+revoke all on function public.revoke_pending_staff_invitation(uuid,uuid,uuid)
+  from public, anon, authenticated, service_role;
+commit;

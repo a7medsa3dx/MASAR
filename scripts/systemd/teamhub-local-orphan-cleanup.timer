@@ -1,0 +1,10 @@
+[Unit]
+Description=Schedule local TeamHub fixture orphan cleanup
+
+[Timer]
+OnBootSec=15min
+OnUnitInactiveSec=30min
+RandomizedDelaySec=2min
+
+[Install]
+WantedBy=timers.target

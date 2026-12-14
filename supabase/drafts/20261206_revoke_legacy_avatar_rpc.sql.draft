@@ -1,0 +1,12 @@
+-- DRAFT ONLY — APPLY ONLY AFTER the new frontend and employee-avatar-update
+-- Edge Function have been deployed and smoke-tested.
+-- The legacy RPC is SECURITY DEFINER in the exposed public schema and currently
+-- has EXECUTE granted to anon and authenticated.
+begin;
+
+revoke execute on function public.set_my_avatar_url(text) from public, anon, authenticated;
+
+-- Keep service_role only for controlled administrative compatibility if needed.
+grant execute on function public.set_my_avatar_url(text) to service_role;
+
+commit;

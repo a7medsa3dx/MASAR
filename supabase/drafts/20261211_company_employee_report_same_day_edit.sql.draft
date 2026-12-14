@@ -1,0 +1,155 @@
+-- DRAFT ONLY — NOT APPLIED. Same Cairo-day edit of counts/notes only.
+-- Existing triggers remain in place. Verify deadline and trigger parity in
+-- isolated staging before broadening eligibility or granting the adapter.
+begin;
+
+alter table public.daily_reports
+  add column if not exists tenant_edit_revision bigint not null default 0;
+
+create or replace function private.track_company_daily_report_revision()
+returns trigger
+language plpgsql
+set search_path = ''
+as $fn$
+begin
+  new.tenant_edit_revision:=old.tenant_edit_revision+1;
+  return new;
+end;
+$fn$;
+revoke all on function private.track_company_daily_report_revision() from public, anon, authenticated, service_role;
+drop trigger if exists track_company_daily_report_revision on public.daily_reports;
+create trigger track_company_daily_report_revision before update on public.daily_reports
+for each row execute function private.track_company_daily_report_revision();
+
+create or replace function public.update_employee_daily_report_same_day(
+  p_actor uuid,p_company uuid,p_report uuid,p_day date,p_campaign uuid,p_revision bigint,
+  p_total integer,p_interested integer,p_no_reply integer,p_not_interested integer,p_notes text
+)
+returns table(report_id uuid,company_id uuid,report_date date,campaign_id uuid,revision bigint)
+language plpgsql
+security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_now timestamptz:=pg_catalog.statement_timestamp();
+  v_today date:=(v_now at time zone 'Africa/Cairo')::date;
+  v_row public.daily_reports%rowtype;
+  v_notes text:=nullif(pg_catalog.regexp_replace(p_notes,'^[[:space:]]+|[[:space:]]+$','','g'),'');
+  v_revision bigint;
+  v_linked bigint;
+begin
+  if p_actor is null or p_company is null or p_report is null or p_campaign is null
+    or p_day is distinct from v_today or p_revision is null or p_revision<0 then
+    raise exception using errcode='22023',message='Refresh the current Cairo-day report';
+  end if;
+  if p_total is null or p_total<=0 or p_interested is null or p_interested<0 or p_no_reply is null or p_no_reply<0
+    or p_not_interested is null or p_not_interested<0 or pg_catalog.char_length(p_notes)>4000 then
+    raise exception using errcode='22023',message='Invalid report counts or notes';
+  end if;
+  perform 1 from public.company_memberships m join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company and m.user_id=p_actor and m.role='member' and m.status='active'
+      and c.status='active' and p.active is true and p.account_status='active'
+    for share of c,m,p;
+  if not found or public.get_company_employee_task_setting(p_company,p_actor,'daily_reports_required',v_today,'true'::jsonb)
+    is distinct from 'true'::jsonb then
+    raise exception using errcode='42501',message='Report edit unavailable';
+  end if;
+  if exists(select 1 from public.daily_report_exemptions e
+    where e.company_id=p_company and e.employee_id=p_actor and e.report_date=p_day)
+    or exists(select 1 from public.daily_report_deferrals d
+    where d.company_id=p_company and d.employee_id=p_actor and d.report_date=p_day
+      and (d.deadline_at is null or d.deadline_at<=v_now)) then
+    raise exception using errcode='PT409',message='Report edit not within the supported deadline';
+  end if;
+
+  select r.* into v_row from public.daily_reports r
+    where r.company_id=p_company and r.employee_id=p_actor and r.id=p_report and r.report_date=p_day
+      and r.campaign_id=p_campaign for update;
+  if not found then raise exception using errcode='42501',message='Report edit unavailable'; end if;
+  if v_row.tenant_edit_revision<>p_revision then
+    raise exception using errcode='PT409',message='Report changed; refresh before editing';
+  end if;
+  if v_row.with_them is null or v_row.with_them<0
+    or p_interested::bigint+p_no_reply+p_not_interested+v_row.with_them<>p_total then
+    raise exception using errcode='22023',message='Preserve the linked customer count';
+  end if;
+
+  -- Verify exact links rather than guessing from a nearby date or user ID.
+  -- Do not edit contact details, app amounts or the report's linked count.
+  select count(*) into v_linked from (
+    select c.id from public.employee_customers c
+    where c.company_id=p_company and c.employee_id=p_actor and c.source_report_id=p_report
+      and c.report_date=p_day and c.campaign_id=p_campaign and c.source_kind='daily_report'
+    for share
+  ) rows;
+  if v_linked<>v_row.with_them then
+    raise exception using errcode='PT409',message='Linked customers need separate review';
+  end if;
+
+  if (v_row.total_messages,v_row.interested,v_row.no_reply,v_row.not_interested,v_row.notes)
+    is not distinct from (p_total,p_interested,p_no_reply,p_not_interested,v_notes) then
+    return query select p_report,p_company,p_day,p_campaign,v_row.tenant_edit_revision;
+    return;
+  end if;
+
+  update public.daily_reports r set total_messages=p_total,interested=p_interested,no_reply=p_no_reply,
+    not_interested=p_not_interested,notes=v_notes
+    where r.company_id=p_company and r.employee_id=p_actor and r.id=p_report and r.report_date=p_day
+      and r.campaign_id=p_campaign and r.tenant_edit_revision=p_revision
+    returning r.tenant_edit_revision into v_revision;
+  if not found or v_revision<=p_revision then
+    raise exception using errcode='PT409',message='Report edit could not be verified';
+  end if;
+  return query select p_report,p_company,p_day,p_campaign,v_revision;
+end;
+$fn$;
+revoke all on function public.update_employee_daily_report_same_day(uuid,uuid,uuid,date,uuid,bigint,integer,integer,integer,integer,text)
+  from public, anon, authenticated, service_role;
+-- Minimal projection for the elected company/date. Do not expose customer
+-- identities, manager notes, authorization settings or the global roster.
+create or replace function public.get_employee_daily_report_same_day_edit(
+  p_actor uuid,p_company uuid,p_day date
+)
+returns table(report_id uuid,company_id uuid,report_date date,campaign_id uuid,revision text,
+  total_messages integer,interested integer,no_reply integer,not_interested integer,with_them integer,notes text)
+language plpgsql stable security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_now timestamptz:=pg_catalog.statement_timestamp();
+  v_today date:=(v_now at time zone 'Africa/Cairo')::date;
+begin
+  if p_actor is null or p_company is null or p_day is distinct from v_today then
+    raise exception using errcode='22023',message='Refresh the current Cairo-day report';
+  end if;
+  if not exists(select 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company and m.user_id=p_actor and m.role='member' and m.status='active'
+      and c.status='active' and p.active is true and p.account_status='active')
+    or public.get_company_employee_task_setting(p_company,p_actor,'daily_reports_required',v_today,'true'::jsonb)
+      is distinct from 'true'::jsonb then
+    raise exception using errcode='42501',message='Report edit unavailable';
+  end if;
+  if exists(select 1 from public.daily_report_exemptions e
+    where e.company_id=p_company and e.employee_id=p_actor and e.report_date=p_day)
+    or exists(select 1 from public.daily_report_deferrals d
+    where d.company_id=p_company and d.employee_id=p_actor and d.report_date=p_day
+      and (d.deadline_at is null or d.deadline_at<=v_now)) then
+    raise exception using errcode='PT409',message='Report edit not within the supported deadline';
+  end if;
+  return query
+    select r.id,r.company_id,r.report_date,r.campaign_id,r.tenant_edit_revision::text,
+      r.total_messages,r.interested,r.no_reply,r.not_interested,r.with_them,r.notes
+    from public.daily_reports r where r.company_id=p_company and r.employee_id=p_actor and r.report_date=p_day
+      and r.campaign_id is not null and r.tenant_edit_revision>=0
+      and r.with_them=(select count(*) from public.employee_customers c
+        where c.company_id=r.company_id and c.employee_id=r.employee_id and c.source_report_id=r.id
+          and c.report_date=r.report_date and c.campaign_id=r.campaign_id and c.source_kind='daily_report');
+end;
+$fn$;
+revoke all on function public.get_employee_daily_report_same_day_edit(uuid,uuid,date)
+  from public, anon, authenticated, service_role;
+commit;

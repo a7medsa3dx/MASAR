@@ -1,0 +1,98 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Private, exact-company ratings; no permission to publish or update.
+begin;
+
+create table if not exists private.company_employee_ratings (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null,
+  reviewer_id uuid not null,
+  employee_id uuid not null,
+  request_id uuid not null,
+  score integer not null check (score between 1 and 5),
+  feedback text check (char_length(feedback)<=1000),
+  created_at timestamptz not null default now(),
+  check (reviewer_id<>employee_id),
+  constraint company_employee_ratings_request_key unique (company_id,reviewer_id,request_id),
+  foreign key (company_id,reviewer_id) references public.company_memberships(company_id,user_id),
+  foreign key (company_id,employee_id) references public.company_memberships(company_id,user_id)
+);
+create index if not exists company_employee_ratings_employee_idx
+  on private.company_employee_ratings(company_id,employee_id,created_at desc,id desc);
+create index if not exists company_employee_ratings_reviewer_idx
+  on private.company_employee_ratings(company_id,reviewer_id,created_at desc,id desc);
+alter table private.company_employee_ratings enable row level security;
+revoke all on private.company_employee_ratings from public,anon,authenticated,service_role;
+
+create or replace function public.create_company_private_employee_rating(
+  p_actor_id uuid,p_company_id uuid,p_employee_id uuid,p_request_id uuid,p_score integer,p_feedback text
+)
+returns table(id uuid,company_id uuid,employee_id uuid,score integer,feedback text,created_at timestamptz)
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_active integer;
+  v_rating private.company_employee_ratings%rowtype;
+  v_feedback text:=nullif(pg_catalog.regexp_replace(p_feedback,'^[[:space:]]+|[[:space:]]+$','','g'),'');
+begin
+  if p_actor_id is null or p_company_id is null or p_employee_id is null or p_request_id is null
+    or p_actor_id=p_employee_id or p_score is null or p_score not between 1 and 5
+    or pg_catalog.char_length(p_feedback)>1000 then
+    raise exception using errcode='22023',message='Invalid employee rating request';
+  end if;
+  perform 1 from public.companies c where c.id=p_company_id and c.status='active' for share;
+  if not found then raise exception using errcode='42501',message='Employee rating not allowed'; end if;
+  perform 1 from public.company_memberships m join public.profiles p on p.id=m.user_id
+  where m.company_id=p_company_id and m.status='active'
+    and p.active is true and p.account_status='active'
+    and ((m.user_id=p_actor_id and m.role in ('owner','admin','manager'))
+      or (m.user_id=p_employee_id and m.role='member'))
+  order by m.user_id for share of m,p;
+  get diagnostics v_active=row_count;
+  if v_active<>2 then raise exception using errcode='42501',message='Employee rating not allowed'; end if;
+
+  insert into private.company_employee_ratings as r(company_id,reviewer_id,employee_id,request_id,score,feedback)
+    values(p_company_id,p_actor_id,p_employee_id,p_request_id,p_score,v_feedback)
+    on conflict on constraint company_employee_ratings_request_key do nothing;
+  select r.* into v_rating from private.company_employee_ratings r
+    where r.company_id=p_company_id and r.reviewer_id=p_actor_id and r.request_id=p_request_id;
+  if not found or v_rating.employee_id<>p_employee_id or v_rating.score<>p_score
+    or v_rating.feedback is distinct from v_feedback then
+    raise exception using errcode='PT409',message='Rating request already used';
+  end if;
+  return query select v_rating.id,v_rating.company_id,v_rating.employee_id,v_rating.score,v_rating.feedback,v_rating.created_at;
+end;
+$fn$;
+
+create or replace function public.list_company_private_employee_ratings(p_actor_id uuid,p_company_id uuid,p_page integer)
+returns table(id uuid,company_id uuid,employee_id uuid,score integer,feedback text,created_at timestamptz,relationship text)
+language plpgsql stable security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_role text;
+begin
+  if p_actor_id is null or p_company_id is null or p_page is null or p_page<0 or p_page>99 then
+    raise exception using errcode='22023',message='Invalid rating page';
+  end if;
+  select m.role into v_role from public.company_memberships m
+    join public.companies c on c.id=m.company_id and c.status='active'
+    join public.profiles p on p.id=m.user_id and p.active is true and p.account_status='active'
+    where m.company_id=p_company_id and m.user_id=p_actor_id and m.status='active';
+  if v_role is null then raise exception using errcode='42501',message='Employee ratings not available'; end if;
+  return query select r.id,r.company_id,r.employee_id,r.score,r.feedback,r.created_at,
+    (case when r.employee_id=p_actor_id then 'received' else 'written' end)::text
+    from private.company_employee_ratings r
+    where r.company_id=p_company_id and (r.employee_id=p_actor_id or
+      (r.reviewer_id=p_actor_id and v_role in ('owner','admin','manager')))
+    order by r.created_at desc,r.id desc limit 21 offset (p_page*20);
+end;
+$fn$;
+
+revoke all on function public.create_company_private_employee_rating(uuid,uuid,uuid,uuid,integer,text) from public,anon,authenticated,service_role;
+revoke all on function public.list_company_private_employee_ratings(uuid,uuid,integer) from public,anon,authenticated,service_role;
+grant execute on function public.create_company_private_employee_rating(uuid,uuid,uuid,uuid,integer,text) to service_role;
+grant execute on function public.list_company_private_employee_ratings(uuid,uuid,integer) to service_role;
+commit;

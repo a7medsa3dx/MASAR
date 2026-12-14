@@ -1,0 +1,145 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Phase 2e: enforce same-company parent/child and employee-membership links.
+-- Requires workspace foundation + operational company_id backfill drafts.
+-- Production catalog snapshot (2026-12-06): 90 relevant links:
+--   32 operational -> operational FKs
+--   56 operational -> profiles FKs
+--    2 operational -> auth.users FKs
+-- The 3 application_types links intentionally remain global catalog references.
+--
+-- Existing single-column/composite FKs remain in place. These additional composite
+-- FKs make company_id part of the relational invariant, so a user with memberships
+-- in multiple companies still cannot connect a child row from A to a parent in B.
+begin;
+
+do $tenant_links$
+declare
+  v_tables text[] := array[
+    'ad_campaigns','attendance','custom_fields','custom_records','custom_sections',
+    'customer_assignments','customer_identity_conflicts','customer_sale_executions',
+    'daily_report_customer_apps','daily_report_customers','daily_report_deferrals',
+    'daily_report_exemptions','daily_reports','employee_chat_messages',
+    'employee_chat_preferences','employee_chat_reactions','employee_customer_apps',
+    'employee_customers','employee_daily_notes','employee_days_off',
+    'employee_deduction_notifications','employee_deductions',
+    'employee_employment_acknowledgements','employee_employment_responses',
+    'employee_employment_terms','employee_leave_settings','employee_note_audience',
+    'employee_note_reactions','employee_note_replies','employee_push_subscriptions',
+    'employee_sale_requests','employee_smart_message_deliveries','employee_smart_messages',
+    'employee_task_settings','employee_task_settings_audit','employee_work_schedules',
+    'leave_requests','leaves','manager_alerts','master_customer_apps','master_customers',
+    'monthly_company_targets','monthly_employee_targets','sales_transactions',
+    'work_policy_acknowledgements','work_policy_articles','work_policy_proposals',
+    'work_policy_releases','work_policy_round_members','work_policy_vote_rounds',
+    'work_policy_votes','work_schedules'
+  ];
+  r record;
+  v_child_columns text;
+  v_parent_columns text;
+  v_membership_column text;
+  v_index_name text;
+  v_constraint_name text;
+  v_processed integer := 0;
+  v_expected integer := 90;
+begin
+  for r in
+    select
+      c.oid as constraint_oid,
+      c.conrelid as child_oid,
+      c.confrelid as parent_oid,
+      child.relname as child_table,
+      parent.relname as parent_table,
+      child_ns.nspname as child_schema,
+      parent_ns.nspname as parent_schema,
+      c.conname as original_constraint,
+      c.conkey,
+      c.confkey
+    from pg_constraint c
+    join pg_class child on child.oid = c.conrelid
+    join pg_namespace child_ns on child_ns.oid = child.relnamespace
+    join pg_class parent on parent.oid = c.confrelid
+    join pg_namespace parent_ns on parent_ns.oid = parent.relnamespace
+    where c.contype = 'f'
+      and child_ns.nspname = 'public'
+      and child.relname = any(v_tables)
+      and (
+        (parent_ns.nspname = 'public' and parent.relname = any(v_tables))
+        or (parent_ns.nspname = 'public' and parent.relname = 'profiles')
+        or (parent_ns.nspname = 'auth' and parent.relname = 'users')
+      )
+    order by child.relname, c.conname
+  loop
+    select string_agg(format('%I', a.attname), ', ' order by k.ord)
+      into v_child_columns
+    from unnest(r.conkey) with ordinality k(attnum, ord)
+    join pg_attribute a on a.attrelid = r.child_oid and a.attnum = k.attnum;
+
+    if r.parent_schema = 'public' and r.parent_table = 'profiles'
+       or r.parent_schema = 'auth' and r.parent_table = 'users' then
+      if array_length(r.conkey, 1) <> 1 then
+        raise exception 'Unsupported composite identity FK: %.%', r.child_table, r.original_constraint;
+      end if;
+
+      select a.attname into v_membership_column
+      from unnest(r.conkey) with ordinality k(attnum, ord)
+      join pg_attribute a on a.attrelid = r.child_oid and a.attnum = k.attnum
+      where k.ord = 1;
+
+      v_constraint_name := 'tenant_member_link_' ||
+        substr(md5(r.child_table || ':' || r.original_constraint), 1, 24);
+
+      if not exists (
+        select 1 from pg_constraint
+        where conrelid = r.child_oid and conname = v_constraint_name
+      ) then
+        execute format(
+          'alter table public.%I add constraint %I foreign key (company_id, %I) references public.company_memberships (company_id, user_id) not valid',
+          r.child_table, v_constraint_name, v_membership_column
+        );
+      end if;
+
+      execute format('alter table public.%I validate constraint %I',
+        r.child_table, v_constraint_name);
+    else
+      select string_agg(format('%I', a.attname), ', ' order by k.ord)
+        into v_parent_columns
+      from unnest(r.confkey) with ordinality k(attnum, ord)
+      join pg_attribute a on a.attrelid = r.parent_oid and a.attnum = k.attnum;
+
+      v_index_name := 'tenant_parent_key_' ||
+        substr(md5(r.parent_schema || '.' || r.parent_table || ':' || v_parent_columns), 1, 24);
+
+      execute format(
+        'create unique index if not exists %I on public.%I (company_id, %s)',
+        v_index_name, r.parent_table, v_parent_columns
+      );
+
+      v_constraint_name := 'tenant_parent_link_' ||
+        substr(md5(r.child_table || ':' || r.original_constraint), 1, 24);
+
+      if not exists (
+        select 1 from pg_constraint
+        where conrelid = r.child_oid and conname = v_constraint_name
+      ) then
+        execute format(
+          'alter table public.%I add constraint %I foreign key (company_id, %s) references public.%I (company_id, %s) not valid',
+          r.child_table, v_constraint_name, v_child_columns,
+          r.parent_table, v_parent_columns
+        );
+      end if;
+
+      execute format('alter table public.%I validate constraint %I',
+        r.child_table, v_constraint_name);
+    end if;
+
+    v_processed := v_processed + 1;
+  end loop;
+
+  if v_processed <> v_expected then
+    raise exception 'Tenant FK inventory changed: expected % links, found %. Re-run the read-only FK inventory and revise this draft.',
+      v_expected, v_processed;
+  end if;
+end
+$tenant_links$;
+
+commit;

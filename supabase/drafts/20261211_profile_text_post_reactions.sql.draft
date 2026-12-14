@@ -1,0 +1,93 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Depends on the text post foundation and global profile/block privacy.
+begin;
+
+create table if not exists private.profile_text_post_reactions (
+  post_id uuid not null references public.profile_text_posts(id) on delete cascade,
+  reactor_id uuid not null references public.profiles(id) on delete cascade,
+  reaction text not null check (reaction in ('like','love','angry','clap')),
+  primary key (post_id,reactor_id)
+);
+create index if not exists profile_text_post_reactions_reactor_idx
+  on private.profile_text_post_reactions(reactor_id);
+alter table private.profile_text_post_reactions enable row level security;
+revoke all on private.profile_text_post_reactions from public, anon, authenticated, service_role;
+
+-- A trusted Edge function supplies the actor from the verified session. Both
+-- modes return only the four aggregate counts and the actor's own selection.
+create or replace function public.profile_text_post_reaction(
+  p_actor_id uuid,p_post_id uuid,p_action text,p_reaction text
+)
+returns jsonb
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $function$
+declare
+  v_author uuid;
+  v_profiles integer;
+  v_counts jsonb;
+  v_mine text;
+begin
+  if p_actor_id is null or p_post_id is null or p_action is null
+     or p_action not in ('summary','set')
+     or (p_action='summary' and p_reaction is not null)
+     or (p_reaction is not null and p_reaction not in ('like','love','angry','clap')) then
+    raise exception using errcode='22023',message='Invalid reaction request';
+  end if;
+
+  select p.author_id into v_author from public.profile_text_posts p
+  where p.id=p_post_id and p.visibility='public' and p.removed_at is null;
+
+  -- Match publication's order: profiles first, then the post. A share lock
+  -- permits independent readers/reactors but protects against an unpublish.
+  perform 1 from public.profiles p
+  where p.id in (p_actor_id,v_author) and p.active is true and p.account_status='active'
+    and (p.id<>v_author or (p.discoverable is true and p.profile_visibility='public'))
+  order by p.id for share;
+  get diagnostics v_profiles = row_count;
+  if v_author is null or v_profiles<>(case when v_author=p_actor_id then 1 else 2 end) then
+    raise exception using errcode='42501',message='Public post unavailable';
+  end if;
+  perform 1 from public.profile_text_posts p
+  where p.id=p_post_id and p.author_id=v_author and p.visibility='public' and p.removed_at is null for share;
+  if not found or exists (
+    select 1 from public.user_blocks b
+    where (b.blocker_id=p_actor_id and b.blocked_id=v_author)
+       or (b.blocker_id=v_author and b.blocked_id=p_actor_id)
+  ) then
+    raise exception using errcode='42501',message='Public post unavailable';
+  end if;
+
+  if p_action='set' then
+    if p_reaction is null then
+      delete from private.profile_text_post_reactions r where r.post_id=p_post_id and r.reactor_id=p_actor_id;
+    else
+      insert into private.profile_text_post_reactions(post_id,reactor_id,reaction)
+      values (p_post_id,p_actor_id,p_reaction)
+      on conflict (post_id,reactor_id) do update set reaction=excluded.reaction;
+    end if;
+  end if;
+
+  select jsonb_build_object(
+      'like',count(*) filter (where r.reaction='like'),
+      'love',count(*) filter (where r.reaction='love'),
+      'angry',count(*) filter (where r.reaction='angry'),
+      'clap',count(*) filter (where r.reaction='clap')
+    ),max(r.reaction) filter (where r.reactor_id=p_actor_id)
+    into v_counts,v_mine
+  from private.profile_text_post_reactions r
+  join public.profiles p on p.id=r.reactor_id and p.active is true and p.account_status='active'
+  where r.post_id=p_post_id
+    and not exists (
+      select 1 from public.user_blocks b
+      where (b.blocker_id=r.reactor_id and b.blocked_id in (p_actor_id,v_author))
+         or (b.blocked_id=r.reactor_id and b.blocker_id in (p_actor_id,v_author))
+    );
+  return jsonb_build_object('post_id',p_post_id,'counts',v_counts,'my_reaction',v_mine);
+end;
+$function$;
+
+revoke all on function public.profile_text_post_reaction(uuid,uuid,text,text) from public, anon, authenticated, service_role;
+grant execute on function public.profile_text_post_reaction(uuid,uuid,text,text) to service_role;
+commit;

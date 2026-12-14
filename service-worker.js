@@ -1,5 +1,5 @@
 
-const CACHE_NAME = "teamhub-v12";
+const CACHE_NAME = "teamhub-v14";
 
 const FILES_TO_CACHE = [
   "/",
@@ -42,6 +42,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
 
   if (url.origin !== self.location.origin) return;
+  // An invitation URL contains a short-lived token. Never cache that navigation.
+  if (url.pathname === "/invite" || url.pathname === "/invite/" || url.pathname === "/platform-registry") return;
 
   event.respondWith(
     fetch(event.request, { cache: "no-store" })

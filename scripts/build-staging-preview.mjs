@@ -1,0 +1,156 @@
+import {copyFile,lstat,mkdir,readFile,readdir,realpath,rm,writeFile} from "node:fs/promises";
+import {basename,dirname,join,resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+
+const ROOT=fileURLToPath(new URL("../",import.meta.url));
+const LIVE_REF="xksqddhhnrpmutkxjjaj";
+const LOOPBACK=/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/;
+const STAGING_APP=/^https:\/\/(?:[a-z0-9-]+-)?(?:staging|stage|qa|preview)(?:-[a-z0-9-]+)?\.pages\.dev$/;
+const HOSTED_BACKEND=/^https:\/\/([a-z]{20})\.supabase\.co$/;
+const SDK_TAG='<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>';
+const TITLE=/<title>[^<]*<\/title>/i;
+const URL_LINE=/^([ \t]*)const SUPABASE_URL = "(https:\/\/[a-z]+\.supabase\.co)";[ \t]*$/gm;
+const KEY_LINE=/^([ \t]*)const SUPABASE_KEY = "(sb_publishable_[A-Za-z0-9_-]+)";[ \t]*$/gm;
+const WORKER_SCRIPT=/<script>\s*if \("serviceWorker" in navigator\) \{(?:(?!<\/script>)[\s\S])*?navigator\.serviceWorker\.register\("\/service-worker\.js",(?:(?!<\/script>)[\s\S])*?<\/script>/g;
+const MANIFEST=/<link rel="manifest" href="\/manifest\.json">/g;
+const ASSETS=["apple-touch-icon.png","favicon-16.png","favicon-32.png","favicon-48.png","favicon.ico",
+  "teamhub-icon-192.png","teamhub-icon-512.png","teamhub-icon-maskable-192.png","teamhub-icon-maskable-512.png",
+  "teamhub-logo.png","teamhub-og.png"];
+
+function requireOrigin(value,kind){
+  if(typeof value!=="string")throw new Error("Missing explicit "+kind+" origin");
+  let parsed;
+  try{parsed=new URL(value);}catch{throw new Error("Invalid "+kind+" origin");}
+  if(parsed.origin!==value||parsed.pathname!=="/"||parsed.search||parsed.hash||parsed.username||parsed.password){
+    throw new Error("Expected a canonical "+kind+" origin without a path");
+  }
+  return value;
+}
+export function validateStagingConfig({appOrigin,backendOrigin,publishableKey,verifiedStagingRef}={}){
+  appOrigin=requireOrigin(appOrigin,"preview");
+  backendOrigin=requireOrigin(backendOrigin,"backend");
+  const local=LOOPBACK.test(appOrigin)&&LOOPBACK.test(backendOrigin);
+  const hostedRef=HOSTED_BACKEND.exec(backendOrigin)?.[1];
+  const hosted=STAGING_APP.test(appOrigin)&&hostedRef&&hostedRef===verifiedStagingRef;
+  if((!local&&!hosted)||appOrigin===backendOrigin||backendOrigin.includes(LIVE_REF)){
+    throw new Error("Use separate loopback fixture origins, or a named preview Pages app and an explicitly verified nonproduction Supabase ref");
+  }
+  if(typeof publishableKey!=="string"||!/^sb_publishable_[A-Za-z0-9_-]{20,100}$/.test(publishableKey)){
+    throw new Error("An explicit staging browser publishable key is required");
+  }
+  return {appOrigin,backendOrigin,publishableKey};
+}
+function unique(source,pattern,label){
+  const hits=[...source.matchAll(pattern)];
+  if(hits.length!==1)throw new Error("Expected exactly one "+label+"; update the preview builder");
+  return hits[0];
+}
+function verifyRuntime(source,{productionKey,backendOrigin},label){
+  if(source.toLowerCase().includes(LIVE_REF)||source.includes(productionKey)){
+    throw new Error("Production backend material remains in "+label);
+  }
+  const authOrigin=backendOrigin.replace(/^http/,"ws");
+  for(const match of source.matchAll(/(?:https|wss):\/\/[a-z0-9.-]+\.supabase\.co\b/gi)){
+    if(match[0]!==backendOrigin&&match[0]!==authOrigin)throw new Error("Unexpected Supabase origin in "+label);
+  }
+}
+export function rewriteStagingEntry(source,rawConfig){
+  const {appOrigin,backendOrigin,publishableKey}=validateStagingConfig(rawConfig);
+  const live=unique(source,URL_LINE,"browser backend literal");
+  const key=unique(source,KEY_LINE,"browser publishable key literal");
+  if(live[2]!==("https://"+LIVE_REF+".supabase.co")||publishableKey===key[2]){
+    throw new Error("Live configuration changed or live browser key was supplied");
+  }
+  unique(source,WORKER_SCRIPT,"service worker registration script");
+  unique(source,MANIFEST,"web app manifest link");
+  const head=unique(source,/<head>/gi,"head element");
+  const body=unique(source,/<body(?:\s+[^>]+)?>/gi,"body element");
+  const sdk=source.split(SDK_TAG);
+  if(sdk.length!==2||!TITLE.test(source))throw new Error("Expected staging entry point anchors");
+  const browserPolicy="connect-src "+backendOrigin+" "+backendOrigin.replace(/^http/,"ws")+
+    "; worker-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'";
+  const config={productionKey:key[2],backendOrigin};
+  const html=source
+    .replace(head[0],()=>head[0]+'\n<meta http-equiv="Content-Security-Policy" content="'+browserPolicy+'">')
+    .replace(body[0],()=>body[0]+'\n<div role="note" style="position:fixed;right:0;bottom:0;z-index:2147483647;background:#134e4a;color:white;padding:4px 10px;pointer-events:none">STAGING / نسخة اختبار</div>')
+    .replace(TITLE,"<title>TEAMHUB | Isolated preview</title>")
+    .replace(URL_LINE,(_,indent)=>indent+`if (location.origin !== ${JSON.stringify(appOrigin)} || navigator.serviceWorker?.controller) {
+      document.body.textContent = "Isolated TEAMHUB preview blocked: wrong origin or existing service worker.";
+      throw new Error("Isolated TEAMHUB preview blocked.");
+    }
+    const SUPABASE_URL = ${JSON.stringify(backendOrigin)};`)
+    .replace(KEY_LINE,(_,indent)=>indent+`const SUPABASE_KEY = ${JSON.stringify(publishableKey)};`)
+    .replace(WORKER_SCRIPT,"")
+    .replace(MANIFEST,"");
+  verifyRuntime(html,config,"index.html");
+  return {html,config};
+}
+
+export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupEnabled=false,workspaces=false,...config}={}){
+  if(typeof outDir!=="string"||!outDir)throw new Error("An explicit new output directory is required");
+  const source=await realpath(sourceDir);
+  const target=resolve(outDir);
+  const parent=await realpath(dirname(target));
+  if(parent===source||parent.startsWith(source+"/"))throw new Error("Build outside the source checkout");
+  const dest=join(parent,basename(target));
+  const {html,config:checks}=rewriteStagingEntry(await readFile(join(source,"index.html"),"utf8"),config);
+  let personal=null, personalIndex=html;
+  if(personalSignupEnabled===true){
+    const {appOrigin,backendOrigin,publishableKey}=validateStagingConfig(config);
+    const personalSource=await readFile(join(source,"personal.html"),"utf8");
+    const configAnchor=/(<script id="personal-account-config" type="application\/json">)null(<\/script>)/g;
+    const policyAnchor=/connect-src 'none'/g;
+    unique(personalSource,configAnchor,"personal preview configuration");
+    unique(personalSource,policyAnchor,"personal preview connection policy");
+    const personalConfig={enabled:true,...(workspaces===true?{workspaces:true}:{}),appOrigin,backendOrigin,publishableKey};
+    personal=personalSource.replace(configAnchor,(_match,open,close)=>open+JSON.stringify(personalConfig)+close)
+      .replace(policyAnchor,"connect-src "+backendOrigin);
+    verifyRuntime(personal,checks,"personal.html");
+    const entryAnchor=/<main class="container">/g;
+    unique(html,entryAnchor,"personal preview navigation");
+    personalIndex=html.replace(entryAnchor,match=>match+
+      '\n<a href="/personal" class="btn sec">الحساب الشخصي / Personal account</a>');
+  }
+  const entries=await readdir(join(source,"platform"),{withFileTypes:true});
+  const modules=entries.filter(v=>v.isFile()&&/^[a-z0-9-]+\.mjs$/.test(v.name)).map(v=>v.name).sort();
+  if(!modules.includes("legacy-company-context-bootstrap.mjs")||entries.some(v=>v.isSymbolicLink()||v.isDirectory()||!modules.includes(v.name))){
+    throw new Error("Unexpected staging runtime module directory");
+  }
+  const runtime=await Promise.all(modules.map(async name=>{
+    const module=await readFile(join(source,"platform",name),"utf8");
+    verifyRuntime(module,checks,"platform/"+name);
+    return [name,module];
+  }));
+  for(const name of ASSETS)if(!(await lstat(join(source,name))).isFile())throw new Error("Missing preview asset "+name);
+  await mkdir(dest); // Exclusive: refuse existing directories instead of overwriting an artifact.
+  try{
+    await mkdir(join(dest,"platform"));
+    await Promise.all([
+      writeFile(join(dest,"index.html"),personalIndex),
+      writeFile(join(dest,"_headers"),"/*\n  Cache-Control: no-store\n  Referrer-Policy: no-referrer\n  X-Robots-Tag: noindex, nofollow\n"),
+      writeFile(join(dest,"_redirects"),"/invite /index.html 200\n/platform-registry /index.html 200\n"+
+        (personal===null?"":"/personal /personal.html 200\n/personal/confirm /personal.html 200\n")),
+      ...(personal===null?[]:[writeFile(join(dest,"personal.html"),personal)]),
+      ...runtime.map(([name,module])=>writeFile(join(dest,"platform",name),module)),
+      ...ASSETS.map(name=>copyFile(join(source,name),join(dest,name))),
+    ]);
+  }catch(error){
+    await rm(dest,{recursive:true,force:true});
+    throw error;
+  }
+  return dest;
+}
+if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  try{
+    if(process.argv.length!==3)throw new Error("Usage: node scripts/build-staging-preview.mjs <new-output-directory>");
+    const result=await buildStagingPreview({outDir:process.argv[2],appOrigin:process.env.TEAMHUB_PREVIEW_ORIGIN,
+      backendOrigin:process.env.TEAMHUB_STAGING_SUPABASE_ORIGIN,publishableKey:process.env.TEAMHUB_STAGING_SUPABASE_PUBLISHABLE_KEY,
+      verifiedStagingRef:process.env.TEAMHUB_VERIFIED_STAGING_SUPABASE_REF,
+      workspaces:process.env.TEAMHUB_WORKSPACE_CUSTOMIZATION==="true",
+      personalSignupEnabled:process.env.TEAMHUB_PERSONAL_SIGNUP_CV_ENABLED==="true"});
+    console.log("Isolated preview artifact: "+result);
+  }catch(error){
+    console.error("Preview build failed: "+error.message);
+    process.exitCode=1;
+  }
+}

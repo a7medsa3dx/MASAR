@@ -1,0 +1,17 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Read-only field types and display metadata; no options or record values.
+-- Requires same-company custom-table backfill and underlying SELECT/RLS.
+begin;
+
+create or replace view public.company_custom_department_fields
+with (security_invoker = true)
+as
+select f.company_id,f.section_id,f.id,f.label,f.field_type,f.required,
+  f.show_in_table,f.sort_order
+from public.custom_fields f
+join public.custom_sections s on s.company_id=f.company_id and s.id=f.section_id
+where private.has_company_role(s.company_id,array['owner','admin']::text[]);
+
+revoke all on public.company_custom_department_fields from public, anon, authenticated;
+grant select on public.company_custom_department_fields to authenticated;
+commit;

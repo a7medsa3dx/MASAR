@@ -1,0 +1,118 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Requires workspace role helpers and the company-scoped report-control constraints.
+-- Keep legacy direct writers unchanged until their separate cutover. The RPC
+-- stays behind disabled application switches until isolated Staging passes.
+begin;
+
+-- A stored revision changes on every write, including legacy updates and recreates.
+-- Never allow a stale review (even if the old deadline was restored) to cancel a new revision.
+alter table public.daily_report_deferrals
+  add column if not exists control_revision uuid not null default pg_catalog.gen_random_uuid();
+alter table public.daily_report_exemptions
+  add column if not exists control_revision uuid not null default pg_catalog.gen_random_uuid();
+create or replace function private.rotate_report_control_revision()
+returns trigger
+language plpgsql
+set search_path = ''
+as $function$
+begin
+  new.control_revision := pg_catalog.gen_random_uuid();
+  return new;
+end;
+$function$;
+revoke all on function private.rotate_report_control_revision() from public, anon, authenticated;
+drop trigger if exists rotate_report_control_revision on public.daily_report_deferrals;
+drop trigger if exists rotate_report_control_revision on public.daily_report_exemptions;
+create trigger rotate_report_control_revision before insert or update on public.daily_report_deferrals
+  for each row execute function private.rotate_report_control_revision();
+create trigger rotate_report_control_revision before insert or update on public.daily_report_exemptions
+  for each row execute function private.rotate_report_control_revision();
+
+-- Retire the earlier unreleased draft signature so a delete cannot bypass the revision check.
+drop function if exists public.write_company_report_control(uuid,uuid,date,text,timestamptz);
+drop function if exists private.write_company_report_control(uuid,uuid,date,text,timestamptz);
+
+create or replace function private.write_company_report_control(
+  p_company_id uuid, p_employee_id uuid, p_report_date date,
+  p_action text, p_deadline_at timestamptz, p_expected_revision uuid
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  cairo_today date := (pg_catalog.now() at time zone 'Africa/Cairo')::date;
+  changed integer;
+begin
+  if (select auth.uid()) is null or private.has_company_role(p_company_id, array['owner','admin']::text[]) is not true then
+    raise exception 'Company report control not allowed' using errcode = '42501';
+  end if;
+  if p_employee_id is null or p_report_date is null or not pg_catalog.isfinite(p_report_date)
+    or p_report_date > cairo_today or p_action is null
+    or p_action not in ('defer','exempt','remove_deferral','remove_exemption') then
+    raise exception 'Invalid report control request' using errcode = '22023';
+  end if;
+  if not exists (
+    select 1 from public.company_memberships m
+    join public.profiles p on p.id = m.user_id
+    where m.company_id = p_company_id and m.user_id = p_employee_id
+      and ((p_action in ('remove_deferral','remove_exemption')) or
+        (m.role = 'member' and m.status = 'active' and p.account_status = 'active'))
+  ) then
+    raise exception 'Employee is not eligible for this company action' using errcode = '42501';
+  end if;
+  if (p_action in ('remove_deferral','remove_exemption')) <> (p_expected_revision is not null) then
+    raise exception 'Invalid report control revision' using errcode = '22023';
+  end if;
+  if (p_action = 'defer' and (p_deadline_at is null or not pg_catalog.isfinite(p_deadline_at)
+    or p_deadline_at <= pg_catalog.now()))
+    or (p_action <> 'defer' and p_deadline_at is not null) then
+    raise exception 'Invalid report deadline' using errcode = '22023';
+  end if;
+
+  case p_action
+  when 'defer' then
+    insert into public.daily_report_deferrals as existing
+      (company_id,employee_id,report_date,return_date,deadline_at)
+    values (p_company_id,p_employee_id,p_report_date,(p_deadline_at at time zone 'Africa/Cairo')::date,p_deadline_at)
+    on conflict (company_id,employee_id,report_date) do update
+      set return_date = excluded.return_date, deadline_at = excluded.deadline_at
+      where existing.deadline_at is distinct from excluded.deadline_at
+        or existing.return_date is distinct from excluded.return_date;
+  when 'exempt' then
+    insert into public.daily_report_exemptions (company_id,employee_id,report_date)
+    values (p_company_id,p_employee_id,p_report_date)
+    on conflict (company_id,employee_id,report_date) do nothing;
+  when 'remove_deferral' then
+    delete from public.daily_report_deferrals
+      where company_id = p_company_id and employee_id = p_employee_id and report_date = p_report_date
+        and control_revision = p_expected_revision;
+  when 'remove_exemption' then
+    delete from public.daily_report_exemptions
+      where company_id = p_company_id and employee_id = p_employee_id and report_date = p_report_date
+        and control_revision = p_expected_revision;
+  end case;
+  get diagnostics changed = row_count;
+  return changed = 1;
+end;
+$function$;
+
+create or replace function public.write_company_report_control(
+  p_company_id uuid, p_employee_id uuid, p_report_date date,
+  p_action text, p_deadline_at timestamptz default null, p_expected_revision uuid default null
+)
+returns boolean
+language sql
+security invoker
+set search_path = ''
+as $function$
+  select private.write_company_report_control(
+    p_company_id,p_employee_id,p_report_date,p_action,p_deadline_at,p_expected_revision);
+$function$;
+
+revoke all on function private.write_company_report_control(uuid,uuid,date,text,timestamptz,uuid) from public, anon, authenticated;
+revoke all on function public.write_company_report_control(uuid,uuid,date,text,timestamptz,uuid) from public, anon, authenticated;
+grant execute on function private.write_company_report_control(uuid,uuid,date,text,timestamptz,uuid) to authenticated;
+grant execute on function public.write_company_report_control(uuid,uuid,date,text,timestamptz,uuid) to authenticated;
+commit;

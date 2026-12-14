@@ -1,0 +1,20 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Read-only metadata and configured field count; requires custom-table tenant
+-- backfill and RLS, and underlying SELECT policies for each intended admin role.
+begin;
+
+create index if not exists custom_fields_company_section_idx
+  on public.custom_fields (company_id,section_id);
+
+create or replace view public.company_custom_departments
+with (security_invoker = true)
+as
+select s.company_id,s.id,s.title,s.description,s.active,s.sort_order,
+  (select count(*) from public.custom_fields f
+    where f.company_id = s.company_id and f.section_id = s.id) as field_count
+from public.custom_sections s
+where private.has_company_role(s.company_id,array['owner','admin']::text[]);
+
+revoke all on public.company_custom_departments from public, anon, authenticated;
+grant select on public.company_custom_departments to authenticated;
+commit;

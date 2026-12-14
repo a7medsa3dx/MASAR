@@ -1,0 +1,108 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Company-scoped replacement for employee_sales_contribution.
+-- Requires company_id backfill on sales_transactions and workspace membership helpers.
+begin;
+
+create or replace function public.employee_sales_contribution(
+  p_company_id uuid,
+  p_month_start date
+)
+returns table(contribution_percentage numeric)
+language plpgsql
+stable
+security definer
+set search_path = ''
+set row_security = off
+as $function$
+declare
+  v_month_start date := p_month_start;
+  v_next_month date;
+  v_employee_sales numeric := 0;
+  v_company_sales numeric := 0;
+begin
+  if auth.uid() is null or not private.has_active_company_membership(p_company_id) then
+    raise exception 'Active membership in the selected company is required';
+  end if;
+
+  if not exists (
+    select 1
+    from public.company_memberships m
+    where m.company_id = p_company_id
+      and m.user_id = auth.uid()
+      and m.status = 'active'
+      and m.role = 'member'
+  ) then
+    raise exception 'Employee membership is required';
+  end if;
+
+  if v_month_start is null
+     or v_month_start <> date_trunc('month', v_month_start)::date
+     or extract(year from v_month_start)::integer not in (2026, 2027) then
+    raise exception 'Invalid selected month';
+  end if;
+
+  v_next_month := (v_month_start + interval '1 month')::date;
+
+  select coalesce(sum(st.amount), 0)::numeric
+    into v_employee_sales
+  from public.sales_transactions st
+  where st.company_id = p_company_id
+    and st.employee_id = auth.uid()
+    and st.sale_date >= v_month_start
+    and st.sale_date < v_next_month;
+
+  select coalesce(sum(st.amount), 0)::numeric
+    into v_company_sales
+  from public.sales_transactions st
+  where st.company_id = p_company_id
+    and st.sale_date >= v_month_start
+    and st.sale_date < v_next_month;
+
+  return query
+  select case
+    when v_company_sales > 0
+      then round((v_employee_sales / v_company_sales) * 100, 2)
+    else 0::numeric
+  end;
+end;
+$function$;
+
+-- Compatibility wrapper for the current one-company frontend.
+create or replace function public.employee_sales_contribution(p_month_start date)
+returns table(contribution_percentage numeric)
+language sql
+stable
+security definer
+set search_path = ''
+set row_security = off
+as $function$
+  select *
+  from public.employee_sales_contribution(
+    private.require_single_active_company_id(),
+    p_month_start
+  );
+$function$;
+
+create or replace function public.employee_sales_contribution()
+returns table(contribution_percentage numeric)
+language sql
+stable
+security definer
+set search_path = ''
+set row_security = off
+as $function$
+  select *
+  from public.employee_sales_contribution(
+    private.require_single_active_company_id(),
+    date_trunc('month', public.cairo_today())::date
+  );
+$function$;
+
+revoke all on function public.employee_sales_contribution(uuid, date) from public, anon, authenticated;
+grant execute on function public.employee_sales_contribution(uuid, date) to authenticated;
+revoke all on function public.employee_sales_contribution(date) from public, anon, authenticated;
+grant execute on function public.employee_sales_contribution(date) to authenticated;
+revoke all on function public.employee_sales_contribution() from public, anon, authenticated;
+grant execute on function public.employee_sales_contribution() to authenticated;
+
+commit;

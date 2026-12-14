@@ -1,0 +1,73 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Phase 2a: global discovery/privacy preferences and global block relationships.
+-- Apply only after the workspace identity foundation is approved and validated in staging.
+-- Existing accounts remain undiscoverable/private unless each person opts in.
+begin;
+
+alter table public.profiles
+  add column if not exists discoverable boolean not null default false,
+  add column if not exists headline text null,
+  add column if not exists profile_visibility text not null default 'private',
+  add column if not exists connection_policy text not null default 'company_only';
+
+do $$
+begin
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.profiles'::regclass
+      and conname = 'profiles_headline_length_check'
+  ) then
+    alter table public.profiles
+      add constraint profiles_headline_length_check
+      check (headline is null or length(headline) <= 160) not valid;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.profiles'::regclass
+      and conname = 'profiles_visibility_check'
+  ) then
+    alter table public.profiles
+      add constraint profiles_visibility_check
+      check (profile_visibility in ('private','company','connections','public')) not valid;
+  end if;
+  if not exists (
+    select 1 from pg_constraint
+    where conrelid = 'public.profiles'::regclass
+      and conname = 'profiles_connection_policy_check'
+  ) then
+    alter table public.profiles
+      add constraint profiles_connection_policy_check
+      check (connection_policy in ('nobody','company_only','any_teamhub_user')) not valid;
+  end if;
+end $$;
+
+create index if not exists profiles_discoverable_username_idx
+  on public.profiles (lower(username))
+  where discoverable is true and account_status = 'active';
+
+create table if not exists public.user_blocks (
+  id uuid primary key default gen_random_uuid(),
+  blocker_id uuid not null references public.profiles(id) on delete cascade,
+  blocked_id uuid not null references public.profiles(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  constraint user_blocks_not_self_check check (blocker_id <> blocked_id),
+  constraint user_blocks_pair_key unique (blocker_id, blocked_id)
+);
+
+create index if not exists user_blocks_blocked_id_idx
+  on public.user_blocks (blocked_id, blocker_id);
+
+-- Fail closed: the discovery endpoint uses a trusted service-role query and applies
+-- explicit active/discoverable/block filters. No direct client table access is granted.
+alter table public.user_blocks enable row level security;
+
+comment on column public.profiles.discoverable is
+  'Global user discovery opt-in. Defaults false for all existing and new accounts.';
+comment on column public.profiles.profile_visibility is
+  'Controls full profile visibility independently from search-card discoverability.';
+comment on column public.profiles.connection_policy is
+  'Controls who may send a connection request to this global identity.';
+comment on table public.user_blocks is
+  'Global block relationships. Block either direction from search and interaction results.';
+
+commit;

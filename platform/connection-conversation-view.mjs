@@ -40,8 +40,8 @@ export function mountConnectionConversationView({
 
   const english = locale === "en";
   const labels = english
-    ? { title:"Conversation", older:"Load older messages", placeholder:"Write a message…", send:"Send", loading:"Loading…", sending:"Sending…", empty:"No messages yet", failed:"Could not load conversation" }
-    : { title:"المحادثة", older:"تحميل رسائل أقدم", placeholder:"اكتب رسالة…", send:"إرسال", loading:"جاري التحميل…", sending:"جاري الإرسال…", empty:"لا توجد رسائل بعد", failed:"تعذر تحميل المحادثة" };
+    ? { title:"Conversation", older:"Load older messages", placeholder:"Write a message…", send:"Send", loading:"Loading…", sending:"Sending…", empty:"No messages yet", failed:"Could not load conversation", sendFailed:"Could not send message" }
+    : { title:"المحادثة", older:"تحميل رسائل أقدم", placeholder:"اكتب رسالة…", send:"إرسال", loading:"جاري التحميل…", sending:"جاري الإرسال…", empty:"لا توجد رسائل بعد", failed:"تعذر تحميل المحادثة", sendFailed:"تعذر إرسال الرسالة" };
 
   const section = element(documentRef, ELEMENTS.section);
   section.setAttribute("aria-label", labels.title);
@@ -65,6 +65,7 @@ export function mountConnectionConversationView({
 
   let destroyed = false;
   let busy = false;
+  let errorMessage = "";
 
   function render() {
     if (destroyed) return;
@@ -84,16 +85,22 @@ export function mountConnectionConversationView({
     older.disabled = state.loading || busy;
     send.disabled = state.sending || busy;
     input.disabled = state.sending || busy;
-    status.textContent = state.loading ? labels.loading : state.sending ? labels.sending : "";
+    status.textContent = state.loading ? labels.loading : state.sending ? labels.sending : errorMessage;
   }
 
   async function loadOlder() {
     if (busy || destroyed) return;
     busy = true;
     render();
-    try { await controller.loadOlder(); }
-    catch (_) { status.textContent = labels.failed; }
-    finally { busy = false; render(); }
+    try {
+      await controller.loadOlder();
+      errorMessage = "";
+    } catch (_) {
+      errorMessage = labels.failed;
+    } finally {
+      busy = false;
+      render();
+    }
   }
 
   async function submit(event) {
@@ -105,8 +112,9 @@ export function mountConnectionConversationView({
     try {
       await controller.sendMessage(body);
       input.value = "";
+      errorMessage = "";
     } catch (_) {
-      status.textContent = labels.failed;
+      errorMessage = labels.sendFailed;
     } finally {
       busy = false;
       render();
@@ -116,8 +124,14 @@ export function mountConnectionConversationView({
   older.addEventListener("click", loadOlder);
   form.addEventListener("submit", submit);
   render();
-  controller.loadInitial().then(render).catch(() => {
-    if (!destroyed) status.textContent = labels.failed;
+  controller.loadInitial().then(() => {
+    errorMessage = "";
+    render();
+  }).catch(() => {
+    if (!destroyed) {
+      errorMessage = labels.failed;
+      render();
+    }
   });
 
   return Object.freeze({

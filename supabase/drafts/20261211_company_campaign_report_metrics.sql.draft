@@ -1,0 +1,44 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Depends on workspace membership RLS and the tenant-aware task-setting lookup.
+-- Counts only explicitly campaign-linked reports visible on the current Cairo day.
+-- Do not use the broader legacy campaign summary or infer customer associations.
+begin;
+
+create or replace view public.company_campaign_report_metrics
+with (security_invoker = true)
+as
+select
+  c.company_id,
+  c.id as campaign_id,
+  k.reports_count,
+  k.total_messages,
+  k.interested,
+  k.no_reply,
+  k.not_interested,
+  k.with_them
+from public.ad_campaigns c
+cross join lateral (
+  select count(*) as reports_count,
+    coalesce(sum(r.total_messages),0) as total_messages,
+    coalesce(sum(r.interested),0) as interested,
+    coalesce(sum(r.no_reply),0) as no_reply,
+    coalesce(sum(r.not_interested),0) as not_interested,
+    coalesce(sum(r.with_them),0) as with_them
+  from public.daily_reports r
+  join public.company_memberships m on m.company_id = r.company_id and m.user_id = r.employee_id
+    and m.role = 'member' and m.status in ('active','suspended')
+  join public.profiles p on p.id = m.user_id and p.active is true and p.account_status = 'active'
+  where r.company_id = c.company_id and r.campaign_id = c.id
+    and r.report_date >= c.starts_on
+    and (c.ends_on is null or r.report_date <= c.ends_on)
+    and r.report_date <= (now() at time zone 'Africa/Cairo')::date
+    and public.get_company_employee_task_setting(
+      r.company_id,r.employee_id,'reports_visible_to_manager',
+      (now() at time zone 'Africa/Cairo')::date,'true'::jsonb
+    ) = 'true'::jsonb
+) k
+where private.has_company_role(c.company_id,array['owner','admin']::text[]);
+
+revoke all on public.company_campaign_report_metrics from public, anon, authenticated;
+grant select on public.company_campaign_report_metrics to authenticated;
+commit;

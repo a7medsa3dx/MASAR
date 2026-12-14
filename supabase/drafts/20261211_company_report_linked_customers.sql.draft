@@ -1,0 +1,37 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Requires company membership RLS, tenant operational FKs, and tenant-aware views.
+-- A historical row without an exact report ID and matching fields stays out of
+-- this view. Do not reconstruct links from staff/date or copy production data.
+begin;
+
+create or replace view public.company_report_linked_customers
+with (security_invoker = true)
+as
+select
+  c.company_id,
+  r.id as report_id,
+  r.report_date,
+  c.id as customer_id,
+  c.phone,
+  c.whatsapp_username,
+  c.notes
+from public.employee_customers c
+join public.daily_reports r
+  on r.company_id = c.company_id
+  and r.id = c.source_report_id
+  and r.employee_id = c.employee_id
+  and r.report_date = c.report_date
+  and r.campaign_id is not distinct from c.campaign_id
+where c.source_kind in ('daily_report', 'legacy')
+  and private.has_company_role(c.company_id, array['owner','admin']::text[])
+  and public.get_company_employee_task_setting(
+    c.company_id,
+    r.employee_id,
+    'reports_visible_to_manager',
+    (now() at time zone 'Africa/Cairo')::date,
+    'true'::jsonb
+  ) = 'true'::jsonb;
+
+revoke all on public.company_report_linked_customers from public, anon, authenticated;
+grant select on public.company_report_linked_customers to authenticated;
+commit;

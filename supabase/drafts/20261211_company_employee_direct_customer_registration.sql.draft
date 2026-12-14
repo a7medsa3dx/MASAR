@@ -1,0 +1,182 @@
+-- DRAFT ONLY — NOT APPLIED. Requires exact tenant FKs and the reviewed
+-- private company application allowlist from the linked-report draft.
+-- Does not find/create/update any shared master customer or send a message.
+begin;
+
+create table if not exists private.company_employee_direct_customer_receipts(
+  company_id uuid not null references public.companies(id) on delete cascade,
+  employee_id uuid not null references public.profiles(id) on delete cascade,
+  request_id uuid not null,
+  payload_digest bytea not null check (pg_catalog.octet_length(payload_digest)=32),
+  registration_date date not null,
+  customer_id_text text,
+  primary key(company_id,employee_id,request_id)
+);
+alter table private.company_employee_direct_customer_receipts enable row level security;
+revoke all on private.company_employee_direct_customer_receipts from public, anon, authenticated, service_role;
+
+create or replace function public.register_company_employee_direct_customer(
+  p_actor uuid,p_company uuid,p_request uuid,p_day date,p_customer jsonb
+)
+returns table(customer_id text,company_id uuid,registration_date date,request_id uuid,replayed boolean)
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_today date:=(pg_catalog.statement_timestamp() at time zone 'Africa/Cairo')::date;
+  v_result private.company_employee_direct_customer_receipts%rowtype;
+  v_digest bytea;
+  v_customer_id public.employee_customers.id%type;
+  v_application_id public.application_types.id%type;
+  v_phone text;
+  v_handle text;
+  v_notes text;
+  v_foreign boolean;
+  v_app jsonb;
+  v_key text;
+  v_amount text;
+  v_keys text[]:='{}'::text[];
+begin
+  if p_actor is null or p_company is null or p_request is null or p_day is null then
+    raise exception using errcode='22023',message='Invalid customer registration context';
+  end if;
+  perform 1 from public.company_memberships m join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company and m.user_id=p_actor and m.role='member' and m.status='active'
+      and c.status='active' and p.active is true and p.account_status='active'
+    for share of c,m,p;
+  if not found or public.get_company_employee_task_setting(p_company,p_actor,'customer_registration_enabled',v_today,'true'::jsonb)
+    is distinct from 'true'::jsonb then
+    raise exception using errcode='42501',message='Company customer registration not allowed';
+  end if;
+  if pg_catalog.jsonb_typeof(p_customer) is distinct from 'object' then
+    raise exception using errcode='22023',message='Invalid customer registration';
+  end if;
+  if (select count(*) from pg_catalog.jsonb_object_keys(p_customer))<>5
+    or not (p_customer ?& array['phone','whatsapp_username','is_foreign','notes','apps'])
+    or pg_catalog.jsonb_typeof(p_customer->'phone') not in ('string','null')
+    or pg_catalog.jsonb_typeof(p_customer->'whatsapp_username') not in ('string','null')
+    or pg_catalog.jsonb_typeof(p_customer->'notes') not in ('string','null')
+    or pg_catalog.jsonb_typeof(p_customer->'is_foreign') is distinct from 'boolean'
+    or pg_catalog.jsonb_typeof(p_customer->'apps') is distinct from 'array'
+    or pg_catalog.char_length(p_customer->>'notes')>2000 then
+    raise exception using errcode='22023',message='Invalid customer registration';
+  end if;
+  if pg_catalog.jsonb_array_length(p_customer->'apps') not between 1 and 16 then
+    raise exception using errcode='22023',message='Add a company-approved application';
+  end if;
+  v_phone:=nullif(pg_catalog.btrim(p_customer->>'phone'),'');
+  v_handle:=nullif(pg_catalog.lower(pg_catalog.regexp_replace(pg_catalog.btrim(p_customer->>'whatsapp_username'),'^@','')),'');
+  v_notes:=nullif(pg_catalog.btrim(p_customer->>'notes'),'');
+  v_foreign:=(p_customer->>'is_foreign')::boolean;
+  if (v_phone is null and v_handle is null)
+    or (v_foreign and (v_phone is null or v_phone !~ '^\+[1-9][0-9]{4,14}$' or v_handle is not null))
+    or (not v_foreign and v_phone is not null and v_phone !~ '^01[0125][0-9]{8}$')
+    or (v_handle is not null and v_handle !~ '^[a-z0-9._]{3,40}$') then
+    raise exception using errcode='22023',message='Invalid customer contact';
+  end if;
+  v_digest:=pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.jsonb_build_array(
+    p_day,v_phone,v_handle,v_foreign,v_notes,p_customer->'apps')::text,'UTF8'));
+
+  -- This reservation, contact and application rows commit together. A second
+  -- request with the same key waits for the first and then reads its receipt.
+  -- Old-day replay is accepted only when the exact receipt already exists.
+  if p_day=v_today then
+    insert into private.company_employee_direct_customer_receipts(company_id,employee_id,request_id,payload_digest,registration_date)
+      values(p_company,p_actor,p_request,v_digest,p_day)
+      on conflict on constraint company_employee_direct_customer_receipts_pkey do nothing;
+  end if;
+  select r.* into v_result from private.company_employee_direct_customer_receipts r
+    where r.company_id=p_company and r.employee_id=p_actor and r.request_id=p_request for update;
+  if not found or v_result.payload_digest is distinct from v_digest then
+    raise exception using errcode='PT409',message='Customer request conflicts; refresh before continuing';
+  end if;
+  if v_result.customer_id_text is not null then
+    if not exists(select 1 from public.employee_customers e
+      where e.company_id=p_company and e.employee_id=p_actor and e.id::text=v_result.customer_id_text
+        and e.source_kind='direct' and e.source_report_id is null and e.report_date=v_result.registration_date) then
+      raise exception using errcode='PT409',message='Previous registration is no longer available';
+    end if;
+    return query select v_result.customer_id_text,p_company,v_result.registration_date,p_request,true;
+    return;
+  end if;
+  if p_day<>v_today then
+    raise exception using errcode='PT409',message='Refresh the company registration date';
+  end if;
+
+  insert into public.employee_customers(company_id,employee_id,report_date,campaign_id,source_report_id,
+    source_kind,phone,phone_raw,whatsapp_username,is_foreign,notes)
+  values(p_company,p_actor,p_day,null,null,'direct',v_phone,v_phone,case when v_handle is not null then '@'||v_handle end,
+    v_foreign,v_notes) returning id into v_customer_id;
+  if v_customer_id is null or not exists(select 1 from public.employee_customers e
+    where e.id=v_customer_id and e.company_id=p_company and e.employee_id=p_actor
+      and e.report_date=p_day and e.source_kind='direct' and e.source_report_id is null and e.campaign_id is null) then
+    raise exception using errcode='PT409',message='Customer linkage could not be confirmed';
+  end if;
+  for v_app in select value from pg_catalog.jsonb_array_elements(p_customer->'apps') loop
+    if pg_catalog.jsonb_typeof(v_app) is distinct from 'object' then
+      raise exception using errcode='22023',message='Invalid customer application';
+    end if;
+    if (select count(*) from pg_catalog.jsonb_object_keys(v_app))<>2
+      or not (v_app ?& array['application_type_id','amount'])
+      or pg_catalog.jsonb_typeof(v_app->'application_type_id') not in ('string','number')
+      or pg_catalog.jsonb_typeof(v_app->'amount') is distinct from 'number' then
+      raise exception using errcode='22023',message='Invalid customer application';
+    end if;
+    v_key:=v_app->>'application_type_id';v_amount:=v_app->>'amount';
+    if pg_catalog.char_length(v_key) not between 1 and 40 or v_amount !~ '^[0-9]{1,10}(\.[0-9]{1,2})?$' then
+      raise exception using errcode='22023',message='Invalid customer application';
+    end if;
+    if v_amount::numeric<=0 or v_key=any(v_keys) then
+      raise exception using errcode='22023',message='Invalid or duplicate customer application';
+    end if;
+    v_keys:=pg_catalog.array_append(v_keys,v_key);
+    select t.id into v_application_id from private.company_report_application_allowlist a
+      join public.application_types t on t.id::text=a.application_type_key and t.active is true
+      where a.company_id=p_company and a.application_type_key=v_key for share of a,t;
+    if not found then
+      raise exception using errcode='42501',message='Application not approved for this company';
+    end if;
+    insert into public.employee_customer_apps(company_id,customer_id,application_type_id,amount)
+      values(p_company,v_customer_id,v_application_id,v_amount::numeric);
+  end loop;
+  update private.company_employee_direct_customer_receipts r set customer_id_text=v_customer_id::text
+    where r.company_id=p_company and r.employee_id=p_actor and r.request_id=p_request;
+  return query select v_customer_id::text,p_company,p_day,p_request,false;
+end;
+$fn$;
+revoke all on function public.register_company_employee_direct_customer(uuid,uuid,uuid,date,jsonb)
+  from public, anon, authenticated, service_role;
+
+-- Direct registrations are independent of the employee daily-report setting.
+create or replace function public.list_company_employee_direct_customer_applications(p_actor uuid,p_company uuid)
+returns table(company_id uuid,application_type_id text,label text)
+language plpgsql stable security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_day date := (pg_catalog.statement_timestamp() at time zone 'Africa/Cairo')::date;
+begin
+  if not exists (
+    select 1 from public.company_memberships m join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company and m.user_id=p_actor and m.role='member' and m.status='active'
+      and c.status='active' and p.active is true and p.account_status='active'
+  ) or public.get_company_employee_task_setting(p_company,p_actor,'customer_registration_enabled',v_day,'true'::jsonb)
+      is distinct from 'true'::jsonb
+    then
+    raise exception using errcode='42501',message='Company customer registration not allowed';
+  end if;
+  return query select p_company,a.application_type_key,pg_catalog.btrim(t.name)::text
+    from private.company_report_application_allowlist a
+    join public.application_types t on t.id::text=a.application_type_key and t.active is true
+    where a.company_id=p_company and nullif(pg_catalog.btrim(t.name),'') is not null
+    order by pg_catalog.btrim(t.name),a.application_type_key
+    limit 101;
+end;
+$fn$;
+revoke all on function public.list_company_employee_direct_customer_applications(uuid,uuid)
+  from public, anon, authenticated, service_role;
+commit;

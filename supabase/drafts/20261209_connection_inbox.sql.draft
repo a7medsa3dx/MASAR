@@ -1,0 +1,85 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Read-only, privacy-filtered connection inbox and accepted-connection directory.
+-- Edge Function must supply p_actor_id only from auth.getUser(access_token).
+-- No browser role receives EXECUTE; feature remains disabled until approved.
+begin;
+
+create or replace function public.list_user_connections(
+  p_actor_id uuid,
+  p_view text,
+  p_limit integer default 30
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = pg_catalog, public
+as $$
+declare
+  v_actor public.profiles%rowtype;
+  v_items jsonb := '[]'::jsonb;
+begin
+  if p_actor_id is null or p_view not in ('incoming','accepted')
+    or p_limit is null or p_limit < 1 or p_limit > 50 then
+    raise exception 'INVALID_CONNECTION_LIST_ARGUMENT';
+  end if;
+
+  select * into v_actor
+    from public.profiles
+   where id = p_actor_id and active is true and account_status = 'active'
+   for share;
+  if not found then raise exception 'ACTOR_INACTIVE'; end if;
+
+  select coalesce(jsonb_agg(item order by sort_at desc, connection_id desc), '[]'::jsonb)
+    into v_items
+    from (
+      select
+        jsonb_build_object(
+          'id', c.id,
+          'status', c.status,
+          'created_at', c.created_at,
+          'updated_at', c.updated_at,
+          'person', jsonb_build_object(
+            'id', p.id,
+            'username', p.username,
+            'full_name', p.full_name,
+            'headline', p.headline
+          )
+        ) as item,
+        c.updated_at as sort_at,
+        c.id as connection_id
+      from public.user_connections c
+      join public.profiles p
+        on p.id = case
+          when c.requester_id = p_actor_id then c.recipient_id
+          else c.requester_id
+        end
+      where (
+          (p_view = 'incoming' and c.recipient_id = p_actor_id and c.status = 'pending')
+          or
+          (p_view = 'accepted' and p_actor_id in (c.requester_id, c.recipient_id)
+            and c.status = 'accepted')
+        )
+        and p.active is true
+        and p.account_status = 'active'
+        and not exists (
+          select 1 from public.user_blocks b
+           where (b.blocker_id = p_actor_id and b.blocked_id = p.id)
+              or (b.blocker_id = p.id and b.blocked_id = p_actor_id)
+        )
+      order by c.updated_at desc, c.id desc
+      limit p_limit
+    ) rows;
+
+  return jsonb_build_object('success', true, 'view', p_view, 'items', v_items);
+end;
+$$;
+
+revoke all on function public.list_user_connections(uuid,text,integer)
+  from public, anon, authenticated;
+grant execute on function public.list_user_connections(uuid,text,integer)
+  to service_role;
+
+comment on function public.list_user_connections(uuid,text,integer) is
+  'Returns only incoming pending requests or accepted connections for the verified actor, excluding inactive and blocked profiles.';
+
+commit;

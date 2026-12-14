@@ -1,0 +1,112 @@
+-- DRAFT ONLY. Requires tenant backfill and membership helpers.
+begin;
+create table public.company_commission_policies (
+ company_id uuid not null references public.companies(id),
+ effective_month date not null check(extract(day from effective_month)=1),
+ mode text not null check(mode in ('none','flat','legacy')),
+ rate numeric check(rate between 0 and 100),
+ changed_by uuid not null references public.profiles(id),
+ changed_at timestamptz not null default now(),
+ primary key(company_id,effective_month),
+ check((mode='flat' and rate is not null) or (mode<>'flat' and rate is null))
+);
+alter table public.company_commission_policies enable row level security;
+revoke all on public.company_commission_policies from public,anon,authenticated;
+create function public.set_company_commission_policy(c uuid,m date,policy_mode text,policy_rate numeric)
+returns void language plpgsql security definer set search_path='' as $$
+begin
+ if not private.has_company_role(c,array['owner','admin']) or not private.company_module_enabled(c,'commissions') then raise insufficient_privilege; end if;
+ if policy_mode not in ('none','flat') then raise invalid_parameter_value; end if;
+ insert into public.company_commission_policies(company_id,effective_month,mode,rate,changed_by)
+ values(c,m,policy_mode,policy_rate,auth.uid());
+end $$;
+revoke all on function public.set_company_commission_policy(uuid,date,text,numeric) from public,anon,authenticated;
+grant execute on function public.set_company_commission_policy(uuid,date,text,numeric) to authenticated;
+create or replace function private.get_company_commission_setting(p_company_id uuid,p_employee_id uuid,p_setting_key text,p_as_of date,p_default jsonb)
+returns jsonb language sql stable set search_path = '' as $$
+ select coalesce((select case when s.setting_value='null'::jsonb then p_default else s.setting_value end
+ from public.employee_task_settings s where s.company_id=p_company_id and s.employee_id=p_employee_id and s.setting_key=p_setting_key
+ and s.effective_from<=p_as_of order by s.effective_from desc,s.updated_at desc,s.id desc limit 1),p_default);
+$$;
+revoke all on function private.get_company_commission_setting(uuid,uuid,text,date,jsonb) from public,anon,authenticated;
+CREATE OR REPLACE FUNCTION public.get_company_monthly_commissions(p_company_id uuid, p_month date DEFAULT CURRENT_DATE)
+ RETURNS TABLE(employee_id uuid, employee_name text, monthly_target numeric, total_sales numeric, plus_sales numeric, triple_zero_sales numeric, achievement_percent numeric, commission_amount numeric, commission_tier text)
+ LANGUAGE plpgsql
+ SECURITY DEFINER
+ SET search_path TO 'public', 'pg_temp'
+AS $function$
+declare policy_mode text; policy_rate numeric;
+begin
+ if auth.uid() is null or not private.has_company_role(p_company_id, array['owner','admin']::text[]) then raise exception 'غير مصرح لك بعرض تقرير العمولات'; end if;
+ if not private.company_module_enabled(p_company_id,'sales') then raise exception 'Sales module disabled' using errcode='42501'; end if;
+ select p.mode,p.rate into policy_mode,policy_rate from public.company_commission_policies p where p.company_id=p_company_id and p.effective_month<=date_trunc('month',p_month)::date order by p.effective_month desc limit 1;
+ return query
+ with month_dates as (
+  select date_trunc('month',p_month::timestamp)::date start_date,
+   (date_trunc('month',p_month::timestamp)+interval '1 month')::date end_date,
+   case when date_trunc('month',p_month::timestamp)::date=date_trunc('month',public.cairo_today())::date
+        then public.cairo_today() else date_trunc('month',p_month::timestamp)::date end settings_date
+ ),
+ sales_summary as (
+  select s.employee_id,coalesce(sum(s.amount),0)::numeric total_sales,
+   coalesce(sum(s.amount) filter(where s.sale_type='plus'),0)::numeric plus_sales,
+   coalesce(sum(s.amount) filter(where s.sale_type='triple_zero'),0)::numeric triple_zero_sales
+  from public.sales_transactions s cross join month_dates d
+  where s.company_id=p_company_id and s.sale_date>=d.start_date and s.sale_date<d.end_date group by s.employee_id
+ ),
+ employee_data as (
+  select p.id,p.full_name,
+   case when private.company_module_enabled(p_company_id,'targets') and coalesce((private.get_company_commission_setting(p_company_id,p.id,'sales_target_enabled',d.settings_date,'true'::jsonb)#>>'{}')::boolean,true)
+        then mt.target_amount else null end monthly_target,
+   coalesce(s.total_sales,0)::numeric total_sales,
+   coalesce(s.plus_sales,0)::numeric plus_sales,
+   coalesce(s.triple_zero_sales,0)::numeric triple_zero_sales,
+   t.tier1_min_target_percent,t.tier1_total_sales_rate,t.tier2_min_target_percent,
+   t.tier2_triple_zero_rate,t.tier2_plus_rate,
+   private.get_company_commission_setting(p_company_id,p.id,'commission_rate',d.settings_date,'null'::jsonb) commission_rate_override,
+   case when private.company_module_enabled(p_company_id,'targets') and coalesce((private.get_company_commission_setting(p_company_id,p.id,'sales_target_enabled',d.settings_date,'true'::jsonb)#>>'{}')::boolean,true)
+             and mt.target_amount>0
+        then (coalesce(s.total_sales,0)/mt.target_amount*100)::numeric else null end achievement
+  from public.profiles p join public.company_memberships m on m.user_id=p.id and m.company_id=p_company_id and m.status='active' cross join month_dates d
+  left join public.monthly_employee_targets mt on mt.company_id=p_company_id and mt.employee_id=p.id and mt.month_start=d.start_date
+  left join public.employee_employment_terms t on t.company_id=p_company_id and t.employee_id=p.id and t.status='published'
+  left join sales_summary s on s.employee_id=p.id
+  where p.active=true and p.account_status='active' and m.role<>'owner'
+ )
+ select e.id,e.full_name,e.monthly_target,e.total_sales,e.plus_sales,e.triple_zero_sales,
+  round(e.achievement,2),
+  round(case
+   when not private.company_module_enabled(p_company_id,'commissions') then null
+   when policy_mode='none' then null
+   when policy_mode='flat' then e.total_sales*policy_rate/100
+   when policy_mode is distinct from 'legacy' then null
+   when e.commission_rate_override<>'null'::jsonb
+     then e.total_sales*((e.commission_rate_override#>>'{}')::numeric/100)
+   when e.monthly_target is null or e.monthly_target<=0 then null
+   when e.tier1_min_target_percent is null or e.tier1_total_sales_rate is null
+     or e.tier2_min_target_percent is null or e.tier2_triple_zero_rate is null or e.tier2_plus_rate is null then null
+   when e.achievement>=e.tier2_min_target_percent
+     then (e.triple_zero_sales*e.tier2_triple_zero_rate+e.plus_sales*e.tier2_plus_rate)/100
+   when e.achievement>=e.tier1_min_target_percent
+     then (e.total_sales*e.tier1_total_sales_rate)/100
+   else 0 end,2),
+  case
+   when not private.company_module_enabled(p_company_id,'commissions') then null
+   when policy_mode='none' then null
+   when policy_mode='flat' then 'عمولة ثابتة للشركة'
+   when policy_mode is distinct from 'legacy' then null
+   when e.commission_rate_override<>'null'::jsonb then 'عمولة خاصة'
+   when e.monthly_target is null or e.monthly_target<=0 then 'لم يتم تحديد التارجت'
+   when e.tier1_min_target_percent is null or e.tier1_total_sales_rate is null
+     or e.tier2_min_target_percent is null or e.tier2_triple_zero_rate is null or e.tier2_plus_rate is null then 'لا يوجد عقد منشور'
+   when e.achievement>=e.tier2_min_target_percent then 'الشريحة الثانية'
+   when e.achievement>=e.tier1_min_target_percent then 'الشريحة الأولى'
+   else 'بدون عمولة'
+  end
+ from employee_data e
+ order by e.full_name,e.id;
+end; $function$
+;
+revoke all on function public.get_company_monthly_commissions(uuid,date) from public,anon,authenticated;
+grant execute on function public.get_company_monthly_commissions(uuid,date) to authenticated;
+commit;

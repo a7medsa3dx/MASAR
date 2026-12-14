@@ -1,0 +1,54 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Owner-only edit after the profile text post foundation. No browser write
+-- and no change to visibility, author, creation time or reaction history.
+begin;
+
+alter table public.profile_text_posts
+  add column if not exists content_revision uuid not null default gen_random_uuid();
+
+create or replace function public.edit_profile_text_post(
+  p_actor_id uuid,p_post_id uuid,p_expected_revision uuid,p_expected_visibility text,p_body text
+)
+returns table (id uuid,body text,visibility text,created_at timestamptz,content_revision uuid)
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $function$
+declare
+  v_body text := pg_catalog.regexp_replace(p_body,'^[[:space:]]+|[[:space:]]+$','','g');
+  v_discoverable boolean;
+  v_revision uuid;
+  v_visibility text;
+begin
+  if p_actor_id is null or p_post_id is null or p_expected_revision is null
+    or p_expected_visibility is null or p_expected_visibility not in ('private','public')
+    or v_body is null or pg_catalog.char_length(v_body) not between 1 and 3000 then
+    raise exception using errcode='22023',message='Invalid post edit';
+  end if;
+  select p.discoverable is true and p.profile_visibility='public'
+    into v_discoverable from public.profiles p
+    where p.id=p_actor_id and p.active is true and p.account_status='active' for share;
+  if not found then
+    raise exception using errcode='42501',message='Post edit not allowed';
+  end if;
+  select post.content_revision,post.visibility into v_revision,v_visibility
+    from public.profile_text_posts post where post.id=p_post_id and post.author_id=p_actor_id and post.removed_at is null for update;
+  if not found then
+    raise exception using errcode='42501',message='Post edit not allowed';
+  end if;
+  if v_revision is distinct from p_expected_revision or v_visibility is distinct from p_expected_visibility then
+    raise exception using errcode='PT409',message='Post changed; reload before editing';
+  end if;
+  if v_visibility='public' and v_discoverable is not true then
+    raise exception using errcode='PT409',message='Make this post private before editing';
+  end if;
+  return query update public.profile_text_posts post
+    set body=v_body,content_revision=pg_catalog.gen_random_uuid()
+    where post.id=p_post_id and post.author_id=p_actor_id and post.removed_at is null
+    returning post.id,post.body,post.visibility,post.created_at,post.content_revision;
+end;
+$function$;
+
+revoke all on function public.edit_profile_text_post(uuid,uuid,uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.edit_profile_text_post(uuid,uuid,uuid,text,text) to service_role;
+commit;

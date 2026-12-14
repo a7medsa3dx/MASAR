@@ -1,0 +1,34 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Service-only atomic create; the Edge Function derives actor from Auth.
+-- Depends on 20261211_profile_text_posts_foundation.sql.draft.
+begin;
+
+create or replace function public.create_private_profile_text_post(p_actor_id uuid,p_body text)
+returns table (id uuid,body text,visibility text,created_at timestamptz)
+language plpgsql
+security definer
+set search_path = ''
+set row_security = off
+as $function$
+declare
+  v_body text := btrim(p_body);
+begin
+  if v_body is null or char_length(v_body) not between 1 and 3000 or v_body !~ '[^[:space:]]' then
+    raise exception using errcode='22023', message='Invalid post body';
+  end if;
+  perform 1 from public.profiles p
+    where p.id = p_actor_id and p.active is true and p.account_status = 'active'
+    for share;
+  if not found then
+    raise exception using errcode='42501', message='An active profile is required';
+  end if;
+
+  return query insert into public.profile_text_posts as post (author_id,body,visibility)
+    values (p_actor_id,v_body,'private')
+    returning post.id,post.body,post.visibility,post.created_at;
+end;
+$function$;
+
+revoke all on function public.create_private_profile_text_post(uuid,text) from public, anon, authenticated, service_role;
+grant execute on function public.create_private_profile_text_post(uuid,text) to service_role;
+commit;

@@ -1,0 +1,61 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Prevent removal, suspension, demotion, or transfer of a company's final active owner.
+-- The company-row lock serializes concurrent owner changes for the same workspace.
+begin;
+
+create or replace function private.guard_last_active_company_owner()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+begin
+  if old.role <> 'owner' or old.status <> 'active' then
+    if tg_op = 'DELETE' then return old; end if;
+    return new;
+  end if;
+
+  if tg_op = 'UPDATE'
+     and new.company_id = old.company_id
+     and new.role = 'owner'
+     and new.status = 'active' then
+    return new;
+  end if;
+
+  perform 1
+  from public.companies c
+  where c.id = old.company_id
+  for update;
+
+  if not exists (
+    select 1
+    from public.company_memberships m
+    where m.company_id = old.company_id
+      and m.user_id <> old.user_id
+      and m.role = 'owner'
+      and m.status = 'active'
+  ) then
+    raise exception using
+      errcode = '23514',
+      message = 'A company must retain at least one active owner';
+  end if;
+
+  if tg_op = 'DELETE' then return old; end if;
+  return new;
+end;
+$function$;
+
+revoke all on function private.guard_last_active_company_owner()
+  from public, anon, authenticated;
+
+drop trigger if exists company_memberships_guard_last_active_owner
+  on public.company_memberships;
+
+create trigger company_memberships_guard_last_active_owner
+before update or delete on public.company_memberships
+for each row execute function private.guard_last_active_company_owner();
+
+comment on function private.guard_last_active_company_owner() is
+  'Serializes owner changes and prevents removal of the final active company owner. DRAFT ONLY.';
+
+commit;

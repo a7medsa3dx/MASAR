@@ -1,0 +1,88 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Atomic company bootstrap: company + first owner membership + workspace settings.
+-- Requires the workspace foundation and company_workspace_settings drafts first.
+begin;
+
+create or replace function public.create_company_workspace(
+  p_user_id uuid,
+  p_name text,
+  p_slug text,
+  p_display_name text default null
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $function$
+declare
+  v_company public.companies%rowtype;
+begin
+  if p_user_id is null
+     or p_name is null
+     or length(btrim(p_name)) < 2
+     or length(btrim(p_name)) > 100
+     or p_slug is null
+     or p_slug !~ '^[a-z0-9][a-z0-9-]{1,62}$' then
+    raise exception using errcode = '22023', message = 'Invalid workspace details';
+  end if;
+
+  if not exists (
+    select 1
+    from public.profiles p
+    where p.id = p_user_id
+      and p.active is true
+      and p.account_status = 'active'
+  ) then
+    raise exception using errcode = '42501', message = 'Active account required';
+  end if;
+
+  insert into public.companies (name, slug, created_by, status)
+  values (btrim(p_name), p_slug, p_user_id, 'active')
+  returning * into v_company;
+
+  insert into public.company_memberships (
+    company_id, user_id, employee_code, display_name, job_title,
+    role, status, joined_at
+  )
+  values (
+    v_company.id, p_user_id, null, nullif(btrim(coalesce(p_display_name, '')), ''),
+    null, 'owner', 'active', pg_catalog.now()
+  );
+
+  insert into public.company_workspace_settings (
+    company_id, address, latitude, longitude, allowed_radius_m,
+    grace_minutes, break_minutes, timezone, work_start, work_end,
+    manager_logo_url, employee_logo_url,
+    late_check_in_enabled, late_check_in_amount,
+    early_check_out_enabled, early_check_out_amount,
+    daily_report_deduction_enabled, daily_report_activation_date,
+    daily_report_deduction_amount
+  )
+  values (
+    v_company.id, 'Not set', null, null, 100,
+    15, 60, 'Africa/Cairo', time '10:00', time '18:00',
+    null, null, true, 50, true, 50, false, null, 50
+  );
+
+  return pg_catalog.jsonb_build_object(
+    'company', pg_catalog.jsonb_build_object(
+      'id', v_company.id, 'name', v_company.name,
+      'slug', v_company.slug, 'status', v_company.status
+    ),
+    'membership', pg_catalog.jsonb_build_object(
+      'user_id', p_user_id, 'company_id', v_company.id,
+      'role', 'owner', 'status', 'active'
+    )
+  );
+end;
+$function$;
+
+revoke all on function public.create_company_workspace(uuid, text, text, text)
+  from public, anon, authenticated;
+grant execute on function public.create_company_workspace(uuid, text, text, text)
+  to service_role;
+
+comment on function public.create_company_workspace(uuid, text, text, text) is
+  'Atomic workspace bootstrap. Service-role only; call only after Edge Function verifies the user with Auth. DRAFT ONLY.';
+
+commit;

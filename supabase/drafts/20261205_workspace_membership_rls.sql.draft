@@ -1,0 +1,104 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Phase 1b: fail-closed RLS for the new workspace registry and memberships.
+-- Requires the workspace foundation and operational company_id/settings drafts first.
+-- Test in an isolated Supabase staging database before any execution.
+begin;
+
+-- Explicit API privileges: authenticated users may read only through the RLS policies below.
+revoke all on public.companies, public.company_memberships, public.company_workspace_settings from public, anon, authenticated;
+grant select on public.companies, public.company_memberships, public.company_workspace_settings to authenticated;
+grant usage on schema private to authenticated;
+
+create or replace function private.has_active_company_membership(p_company_id uuid)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+set row_security = off
+as $function$
+  select exists (
+    select 1
+    from public.company_memberships m
+    join public.profiles p on p.id = m.user_id
+    join public.companies c on c.id = m.company_id and c.status = 'active'
+    where m.company_id = p_company_id
+      and m.user_id = (select auth.uid())
+      and m.status = 'active'
+      and p.account_status = 'active'
+      and p.active is true
+  );
+$function$;
+
+create or replace function private.has_company_role(
+  p_company_id uuid,
+  p_allowed_roles text[]
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+set row_security = off
+as $function$
+  select exists (
+    select 1
+    from public.company_memberships m
+    join public.profiles p on p.id = m.user_id
+    join public.companies c on c.id = m.company_id and c.status = 'active'
+    where m.company_id = p_company_id
+      and m.user_id = (select auth.uid())
+      and m.status = 'active'
+      and p.account_status = 'active'
+      and p.active is true
+      and m.role = any(coalesce(p_allowed_roles, array[]::text[]))
+  );
+$function$;
+
+revoke all on function private.has_active_company_membership(uuid) from public, anon, authenticated;
+revoke all on function private.has_company_role(uuid, text[]) from public, anon, authenticated;
+grant execute on function private.has_active_company_membership(uuid) to authenticated;
+grant execute on function private.has_company_role(uuid, text[]) to authenticated;
+
+drop policy if exists companies_select_active_members on public.companies;
+create policy companies_select_active_members
+on public.companies
+for select
+to authenticated
+using (private.has_active_company_membership(id));
+
+create policy company_workspace_settings_select_active_members
+on public.company_workspace_settings
+for select
+to authenticated
+using (private.has_active_company_membership(company_id));
+
+
+drop policy if exists memberships_select_self on public.company_memberships;
+create policy memberships_select_self
+on public.company_memberships
+for select
+to authenticated
+using (user_id = (select auth.uid()) and private.has_active_company_membership(company_id));
+
+drop policy if exists memberships_select_company_admins on public.company_memberships;
+create policy memberships_select_company_admins
+on public.company_memberships
+for select
+to authenticated
+using (private.has_company_role(company_id, array['owner','admin']::text[]));
+
+drop policy if exists memberships_select_company_managers on public.company_memberships;
+create policy memberships_select_company_managers
+on public.company_memberships
+for select
+to authenticated
+using (
+  private.has_company_role(company_id, array['manager']::text[])
+  and role in ('team_leader', 'member')
+);
+
+-- Intentionally no INSERT/UPDATE/DELETE policies:
+-- membership mutations must go through trusted Edge Functions that verify
+-- the actor's active company role, target membership, and last-owner invariant.
+commit;

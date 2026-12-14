@@ -1,0 +1,160 @@
+-- Apply after the verified personal identity and global profile privacy drafts.
+-- A CV belongs to an existing global identity and has no workspace memberships.
+begin;
+
+create table if not exists private.personal_cvs (
+  user_id uuid primary key references public.profiles(id) on delete cascade,
+  fields jsonb not null default '{}'::jsonb,
+  public_fields text[] not null default array[]::text[],
+  image_jpeg bytea,
+  image_public boolean not null default false,
+  constraint personal_cv_fields_object check (pg_catalog.jsonb_typeof(fields)='object'),
+  constraint personal_cv_public_fields_allowlist check (
+    public_fields <@ array['title','bio','experience','education','skills','achievements']::text[]
+  ),
+  constraint personal_cv_jpeg_bounds check (
+    image_jpeg is null or pg_catalog.octet_length(image_jpeg) between 4 and 262144
+  ),
+  constraint personal_cv_public_photo_exists check (not image_public or image_jpeg is not null)
+);
+alter table private.personal_cvs enable row level security;
+revoke all on private.personal_cvs from public,anon,authenticated,service_role;
+
+create or replace function private.is_verified_cv_identity(p_user uuid)
+returns boolean language sql stable security definer set search_path='' set row_security=off
+as $fn$
+  select exists (
+    select 1 from public.profiles p join auth.users u on u.id=p.id
+    where p.id=p_user and p.active is true and p.account_status='active'
+      and u.email is not null and pg_catalog.btrim(u.email)<>''
+      and u.email_confirmed_at is not null and u.is_anonymous is false
+  );
+$fn$;
+revoke all on function private.is_verified_cv_identity(uuid) from public,anon,authenticated,service_role;
+
+create or replace function public.read_own_personal_cv(p_actor uuid,p_image boolean)
+returns jsonb language plpgsql stable security definer set search_path='' set row_security=off
+as $fn$
+declare
+  cv private.personal_cvs%rowtype;
+begin
+  if not private.is_verified_cv_identity(p_actor) then
+    raise exception using errcode='42501',message='CV access unavailable';
+  end if;
+  select * into cv from private.personal_cvs where user_id=p_actor;
+  if p_image is true then
+    return pg_catalog.to_jsonb(pg_catalog.replace(pg_catalog.encode(cv.image_jpeg,'base64'),E'\n',''));
+  end if;
+  return pg_catalog.jsonb_build_object(
+    'fields',coalesce(cv.fields,'{}'::jsonb),'public_fields',coalesce(cv.public_fields,array[]::text[]),
+    'has_image',cv.image_jpeg is not null,'image_public',coalesce(cv.image_public,false)
+  );
+end;
+$fn$;
+
+create or replace function public.save_personal_cv(
+  p_actor uuid,p_fields jsonb,p_public_fields text[],p_image_public boolean,p_image_mode text,p_image_base64 text
+)
+returns jsonb language plpgsql security definer set search_path='' set row_security=off
+as $fn$
+declare
+  replacement bytea;
+  cv private.personal_cvs%rowtype;
+begin
+  if not private.is_verified_cv_identity(p_actor) then
+    raise exception using errcode='42501',message='CV access unavailable';
+  end if;
+  if pg_catalog.jsonb_typeof(p_fields) is distinct from 'object' or
+    p_public_fields is null or pg_catalog.cardinality(p_public_fields)>6 or p_image_public is null or
+    p_image_mode is null or p_image_mode not in ('keep','replace','remove') or
+    (p_image_mode='replace') is distinct from (p_image_base64 is not null)
+  then
+    raise exception using errcode='22023',message='Invalid CV';
+  end if;
+  if exists (
+    select 1 from pg_catalog.jsonb_each(p_fields) as pair(key,value)
+    where pg_catalog.jsonb_typeof(value)<>'string' or
+      pg_catalog.char_length(value #>> '{}') >
+        case key when 'title' then 120 when 'bio' then 1200 when 'experience' then 3600
+          when 'education' then 2400 when 'skills' then 1600 when 'achievements' then 2400 else -1 end
+  ) or exists (
+    select 1 from pg_catalog.unnest(p_public_fields) as key
+    where key is null or coalesce(p_fields->>key,'') !~ '[^[:space:]]'
+  ) or pg_catalog.cardinality(p_public_fields)<>(
+    select pg_catalog.count(distinct key) from pg_catalog.unnest(p_public_fields) as key
+  ) then
+    raise exception using errcode='22023',message='Invalid CV fields';
+  end if;
+
+  if p_image_mode='replace' then
+    if pg_catalog.char_length(p_image_base64)>349528 or p_image_base64 !~ '^[a-zA-Z0-9+/]+={0,2}$' then
+      raise exception using errcode='22023',message='Invalid CV photo';
+    end if;
+    replacement:=pg_catalog.decode(p_image_base64,'base64');
+    if pg_catalog.octet_length(replacement) not between 4 and 262144 or
+      pg_catalog.substring(replacement,1,2)<>pg_catalog.decode('ffd8','hex') or
+      pg_catalog.substring(replacement,pg_catalog.octet_length(replacement)-1,2)<>pg_catalog.decode('ffd9','hex')
+    then
+      raise exception using errcode='22023',message='Invalid CV photo';
+    end if;
+  end if;
+
+  insert into private.personal_cvs as current_cv(user_id,fields,public_fields,image_jpeg,image_public)
+  values (p_actor,p_fields,p_public_fields,replacement,p_image_public and replacement is not null)
+  on conflict (user_id) do update set
+    fields=excluded.fields,
+    public_fields=excluded.public_fields,
+    image_jpeg=case when p_image_mode='keep' then current_cv.image_jpeg else replacement end,
+    image_public=p_image_public and
+      (case when p_image_mode='keep' then current_cv.image_jpeg else replacement end) is not null
+  returning * into cv;
+
+  return pg_catalog.jsonb_build_object(
+    'fields',cv.fields,'public_fields',cv.public_fields,
+    'has_image',cv.image_jpeg is not null,'image_public',cv.image_public
+  );
+end;
+$fn$;
+
+create or replace function public.read_public_personal_cv(p_actor uuid,p_target uuid,p_image boolean)
+returns jsonb language plpgsql stable security definer set search_path='' set row_security=off
+as $fn$
+declare
+  cv private.personal_cvs%rowtype;
+  projected jsonb;
+begin
+  if not private.is_verified_cv_identity(p_actor) then
+    raise exception using errcode='42501',message='CV access unavailable';
+  end if;
+  -- Exact-target CV publication is independent of global search and profile discovery.
+  select target_cv.* into cv
+  from private.personal_cvs target_cv
+  where target_cv.user_id=p_target and private.is_verified_cv_identity(p_target)
+    and not exists (
+      select 1 from public.user_blocks b
+      where (b.blocker_id=p_actor and b.blocked_id=p_target)
+        or (b.blocker_id=p_target and b.blocked_id=p_actor)
+    );
+  if not found then return null; end if;
+  if p_image is true then
+    if not cv.image_public then return null; end if;
+    return pg_catalog.to_jsonb(pg_catalog.replace(pg_catalog.encode(cv.image_jpeg,'base64'),E'\n',''));
+  end if;
+  if pg_catalog.cardinality(cv.public_fields)=0 and not cv.image_public then return null; end if;
+  select coalesce(pg_catalog.jsonb_object_agg(pair.key,pair.value),'{}'::jsonb) into projected
+  from pg_catalog.jsonb_each(cv.fields) as pair(key,value) where pair.key=any(cv.public_fields);
+  return pg_catalog.jsonb_build_object(
+    'fields',projected,'public_fields',cv.public_fields,
+    'has_image',cv.image_public,'image_public',cv.image_public
+  );
+end;
+$fn$;
+
+revoke all on function public.read_own_personal_cv(uuid,boolean) from public,anon,authenticated,service_role;
+revoke all on function public.save_personal_cv(uuid,jsonb,text[],boolean,text,text) from public,anon,authenticated,service_role;
+revoke all on function public.read_public_personal_cv(uuid,uuid,boolean) from public,anon,authenticated,service_role;
+grant execute on function public.read_own_personal_cv(uuid,boolean) to service_role;
+grant execute on function public.save_personal_cv(uuid,jsonb,text[],boolean,text,text) to service_role;
+grant execute on function public.read_public_personal_cv(uuid,uuid,boolean) to service_role;
+
+commit;

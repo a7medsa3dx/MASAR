@@ -1,0 +1,64 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Phase 2: company-scoped teams and explicit team membership assignments.
+-- Depends on 20261205_workspace_membership_foundation.sql.draft.
+-- RLS remains enabled with no policies until the complete team authorization
+-- predicates and write endpoints have been reviewed and tested.
+begin;
+
+create table if not exists public.company_teams (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references public.companies(id) on delete restrict,
+  name text not null check (length(btrim(name)) between 1 and 100),
+  description text null check (description is null or length(description) <= 500),
+  status text not null default 'active' check (status in ('active','archived')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  constraint company_teams_company_id_id_key unique (company_id, id)
+);
+
+-- Expression uniqueness must be implemented as a unique index, not a table constraint.
+create unique index if not exists company_teams_company_name_uidx
+  on public.company_teams (company_id, lower(btrim(name)));
+
+create table if not exists public.company_team_memberships (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null,
+  team_id uuid not null,
+  user_id uuid not null,
+  company_role text not null check (company_role in ('team_leader','member')),
+  team_role text not null check (team_role in ('team_leader','member')),
+  status text not null default 'active' check (status in ('active','suspended','left')),
+  joined_at timestamptz not null default now(),
+  created_at timestamptz not null default now(),
+  constraint company_team_memberships_team_fk
+    foreign key (company_id, team_id)
+    references public.company_teams(company_id, id) on delete cascade,
+  constraint company_team_memberships_company_member_fk
+    foreign key (company_id, user_id, company_role)
+    references public.company_memberships(company_id, user_id, role) on delete cascade,
+  constraint company_team_memberships_role_match_check
+    check (company_role = team_role),
+  constraint company_team_memberships_unique_member
+    unique (company_id, team_id, user_id)
+);
+
+-- A team has at most one active leader; a leader may lead more than one team.
+create unique index if not exists company_team_one_active_leader_uidx
+  on public.company_team_memberships (company_id, team_id)
+  where team_role = 'team_leader' and status = 'active';
+
+create index if not exists company_team_memberships_user_status_idx
+  on public.company_team_memberships (company_id, user_id, status);
+
+create index if not exists company_team_memberships_team_status_idx
+  on public.company_team_memberships (company_id, team_id, status);
+
+alter table public.company_teams enable row level security;
+alter table public.company_team_memberships enable row level security;
+
+comment on table public.company_teams is
+  'Company-owned teams. API access denied until membership-aware RLS policies are reviewed.';
+comment on table public.company_team_memberships is
+  'Explicit team assignments. Team leader authorization must use trusted active assignments and same-company membership joins.';
+
+commit;

@@ -1,0 +1,37 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Registered application amounts are not executions. Use recorded requests
+-- with verified company-matching master customer and sales transaction links.
+-- Catalog names are platform references; unknown historical labels are grouped
+-- without returning arbitrary source text or any customer/employee identifier.
+begin;
+
+create or replace view public.company_customer_execution_metrics
+with (security_invoker = true)
+as
+with supported_apps as (
+  select lower(btrim(name)) as app_key,min(btrim(name) collate "C") as app_name
+  from public.application_types
+  where nullif(btrim(name),'') is not null
+  group by lower(btrim(name))
+)
+select
+  e.company_id,
+  date_trunc('month',e.sale_date::date::timestamp)::date as month_start,
+  a.app_name,
+  count(*) as execution_count,
+  sum(e.amount) as executed_amount
+from public.customer_sale_executions e
+join public.master_customers c on c.company_id = e.company_id and c.id = e.master_customer_id
+join public.employee_sale_requests r on r.company_id = e.company_id and r.id = e.sale_request_id
+  and r.status = 'recorded' and r.employee_id = e.employee_id
+join public.sales_transactions t on t.company_id = e.company_id and t.id = e.sales_transaction_id
+  and t.employee_id = e.employee_id
+left join supported_apps a on a.app_key = lower(btrim(e.application))
+where private.has_company_role(e.company_id,array['owner','admin']::text[])
+  and e.sale_date is not null and isfinite(e.sale_date::date)
+  and e.amount > 0 and e.amount::text not in ('NaN','Infinity','-Infinity')
+group by e.company_id,date_trunc('month',e.sale_date::date::timestamp)::date,a.app_name;
+
+revoke all on public.company_customer_execution_metrics from public, anon, authenticated;
+grant select on public.company_customer_execution_metrics to authenticated;
+commit;

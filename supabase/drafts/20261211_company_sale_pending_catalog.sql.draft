@@ -1,0 +1,47 @@
+-- DRAFT ONLY — NOT APPLIED. This catalog does not create or modify any sale.
+-- The legacy request stores an application name. Seed only reviewed
+-- per-company mappings after verifying the actual approval handler.
+begin;
+
+create table if not exists private.company_sale_pending_application_allowlist(
+  company_id uuid not null references public.companies(id) on delete cascade,
+  application_type_key text not null check(pg_catalog.char_length(application_type_key) between 1 and 40),
+  request_label text not null check(pg_catalog.char_length(pg_catalog.btrim(request_label)) between 1 and 120),
+  primary key(company_id,application_type_key)
+);
+create unique index if not exists company_sale_pending_label_uniq
+  on private.company_sale_pending_application_allowlist(company_id,lower(btrim(request_label)));
+alter table private.company_sale_pending_application_allowlist enable row level security;
+revoke all on private.company_sale_pending_application_allowlist from public,anon,authenticated,service_role;
+
+create or replace function public.get_company_employee_sale_pending_catalog(p_company_id uuid)
+returns table(company_id uuid,application_type_id text,label text)
+language plpgsql stable security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare v_actor uuid := (select auth.uid());
+begin
+  if v_actor is null or p_company_id is null or (select auth.jwt()->>'is_anonymous')='true'
+    or not exists(
+      select 1 from public.company_memberships m
+      join public.companies c on c.id=m.company_id
+      join public.profiles p on p.id=m.user_id
+      where m.company_id=p_company_id and m.user_id=v_actor and m.role='member' and m.status='active'
+        and c.status='active' and p.active is true and p.account_status='active'
+    ) then
+    raise exception using errcode='42501',message='Sale request applications are not available';
+  end if;
+  -- No fallback to global, report, or other-company applications. The
+  -- approved legacy label must still correspond to the active catalog row.
+  return query select p_company_id,a.application_type_key,pg_catalog.btrim(a.request_label)
+    from private.company_sale_pending_application_allowlist a
+    join public.application_types t on t.id::text=a.application_type_key
+      and t.active is true and pg_catalog.lower(pg_catalog.btrim(t.name))=pg_catalog.lower(pg_catalog.btrim(a.request_label))
+    where a.company_id=p_company_id
+    order by pg_catalog.btrim(a.request_label),a.application_type_key
+    limit 101;
+end;
+$fn$;
+revoke all on function public.get_company_employee_sale_pending_catalog(uuid) from public,anon,authenticated,service_role;
+commit;

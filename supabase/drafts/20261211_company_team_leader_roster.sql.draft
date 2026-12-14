@@ -1,0 +1,85 @@
+-- DRAFT ONLY — NOT APPLIED. Explicit team-leader read scopes only.
+-- No API execute grants and no change to company-wide manager/admin views.
+begin;
+
+create or replace function private.active_company_team_leader(p_company_id uuid)
+returns uuid language plpgsql stable security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare v_actor uuid := (select auth.uid());
+begin
+  if v_actor is null or p_company_id is null or (select auth.jwt()->>'is_anonymous')='true'
+    or not exists(
+      select 1 from public.company_memberships m
+      join public.companies c on c.id=m.company_id
+      join public.profiles p on p.id=m.user_id
+      where m.company_id=p_company_id and m.user_id=v_actor and m.role='team_leader' and m.status='active'
+        and c.status='active' and p.active is true and p.account_status='active'
+    ) then
+    raise exception using errcode='42501',message='Team roster is unavailable';
+  end if;
+  return v_actor;
+end;
+$fn$;
+revoke all on function private.active_company_team_leader(uuid) from public,anon,authenticated,service_role;
+
+create or replace function public.list_company_team_leader_teams(p_company_id uuid,p_page integer)
+returns table(company_id uuid,team_id uuid,team_name text,member_count bigint)
+language plpgsql stable security definer set search_path = '' set row_security = off
+as $fn$
+declare v_actor uuid := private.active_company_team_leader(p_company_id);
+begin
+  if p_page is null or p_page not between 0 and 99 then
+    raise exception using errcode='22023',message='Invalid team page';
+  end if;
+  return query select t.company_id,t.id,pg_catalog.btrim(t.name),
+    (select count(*) from public.company_team_memberships a
+      join public.company_memberships m on m.company_id=a.company_id and m.user_id=a.user_id
+        and m.role='member' and m.status='active'
+      join public.profiles p on p.id=m.user_id and p.active is true and p.account_status='active'
+      where a.company_id=t.company_id and a.team_id=t.id and a.company_role='member'
+        and a.team_role='member' and a.status='active')
+    from public.company_team_memberships lead_assignment
+    join public.company_teams t on t.company_id=lead_assignment.company_id and t.id=lead_assignment.team_id
+      and t.status='active'
+    where lead_assignment.company_id=p_company_id and lead_assignment.user_id=v_actor
+      and lead_assignment.company_role='team_leader' and lead_assignment.team_role='team_leader'
+      and lead_assignment.status='active'
+    order by pg_catalog.lower(pg_catalog.btrim(t.name)),t.id limit 26 offset p_page*25;
+end;
+$fn$;
+revoke all on function public.list_company_team_leader_teams(uuid,integer) from public,anon,authenticated,service_role;
+
+create or replace function public.list_company_team_leader_members(p_company_id uuid,p_team_id uuid,p_page integer)
+returns table(company_id uuid,team_id uuid,member_id uuid,display_name text)
+language plpgsql stable security definer set search_path = '' set row_security = off
+as $fn$
+declare v_actor uuid := private.active_company_team_leader(p_company_id);
+begin
+  if p_team_id is null or not exists(
+    select 1 from public.company_team_memberships lead_assignment
+    join public.company_teams t on t.id=lead_assignment.team_id and t.company_id=lead_assignment.company_id
+      and t.status='active'
+    where lead_assignment.company_id=p_company_id and lead_assignment.team_id=p_team_id
+      and lead_assignment.user_id=v_actor and lead_assignment.company_role='team_leader'
+      and lead_assignment.team_role='team_leader' and lead_assignment.status='active'
+  ) then
+    raise exception using errcode='42501',message='Team roster is unavailable';
+  end if;
+  if p_page is null or p_page not between 0 and 199 then
+    raise exception using errcode='22023',message='Invalid team page';
+  end if;
+  return query select a.company_id,a.team_id,m.user_id,
+      pg_catalog.left(coalesce(nullif(pg_catalog.btrim(m.display_name),''),nullif(pg_catalog.btrim(p.full_name),'')),120) as name
+    from public.company_team_memberships a
+    join public.company_memberships m on m.company_id=a.company_id and m.user_id=a.user_id
+      and m.role='member' and m.status='active'
+    join public.profiles p on p.id=m.user_id and p.active is true and p.account_status='active'
+    where a.company_id=p_company_id and a.team_id=p_team_id and a.company_role='member' and a.team_role='member'
+      and a.status='active'
+    order by name nulls last,m.user_id limit 26 offset p_page*25;
+end;
+$fn$;
+revoke all on function public.list_company_team_leader_members(uuid,uuid,integer) from public,anon,authenticated,service_role;
+commit;

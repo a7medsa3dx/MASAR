@@ -1,0 +1,46 @@
+-- DRAFT ONLY. Standalone audience decision; no existing read path calls this.
+-- Requires post foundation, global privacy and global connections.
+begin;
+
+create table private.profile_post_selected_connections (
+  post_id uuid not null references public.profile_text_posts(id) on delete cascade,
+  viewer_id uuid not null references public.profiles(id) on delete cascade,
+  connection_id uuid not null references public.user_connections(id) on delete cascade,
+  connection_accepted_at timestamptz not null,
+  primary key(post_id,viewer_id)
+);
+create index profile_post_selected_connections_connection_idx
+  on private.profile_post_selected_connections(connection_id);
+alter table private.profile_post_selected_connections enable row level security;
+revoke all on private.profile_post_selected_connections from public,anon,authenticated,service_role;
+
+-- Future callers must use a server-verified actor, not a browser-supplied ID.
+-- The base post stays private. Explicit per-post selection is not a blanket
+-- grant to other connections, other posts or other data.
+create function private.is_selected_profile_post_connection(p_viewer uuid,p_post uuid)
+returns boolean
+language sql stable security invoker
+set search_path = ''
+as $fn$
+  select exists (
+    select 1
+    from public.profile_text_posts post
+    join private.profile_post_selected_connections selected
+      on selected.post_id=post.id and selected.viewer_id=p_viewer
+    join public.profiles a on a.id=post.author_id and a.active is true and a.account_status='active'
+    join public.profiles v on v.id=selected.viewer_id and v.active is true and v.account_status='active'
+    join public.user_connections c on c.id=selected.connection_id
+      and c.status='accepted' and c.responded_at=selected.connection_accepted_at
+      and ((c.requester_id=a.id and c.recipient_id=v.id) or (c.requester_id=v.id and c.recipient_id=a.id))
+    where post.id=p_post and post.removed_at is null and post.visibility='private'
+      and a.id<>v.id and a.profile_visibility in ('connections','public')
+      and not exists (
+        select 1 from public.user_blocks b
+        where (b.blocker_id=a.id and b.blocked_id=v.id) or (b.blocker_id=v.id and b.blocked_id=a.id)
+      )
+  );
+$fn$;
+revoke all on function private.is_selected_profile_post_connection(uuid,uuid)
+  from public,anon,authenticated,service_role;
+
+commit;

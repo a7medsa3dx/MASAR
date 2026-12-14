@@ -1,0 +1,119 @@
+-- DRAFT ONLY: isolated fixtures. No endpoint, grants or changes to self-service.
+-- Requires stable Auth email, company settings and platform administrator drafts.
+begin;
+
+create table public.platform_company_owner_handoffs (
+  id uuid primary key default gen_random_uuid(),
+  platform_creator_id uuid not null,
+  intended_owner_id uuid not null check (intended_owner_id <> platform_creator_id),
+  company_name text not null check (length(company_name) between 2 and 100),
+  company_slug text not null check (company_slug ~ '^[a-z0-9][a-z0-9-]{1,62}$'),
+  issued_at timestamptz not null,
+  expires_at timestamptz not null check (expires_at > issued_at),
+  accepted_at timestamptz,
+  accepted_company_id uuid unique,
+  check ((accepted_at is null) = (accepted_company_id is null)),
+  check (accepted_at is null or (accepted_at >= issued_at and accepted_at < expires_at))
+);
+alter table public.platform_company_owner_handoffs enable row level security;
+revoke all on public.platform_company_owner_handoffs from public, anon, authenticated, service_role;
+
+create function public.check_platform_company_handoff_parties(p_creator uuid, p_owner uuid)
+returns void
+language plpgsql security invoker set search_path = pg_catalog
+as $$
+begin
+  if p_owner is null or p_owner is not distinct from p_creator then
+    raise exception using errcode='42501', message='Separate verified owner required.';
+  end if;
+
+  -- Read both profiles in a consistent order before other associated records.
+  perform 1 from public.profiles p where p.id in (p_creator,p_owner)
+    order by p.id for share;
+  perform 1 from public.platform_admins a join public.profiles p on p.id=a.user_id
+    where a.user_id=p_creator and a.status='active' and p.active is true and p.account_status='active'
+    for share of a;
+  if not found then
+    raise exception using errcode='42501', message='Active platform administrator required.';
+  end if;
+
+  perform 1 from public.profiles p join auth.users u on u.id=p.id
+    where p.id=p_owner and p.active is true and p.account_status='active'
+      and u.email_confirmed_at is not null and u.is_anonymous is false
+      and nullif(btrim(u.email),'') is not null
+      and lower(btrim(u.email))=lower(btrim(p.auth_email))
+      and not exists (select 1 from public.platform_admins a where a.user_id=p_owner)
+    for share of u;
+  if not found then
+    raise exception using errcode='42501', message='Separate verified owner required.';
+  end if;
+end;
+$$;
+
+-- These fixture-only inputs MUST be verified server-derived identities if a
+-- later design exposes a route. This draft grants EXECUTE to no API role.
+create function public.issue_platform_company_owner_handoff(
+  p_creator uuid, p_owner uuid, p_name text, p_slug text
+) returns uuid
+language plpgsql security invoker set search_path = pg_catalog
+as $$
+declare
+  handoff_id uuid;
+  issued timestamptz;
+begin
+  perform public.check_platform_company_handoff_parties(p_creator,p_owner);
+  if p_name is null or length(btrim(p_name)) not between 2 and 100
+      or p_slug is null or p_slug !~ '^[a-z0-9][a-z0-9-]{1,62}$' then
+    raise exception using errcode='22023', message='Invalid workspace details.';
+  end if;
+  issued := clock_timestamp();
+  insert into public.platform_company_owner_handoffs
+    (platform_creator_id,intended_owner_id,company_name,company_slug,issued_at,expires_at)
+    values (p_creator,p_owner,btrim(p_name),p_slug,issued,issued + interval '24 hours')
+    returning id into handoff_id;
+  return handoff_id;
+end;
+$$;
+
+create function public.accept_platform_company_owner_handoff(p_handoff uuid,p_actor uuid)
+returns uuid
+language plpgsql security invoker set search_path = pg_catalog
+as $$
+declare
+  offer public.platform_company_owner_handoffs%rowtype;
+  new_company uuid;
+  accepted timestamptz;
+begin
+  select * into offer from public.platform_company_owner_handoffs
+    where id=p_handoff and intended_owner_id=p_actor and accepted_at is null for update;
+  if not found then
+    raise exception using errcode='42501', message='Company handoff unavailable.';
+  end if;
+
+  perform public.check_platform_company_handoff_parties(offer.platform_creator_id,p_actor);
+  accepted := clock_timestamp();
+  if offer.expires_at <= accepted then
+    raise exception using errcode='42501', message='Company handoff unavailable.';
+  end if;
+
+  insert into public.companies (name,slug,created_by,status)
+    values (offer.company_name,offer.company_slug,offer.platform_creator_id,'active')
+    returning id into new_company;
+  insert into public.company_memberships (company_id,user_id,role,status,joined_at)
+    values (new_company,p_actor,'owner','active',accepted);
+  -- Use conservative zero/disabled deduction defaults; copy no legacy settings.
+  insert into public.company_workspace_settings (company_id) values (new_company);
+  update public.platform_company_owner_handoffs
+    set accepted_at=accepted,accepted_company_id=new_company where id=offer.id;
+  return new_company;
+end;
+$$;
+
+revoke all on function public.check_platform_company_handoff_parties(uuid,uuid)
+  from public, anon, authenticated, service_role;
+revoke all on function public.issue_platform_company_owner_handoff(uuid,uuid,text,text)
+  from public, anon, authenticated, service_role;
+revoke all on function public.accept_platform_company_owner_handoff(uuid,uuid)
+  from public, anon, authenticated, service_role;
+
+commit;

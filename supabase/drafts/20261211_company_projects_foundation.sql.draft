@@ -1,0 +1,81 @@
+-- DRAFT ONLY. Company-scoped project metadata and assignments. No API privileges.
+-- Requires workspace membership and company team foundations.
+begin;
+
+create table public.company_projects (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references public.companies(id) on delete restrict,
+  name text not null check (length(btrim(name)) between 1 and 100),
+  description text not null default '' check (length(description) <= 500),
+  status text not null default 'active' check (status in ('active','archived')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  unique (company_id,id)
+);
+create unique index company_projects_company_name_uidx
+  on public.company_projects (company_id,lower(btrim(name)));
+
+create table public.company_project_memberships (
+  company_id uuid not null,
+  project_id uuid not null,
+  user_id uuid not null,
+  project_role text not null check (project_role in ('lead','member')),
+  status text not null default 'active' check (status in ('active','suspended','left')),
+  assigned_at timestamptz not null default now(),
+  primary key (company_id,project_id,user_id),
+  foreign key (company_id,project_id)
+    references public.company_projects(company_id,id) on delete restrict,
+  foreign key (company_id,user_id)
+    references public.company_memberships(company_id,user_id) on delete restrict
+);
+create index company_project_memberships_actor_idx
+  on public.company_project_memberships (company_id,user_id,status);
+
+-- A team can be linked to several projects without conferring access to any
+-- member. Project visibility always requires a separate exact assignment.
+create table public.company_project_teams (
+  company_id uuid not null,
+  project_id uuid not null,
+  team_id uuid not null,
+  primary key (company_id,project_id,team_id),
+  foreign key (company_id,project_id) references public.company_projects(company_id,id) on delete restrict,
+  foreign key (company_id,team_id) references public.company_teams(company_id,id) on delete restrict
+);
+create index company_project_teams_team_idx on public.company_project_teams (company_id,team_id);
+
+alter table public.company_projects enable row level security;
+alter table public.company_project_memberships enable row level security;
+alter table public.company_project_teams enable row level security;
+revoke all on public.company_projects,public.company_project_memberships,public.company_project_teams
+  from public,anon,authenticated,service_role;
+
+-- Unexposed read contract: no project discovery, other people, team lists,
+-- HR data or powers derived from platform or company role.
+create function public.list_assigned_company_projects(p_company uuid,p_page integer)
+returns table (project_id uuid,name text,project_role text)
+language plpgsql stable security invoker set search_path = pg_catalog
+as $$
+declare actor uuid := (select auth.uid());
+begin
+  if actor is null or p_company is null
+      or (select auth.jwt()->>'is_anonymous') = 'true' then
+    raise exception using errcode='42501', message='Project list unavailable.';
+  end if;
+  if p_page is null or p_page not between 0 and 199 then
+    raise exception using errcode='22023', message='Invalid project page.';
+  end if;
+  return query select p.id,btrim(p.name),a.project_role
+    from public.company_project_memberships a
+    join public.company_memberships m on m.company_id=a.company_id and m.user_id=a.user_id
+      and m.status='active'
+    join public.profiles u on u.id=m.user_id and u.active is true and u.account_status='active'
+    join public.companies c on c.id=a.company_id and c.status='active'
+    join public.company_projects p on p.company_id=a.company_id and p.id=a.project_id and p.status='active'
+    where a.company_id=p_company and a.user_id=actor and a.status='active'
+    order by lower(btrim(p.name)),p.id limit 26 offset p_page*25;
+end;
+$$;
+revoke all on function public.list_assigned_company_projects(uuid,integer)
+  from public,anon,authenticated,service_role;
+
+commit;

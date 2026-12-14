@@ -1,0 +1,38 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Phase 2b: global person-to-person connection requests.
+-- Apply only after global privacy/blocking schema is approved and tested in staging.
+begin;
+
+create table if not exists public.user_connections (
+  id uuid primary key default gen_random_uuid(),
+  requester_id uuid not null references public.profiles(id) on delete cascade,
+  recipient_id uuid not null references public.profiles(id) on delete cascade,
+  status text not null default 'pending'
+    check (status in ('pending','accepted','declined','cancelled')),
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+  responded_at timestamptz null,
+  constraint user_connections_not_self_check check (requester_id <> recipient_id)
+);
+
+-- A single relationship row per unordered user pair prevents reverse-direction duplicates.
+create unique index if not exists user_connections_undirected_pair_uidx
+  on public.user_connections (
+    least(requester_id, recipient_id),
+    greatest(requester_id, recipient_id)
+  );
+
+create index if not exists user_connections_requester_status_idx
+  on public.user_connections (requester_id, status, created_at desc);
+
+create index if not exists user_connections_recipient_status_idx
+  on public.user_connections (recipient_id, status, created_at desc);
+
+-- Fail closed. Trusted Edge Functions validate account state, connection policy,
+-- same-company membership where required, block relationships and allowed transitions.
+alter table public.user_connections enable row level security;
+
+comment on table public.user_connections is
+  'Global connection requests and accepted relationships. Direct client access remains closed pending reviewed policies.';
+
+commit;

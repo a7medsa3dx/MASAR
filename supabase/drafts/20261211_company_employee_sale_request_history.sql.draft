@@ -1,0 +1,49 @@
+-- DRAFT ONLY — NOT APPLIED. Depends on the company_id backfill for sale requests.
+-- This RPC exposes sale request status to its active employee without base-table grants.
+begin;
+
+create or replace function public.get_company_employee_sale_request_history(
+  p_company_id uuid,
+  p_page integer
+)
+returns table(company_id uuid, employee_id uuid, request_id text, sale_date date, sale_type text, status text)
+language plpgsql stable security definer
+set search_path = ''
+set row_security = off
+as $function$
+declare
+  v_employee uuid := (select auth.uid());
+begin
+  if v_employee is null or p_company_id is null or (select auth.jwt()->>'is_anonymous') = 'true'
+    or not exists (
+      select 1 from public.company_memberships m
+      join public.companies c on c.id = m.company_id
+      join public.profiles p on p.id = m.user_id
+      where m.company_id = p_company_id and m.user_id = v_employee
+        and m.role = 'member' and m.status = 'active'
+        and c.status = 'active' and p.active is true and p.account_status = 'active'
+    ) then
+    raise exception using errcode = '42501', message = 'Sale request history is not available in this workspace';
+  end if;
+
+  if p_page is null or p_page not between 0 and 999 then
+    raise exception using errcode = '22023', message = 'Invalid sale request history page';
+  end if;
+
+  return query
+  select r.company_id, r.employee_id, r.id::text, r.sale_date::date, r.sale_type::text, r.status::text
+  from public.employee_sale_requests r
+  where r.company_id = p_company_id and r.employee_id = v_employee
+    and r.status in ('pending', 'recorded', 'rejected')
+    and r.sale_type in ('plus', 'triple_zero')
+    and r.sale_date::date between date '0001-01-01' and date '9999-12-31'
+  order by r.sale_date::date desc, r.id desc
+  limit 26 offset (p_page * 25);
+end;
+$function$;
+
+revoke all on function public.get_company_employee_sale_request_history(uuid, integer)
+  from public, anon, authenticated, service_role;
+-- Keep ungranted until the staged tenant backfill and access review pass.
+
+commit;

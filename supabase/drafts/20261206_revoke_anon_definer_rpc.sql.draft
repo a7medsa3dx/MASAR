@@ -1,0 +1,18 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Remove accidental PUBLIC/anon EXECUTE from the 10 anon-executable
+-- SECURITY DEFINER function signatures confirmed in the production ACL catalog.
+-- Authenticated EXECUTE is intentionally retained for compatibility.
+begin;
+
+revoke execute on function public.can_employee_submit_daily_report(uuid, date) from public, anon;
+revoke execute on function public.check_in(double precision, double precision, text) from public, anon;
+revoke execute on function public.check_out(double precision, double precision, text) from public, anon;
+revoke execute on function public.employee_owns_customer(uuid) from public, anon;
+revoke execute on function public.employee_sales_contribution() from public, anon;
+revoke execute on function public.employee_sales_contribution(date) from public, anon;
+revoke execute on function public.is_active_employee() from public, anon;
+revoke execute on function public.notify_missing_checkout() from public, anon;
+revoke execute on function public.set_my_avatar_url(text) from public, anon;
+revoke execute on function public.start_work_policy_vote(uuid) from public, anon;
+
+commit;

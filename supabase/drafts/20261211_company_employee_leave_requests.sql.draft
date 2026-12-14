@@ -1,0 +1,124 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- New private queue: do not assume the optional legacy leave_requests schema.
+-- Requires tenant membership, employee_days_off backfill, and task-setting helper.
+-- Submission is pending only: no balance consumption, approval, or attendance write.
+begin;
+
+create table if not exists private.company_employee_leave_requests (
+  id uuid primary key default pg_catalog.gen_random_uuid(),
+  company_id uuid not null references public.companies(id) on delete cascade,
+  employee_id uuid not null references public.profiles(id) on delete cascade,
+  request_id uuid not null,
+  leave_date date not null,
+  leave_type text not null check (leave_type in ('annual_leave','weekly_day_off')),
+  note text check (pg_catalog.char_length(note)<=500),
+  status text not null default 'pending' check (status in ('pending','approved','rejected','withdrawn')),
+  created_at timestamptz not null default pg_catalog.statement_timestamp(),
+  unique (company_id,employee_id,request_id)
+);
+create unique index if not exists company_employee_leave_one_pending_per_day
+  on private.company_employee_leave_requests(company_id,employee_id,leave_date) where status='pending';
+create index if not exists company_employee_leave_own_recent
+  on private.company_employee_leave_requests(company_id,employee_id,created_at desc,id desc);
+alter table private.company_employee_leave_requests enable row level security;
+revoke all on private.company_employee_leave_requests from public,anon,authenticated,service_role;
+
+create or replace function public.submit_company_employee_leave_request(
+  p_actor uuid,p_company uuid,p_request uuid,p_day date,p_type text,p_note text
+)
+returns table(request_id uuid,leave_date date,leave_type text,status text)
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_today date := (pg_catalog.statement_timestamp() at time zone 'Africa/Cairo')::date;
+  v_note text;
+  v_row private.company_employee_leave_requests%rowtype;
+begin
+  if p_actor is null or p_company is null or p_request is null or p_day is null
+    or not pg_catalog.isfinite(p_day) or p_type is null or p_type not in ('annual_leave','weekly_day_off')
+    or pg_catalog.char_length(p_note)>500 then
+    raise exception using errcode='22023',message='Invalid leave request';
+  end if;
+  v_note:=nullif(pg_catalog.regexp_replace(p_note,'^[[:space:]]+|[[:space:]]+$','','g'),'');
+  -- Serializes requests for the exact author/company; a different company
+  -- or actor is not a substitute, even for the same date or request key.
+  perform 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company and m.user_id=p_actor and m.role='member'
+      and m.status='active' and c.status='active' and p.active is true and p.account_status='active'
+    for no key update of m for share of c,p;
+  if not found then raise exception using errcode='42501',message='Company leave request unavailable'; end if;
+
+  select r.* into v_row from private.company_employee_leave_requests r
+    where r.company_id=p_company and r.employee_id=p_actor and r.request_id=p_request;
+  if found then
+    if v_row.leave_date<>p_day or v_row.leave_type<>p_type or v_row.note is distinct from v_note then
+      raise exception using errcode='PT409',message='Leave request differs';
+    end if;
+    -- An exact retry can read the existing receipt after submission
+    -- is turned off or the date passes, but cannot create a new row.
+    return query select v_row.id,v_row.leave_date,v_row.leave_type,v_row.status;
+    return;
+  end if;
+  if p_day<v_today or p_day>v_today+365 then
+    raise exception using errcode='22023',message='Choose an upcoming Cairo date';
+  end if;
+  if public.get_company_employee_task_setting(
+    p_company,p_actor,'leave_requests_enabled',v_today,'false'::jsonb
+  ) is distinct from 'true'::jsonb then
+    raise exception using errcode='42501',message='Company leave request unavailable';
+  end if;
+  if exists(select 1 from public.employee_days_off d where d.company_id=p_company
+    and d.employee_id=p_actor and d.leave_date=p_day) then
+    raise exception using errcode='PT409',message='Approved leave already exists for this date';
+  end if;
+  if exists(select 1 from private.company_employee_leave_requests r
+    where r.company_id=p_company and r.employee_id=p_actor and r.leave_date=p_day and r.status='pending') then
+    raise exception using errcode='PT409',message='Pending leave request already exists for this date';
+  end if;
+  if (select count(*) from private.company_employee_leave_requests r
+    where r.company_id=p_company and r.employee_id=p_actor and r.status='pending')>=20 then
+    raise exception using errcode='PT429',message='Too many pending leave requests';
+  end if;
+
+  insert into private.company_employee_leave_requests as r(company_id,employee_id,request_id,leave_date,leave_type,note)
+    values(p_company,p_actor,p_request,p_day,p_type,v_note) returning r.* into v_row;
+  return query select v_row.id,v_row.leave_date,v_row.leave_type,v_row.status;
+end;
+$fn$;
+
+-- Read-only receipt history; no note, other employee, or approver details.
+create or replace function public.list_company_employee_leave_requests(p_actor uuid,p_company uuid,p_page integer)
+returns table(request_id uuid,leave_date date,leave_type text,status text,created_at timestamptz)
+language plpgsql stable security definer
+set search_path = ''
+set row_security = off
+as $fn$
+begin
+  if p_page is null or p_page not between 0 and 49 then
+    raise exception using errcode='22023',message='Invalid leave request page';
+  end if;
+  if not exists (
+    select 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company and m.user_id=p_actor and m.role='member'
+      and m.status='active' and c.status='active' and p.active is true and p.account_status='active'
+  ) then raise exception using errcode='42501',message='Company leave request unavailable'; end if;
+  return query select r.id,r.leave_date,r.leave_type,r.status,r.created_at
+    from private.company_employee_leave_requests r
+    where r.company_id=p_company and r.employee_id=p_actor
+    order by r.created_at desc,r.id desc limit 21 offset (p_page*20);
+end;
+$fn$;
+
+revoke all on function public.submit_company_employee_leave_request(uuid,uuid,uuid,date,text,text)
+  from public,anon,authenticated,service_role;
+revoke all on function public.list_company_employee_leave_requests(uuid,uuid,integer)
+  from public,anon,authenticated,service_role;
+grant execute on function public.submit_company_employee_leave_request(uuid,uuid,uuid,date,text,text) to service_role;
+grant execute on function public.list_company_employee_leave_requests(uuid,uuid,integer) to service_role;
+commit;

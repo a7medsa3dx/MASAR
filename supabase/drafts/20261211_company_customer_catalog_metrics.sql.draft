@@ -1,0 +1,25 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Canonical master-board application registrations only. Employee/report
+-- submissions and executed sales are separate; nothing is inferred or linked here.
+-- Requires workspace roles, tenant master backfill/FKs and tenant RLS.
+begin;
+
+create or replace view public.company_customer_catalog_metrics
+with (security_invoker = true)
+as
+select
+  a.company_id,
+  a.application_type_id,
+  t.name as app_name,
+  count(distinct a.master_customer_id) as customers_count,
+  count(*) as application_rows_count,
+  coalesce(sum(a.amount),0) as registered_amount
+from public.master_customer_apps a
+join public.master_customers c on c.company_id = a.company_id and c.id = a.master_customer_id
+join public.application_types t on t.id = a.application_type_id
+where private.has_company_role(a.company_id,array['owner','admin']::text[])
+group by a.company_id,a.application_type_id,t.name;
+
+revoke all on public.company_customer_catalog_metrics from public, anon, authenticated;
+grant select on public.company_customer_catalog_metrics to authenticated;
+commit;

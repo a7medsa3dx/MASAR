@@ -1,0 +1,54 @@
+-- DRAFT ONLY. Requires post foundation and the text/image visibility helper
+-- defined in 20261211_profile_post_images_foundation. Makes no grants.
+begin;
+
+create table private.profile_post_reports (
+  post_id uuid not null references public.profile_text_posts(id) on delete cascade,
+  reporter_id uuid not null references public.profiles(id) on delete cascade,
+  reason text not null check (reason in ('spam','harassment','privacy','other')),
+  created_at timestamptz not null default now(),
+  primary key(post_id,reporter_id)
+);
+alter table private.profile_post_reports enable row level security;
+revoke all on private.profile_post_reports from public,anon,authenticated,service_role;
+
+-- Uses the fixture auth.uid() in local tests. No client calls/generic
+-- invoker privileges, no moderation actions, no reporter or report counts.
+create function public.report_visible_profile_post(p_post uuid,p_reason text)
+returns void
+language plpgsql security invoker set search_path = ''
+as $fn$
+declare
+  viewer uuid := (select auth.uid());
+  eligible boolean;
+begin
+  if viewer is null or p_post is null or (select auth.jwt()->>'is_anonymous')='true' then
+    raise exception using errcode='42501',message='Post cannot be reported.';
+  end if;
+  if p_reason is null or p_reason not in ('spam','harassment','privacy','other') then
+    raise exception using errcode='22023',message='Select a report reason.';
+  end if;
+
+  -- Eligibility and insert use the same database snapshot with no post
+  -- metadata returned. Ignore repeats without changing the original reason.
+  with candidate as materialized (
+    select post.id from public.profile_text_posts post
+    where post.id=p_post and post.removed_at is null
+      and post.author_id<>viewer
+      and private.can_view_profile_text_post(viewer,post.author_id,post.visibility)
+  ), receipt as (
+    insert into private.profile_post_reports(post_id,reporter_id,reason)
+      select id,viewer,p_reason from candidate
+      on conflict (post_id,reporter_id) do nothing
+    returning 1
+  )
+  select exists (select 1 from candidate) into eligible;
+  if not eligible then
+    raise exception using errcode='42501',message='Post cannot be reported.';
+  end if;
+end;
+$fn$;
+revoke all on function public.report_visible_profile_post(uuid,text)
+  from public,anon,authenticated,service_role;
+
+commit;

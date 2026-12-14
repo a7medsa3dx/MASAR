@@ -1,0 +1,23 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Read-only manager projection; requires workspace membership RLS and sale
+-- request company_id backfill. No legacy approve RPC or notification changes.
+begin;
+
+create or replace view public.company_sale_request_queue
+with (security_invoker = true)
+as
+select r.company_id,r.id,r.sale_date,r.sale_type,r.amount,r.status,
+  coalesce(m.display_name,p.full_name) as employee_name
+from public.employee_sale_requests r
+join public.company_memberships m on m.company_id = r.company_id and m.user_id = r.employee_id
+  and m.role = 'member' and m.status in ('active','suspended')
+join public.profiles p on p.id = m.user_id and p.active is true and p.account_status = 'active'
+where private.has_company_role(r.company_id,array['owner','admin']::text[])
+  and r.status in ('pending','recorded','rejected')
+  and r.sale_type in ('plus','triple_zero')
+  and r.sale_date is not null and isfinite(r.sale_date::date)
+  and r.amount > 0 and r.amount::text not in ('NaN','Infinity','-Infinity');
+
+revoke all on public.company_sale_request_queue from public, anon, authenticated;
+grant select on public.company_sale_request_queue to authenticated;
+commit;

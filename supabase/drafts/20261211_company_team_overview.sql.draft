@@ -1,0 +1,25 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Requires workspace membership RLS and company teams foundation/RLS.
+-- Reports active teams and counts only; do not disclose staff identities.
+begin;
+
+create or replace view public.company_team_overview
+with (security_invoker = true)
+as
+select t.company_id,t.id,t.name,t.description, active_assignments.member_count,
+  active_assignments.has_leader
+from public.company_teams t
+cross join lateral (
+  select count(*) filter (where a.team_role='member') as member_count,
+    count(*) filter (where a.team_role='team_leader') > 0 as has_leader
+  from public.company_team_memberships a
+  join public.company_memberships m
+    on m.company_id=a.company_id and m.user_id=a.user_id and m.role=a.company_role and m.status='active'
+  join public.profiles p on p.id=m.user_id and p.active is true and p.account_status='active'
+  where a.company_id=t.company_id and a.team_id=t.id and a.status='active'
+) active_assignments
+where t.status='active' and private.has_company_role(t.company_id,array['owner','admin']::text[]);
+
+revoke all on public.company_team_overview from public, anon, authenticated;
+grant select on public.company_team_overview to authenticated;
+commit;

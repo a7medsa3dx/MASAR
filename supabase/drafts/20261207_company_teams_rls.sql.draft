@@ -1,0 +1,145 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Phase 2b: least-privilege, same-company RLS for teams and assignments.
+-- Requires workspace foundation + workspace RLS + company teams foundation drafts.
+-- All mutations remain server-only through company-team-manage (service role).
+-- Validate on an isolated staging database before any execution.
+begin;
+
+-- Security-definer predicates avoid recursive RLS while deriving visibility
+-- exclusively from the caller's active company membership and trusted assignments.
+create or replace function private.can_view_company_team(
+  p_company_id uuid,
+  p_team_id uuid
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+set row_security = off
+as $function$
+  select
+    private.has_active_company_membership(p_company_id)
+    and exists (
+      select 1
+      from public.company_teams t
+      where t.id = p_team_id
+        and t.company_id = p_company_id
+        and t.status = 'active'
+    )
+    and (
+      exists (
+        select 1
+        from public.company_memberships actor_membership
+        where actor_membership.company_id = p_company_id
+          and actor_membership.user_id = (select auth.uid())
+          and actor_membership.status = 'active'
+          and actor_membership.role in ('owner', 'admin', 'manager')
+      )
+      or exists (
+        select 1
+        from public.company_team_memberships actor_team
+        where actor_team.company_id = p_company_id
+          and actor_team.team_id = p_team_id
+          and actor_team.user_id = (select auth.uid())
+          and actor_team.status = 'active'
+      )
+    );
+$function$;
+
+create or replace function private.can_view_company_team_membership(
+  p_company_id uuid,
+  p_team_id uuid,
+  p_target_user_id uuid
+)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+set row_security = off
+as $function$
+  select
+    private.has_active_company_membership(p_company_id)
+    and exists (
+      select 1
+      from public.company_teams target_team
+      join public.company_memberships target_membership
+        on target_membership.company_id = target_team.company_id
+       and target_membership.user_id = p_target_user_id
+       and target_membership.status = 'active'
+      join public.profiles target_profile
+        on target_profile.id = target_membership.user_id
+       and target_profile.account_status = 'active'
+      where target_team.id = p_team_id
+        and target_team.company_id = p_company_id
+        and target_team.status = 'active'
+    )
+    and (
+      p_target_user_id = (select auth.uid())
+      or exists (
+        select 1
+        from public.company_memberships actor_membership
+        where actor_membership.company_id = p_company_id
+          and actor_membership.user_id = (select auth.uid())
+          and actor_membership.status = 'active'
+          and actor_membership.role in ('owner', 'admin', 'manager')
+      )
+      or exists (
+        select 1
+        from public.company_team_memberships actor_team
+        join public.company_memberships actor_membership
+          on actor_membership.company_id = actor_team.company_id
+         and actor_membership.user_id = actor_team.user_id
+         and actor_membership.status = 'active'
+         and actor_membership.role = 'team_leader'
+        where actor_team.company_id = p_company_id
+          and actor_team.team_id = p_team_id
+          and actor_team.user_id = (select auth.uid())
+          and actor_team.status = 'active'
+      )
+    );
+$function$;
+
+revoke all on function private.can_view_company_team(uuid, uuid) from public, anon, authenticated;
+revoke all on function private.can_view_company_team_membership(uuid, uuid, uuid) from public, anon, authenticated;
+grant execute on function private.can_view_company_team(uuid, uuid) to authenticated;
+grant execute on function private.can_view_company_team_membership(uuid, uuid, uuid) to authenticated;
+
+-- No anonymous or browser-side writes. Authenticated users may read only rows
+-- permitted by role/team visibility predicates below.
+revoke all on public.company_teams, public.company_team_memberships
+  from public, anon, authenticated;
+grant select on public.company_teams, public.company_team_memberships
+  to authenticated;
+
+drop policy if exists company_teams_select_active_company_members
+  on public.company_teams;
+drop policy if exists company_teams_select_visible_teams
+  on public.company_teams;
+create policy company_teams_select_visible_teams
+  on public.company_teams
+  for select
+  to authenticated
+  using (
+    status = 'active'
+    and private.can_view_company_team(company_id, id)
+  );
+
+drop policy if exists company_team_memberships_select_active_company_members
+  on public.company_team_memberships;
+drop policy if exists company_team_memberships_select_visible_assignments
+  on public.company_team_memberships;
+create policy company_team_memberships_select_visible_assignments
+  on public.company_team_memberships
+  for select
+  to authenticated
+  using (
+    status = 'active'
+    and private.can_view_company_team_membership(company_id, team_id, user_id)
+  );
+
+-- Deliberately no INSERT/UPDATE/DELETE policies or grants for authenticated.
+-- The Edge Function validates actor role, target account, company, and team
+-- membership, then performs writes with its server-only service-role client.
+commit;

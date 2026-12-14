@@ -1,0 +1,38 @@
+-- DRAFT ONLY — NOT APPLIED. Depends on the reviewed stable Auth email mapping
+-- and accept_company_invitation. This adds no grants and no account creation.
+begin;
+
+create or replace function public.accept_first_company_invitation(
+  p_token_hash text,p_actor uuid,p_verified_email text
+) returns jsonb
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_email text:=pg_catalog.lower(pg_catalog.btrim(p_verified_email));
+begin
+  if p_actor is null or p_token_hash is null or p_token_hash !~ '^[a-f0-9]{64}$'
+    or v_email is null or pg_catalog.char_length(v_email) not between 5 and 320 then
+    raise exception using errcode='42501',message='Invitation unavailable';
+  end if;
+
+  -- Serialize first-invite attempts for a profile and fail closed on inactive,
+  -- absent, or misbound accounts. A previously suspended membership is not
+  -- a first membership and must not use this route.
+  perform 1 from public.profiles p
+    where p.id=p_actor and p.active is true and p.account_status='active'
+      and pg_catalog.lower(pg_catalog.btrim(p.auth_email))=v_email
+    for no key update;
+  if not found or exists(select 1 from public.company_memberships m where m.user_id=p_actor) then
+    raise exception using errcode='42501',message='Invitation unavailable';
+  end if;
+
+  -- Retain the existing invitation lock, expiry, email, company/team checks,
+  -- atomic membership write, and single-use rule. No session is created here.
+  return public.accept_company_invitation(p_token_hash,p_actor,v_email);
+end;
+$fn$;
+revoke all on function public.accept_first_company_invitation(text,uuid,text)
+  from public,anon,authenticated,service_role;
+commit;

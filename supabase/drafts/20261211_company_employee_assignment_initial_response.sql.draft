@@ -1,0 +1,95 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Internal write path, not granted to the browser or service_role.
+-- Requires tenant columns/keys, current task settings, and isolated
+-- verification of legacy assignment triggers and result constraints.
+begin;
+
+create or replace function private.apply_first_company_customer_assignment_response(
+  p_actor uuid,p_company_id uuid,p_assignment_id uuid,p_result text,p_employee_note text
+)
+returns uuid
+language plpgsql security definer
+set search_path = ''
+set row_security = off
+as $fn$
+declare
+  v_today date := (pg_catalog.statement_timestamp() at time zone 'Africa/Cairo')::date;
+  v_saved uuid;
+  v_customer uuid;
+  v_result public.customer_assignments.result%type;
+  v_note text := nullif(pg_catalog.regexp_replace(p_employee_note,'^[[:space:]]+|[[:space:]]+$','','g'),'');
+begin
+  if p_actor is null or p_company_id is null then
+    raise exception using errcode='42501',message='Company assignment response not allowed';
+  end if;
+  if p_assignment_id is null or p_result is null or
+    p_result not in ('accepted','refused','no_answer','needs_time','wrong_number') or
+    pg_catalog.char_length(p_employee_note)>2000 then
+    raise exception using errcode='22023',message='Invalid assignment response';
+  end if;
+  perform 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    where m.company_id=p_company_id and m.user_id=p_actor
+      and m.role='member' and m.status='active' and c.status='active'
+      and p.active is true and p.account_status='active'
+    for share of c,m,p;
+  if not found or public.get_company_employee_task_setting(
+    p_company_id,p_actor,'customer_assignment_enabled',v_today,'true'::jsonb
+  ) is distinct from 'true'::jsonb then
+    raise exception using errcode='42501',message='Company assignment response not allowed';
+  end if;
+  v_result := p_result;
+  -- Lock the pending row and the same-company customer it points to. A repeat
+  -- observes the completed result after the first submit and cannot overwrite.
+  select a.master_customer_id into v_customer from public.customer_assignments a
+    join public.master_customers c on c.id=a.master_customer_id and c.company_id=a.company_id
+    where a.id=p_assignment_id and a.company_id=p_company_id and a.assigned_to=p_actor and a.result is null
+    for update of a for share of c;
+  if not found then
+    raise exception using errcode='PT409',message='Assignment is unavailable or already answered';
+  end if;
+  update public.customer_assignments a set result=v_result,employee_note=v_note
+    where a.id=p_assignment_id and a.company_id=p_company_id and a.assigned_to=p_actor and a.result is null
+      and a.master_customer_id=v_customer
+    returning a.id into v_saved;
+  if v_saved is distinct from p_assignment_id or not exists (
+    select 1 from public.customer_assignments a
+    join public.master_customers c on c.id=a.master_customer_id and c.company_id=a.company_id
+    where a.id=p_assignment_id and a.company_id=p_company_id and a.assigned_to=p_actor
+      and a.master_customer_id=v_customer and a.result::text=p_result and a.employee_note is not distinct from v_note
+  ) then
+    raise exception using errcode='PT409',message='Assignment response could not be confirmed';
+  end if;
+  return v_saved;
+end;
+$fn$;
+
+revoke all on function private.apply_first_company_customer_assignment_response(uuid,uuid,uuid,text,text)
+  from public, anon, authenticated, service_role;
+
+-- Retain the original ungranted private entry point for existing draft reviews.
+create or replace function private.respond_to_company_customer_assignment(
+  p_company_id uuid,p_assignment_id uuid,p_result text,p_employee_note text
+) returns uuid
+language sql security definer set search_path = ''
+as $fn$
+  select private.apply_first_company_customer_assignment_response(
+    (select auth.uid()),p_company_id,p_assignment_id,p_result,p_employee_note);
+$fn$;
+revoke all on function private.respond_to_company_customer_assignment(uuid,uuid,text,text)
+  from public, anon, authenticated, service_role;
+
+-- For an Edge service with an independently verified employee Auth user.
+-- This remains unusable to all API roles until separately reviewed and granted.
+create or replace function public.submit_company_employee_assignment_response(
+  p_actor uuid,p_company_id uuid,p_assignment_id uuid,p_result text,p_employee_note text
+) returns table(assignment_id uuid,company_id uuid,result text)
+language sql security definer set search_path = ''
+as $fn$
+  select private.apply_first_company_customer_assignment_response(
+    p_actor,p_company_id,p_assignment_id,p_result,p_employee_note),p_company_id,p_result;
+$fn$;
+revoke all on function public.submit_company_employee_assignment_response(uuid,uuid,uuid,text,text)
+  from public, anon, authenticated, service_role;
+commit;

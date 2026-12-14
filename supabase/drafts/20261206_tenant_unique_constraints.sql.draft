@@ -1,0 +1,138 @@
+-- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
+-- Phase 2f: replace legacy single-company uniqueness with company-scoped uniqueness.
+-- Requires company_id backfill and composite tenant FK drafts first.
+-- Do not apply until frontend upsert conflict targets include company_id.
+begin;
+
+-- One open campaign per company, not one open campaign globally.
+drop index if exists public.ad_campaigns_one_open_uidx;
+create unique index ad_campaigns_one_open_per_company_uidx
+  on public.ad_campaigns (company_id, status)
+  where status = 'open';
+
+-- Customer identity matching is private to each company.
+drop index if exists public.master_customers_phone_uidx;
+create unique index master_customers_company_phone_uidx
+  on public.master_customers (company_id, phone);
+
+drop index if exists public.master_customers_whatsapp_username_uidx;
+create unique index master_customers_company_whatsapp_uidx
+  on public.master_customers (company_id, whatsapp_username_normalized)
+  where whatsapp_username_normalized is not null;
+
+-- Attendance and daily reporting are per employee, per company, per date.
+alter table public.attendance
+  drop constraint attendance_employee_id_work_date_key;
+alter table public.attendance
+  add constraint attendance_company_employee_work_date_key
+  unique (company_id, employee_id, work_date);
+
+alter table public.daily_reports
+  drop constraint daily_reports_one_per_day;
+alter table public.daily_reports
+  add constraint daily_reports_company_employee_day_key
+  unique (company_id, employee_id, report_date);
+
+alter table public.daily_report_deferrals
+  drop constraint daily_report_deferrals_unique;
+alter table public.daily_report_deferrals
+  add constraint daily_report_deferrals_company_employee_day_key
+  unique (company_id, employee_id, report_date);
+
+alter table public.daily_report_exemptions
+  drop constraint daily_report_exemptions_employee_id_report_date_key;
+alter table public.daily_report_exemptions
+  add constraint daily_report_exemptions_company_employee_day_key
+  unique (company_id, employee_id, report_date);
+
+alter table public.employee_days_off
+  drop constraint employee_days_off_employee_id_leave_date_key;
+alter table public.employee_days_off
+  add constraint employee_days_off_company_employee_date_key
+  unique (company_id, employee_id, leave_date);
+
+-- Automated deductions, smart messages and task settings are company-specific.
+drop index if exists public.employee_deductions_employee_date_auto_uidx;
+create unique index employee_deductions_company_employee_date_auto_uidx
+  on public.employee_deductions (company_id, employee_id, report_date, deduction_type)
+  where deduction_type in ('late_report','late_check_in','early_check_out');
+
+alter table public.employee_smart_message_deliveries
+  drop constraint employee_smart_message_delive_employee_id_event_key_period__key;
+alter table public.employee_smart_message_deliveries
+  add constraint employee_smart_deliveries_company_employee_event_period_key
+  unique (company_id, employee_id, event_key, period_key);
+
+alter table public.employee_smart_messages
+  drop constraint employee_smart_messages_employee_id_event_key_key;
+alter table public.employee_smart_messages
+  add constraint employee_smart_messages_company_employee_event_key
+  unique (company_id, employee_id, event_key);
+
+alter table public.employee_task_settings
+  drop constraint employee_task_settings_employee_id_setting_key_effective_fr_key;
+alter table public.employee_task_settings
+  add constraint employee_task_settings_company_employee_key_date_key
+  unique (company_id, employee_id, setting_key, effective_from);
+
+-- Targets and work-policy versions must be independent for every company.
+alter table public.monthly_company_targets
+  drop constraint monthly_company_targets_month_start_key;
+alter table public.monthly_company_targets
+  add constraint monthly_company_targets_company_month_key
+  unique (company_id, month_start);
+
+alter table public.monthly_employee_targets
+  drop constraint monthly_employee_targets_employee_id_month_start_key;
+alter table public.monthly_employee_targets
+  add constraint monthly_employee_targets_company_employee_month_key
+  unique (company_id, employee_id, month_start);
+
+alter table public.work_policy_releases
+  drop constraint work_policy_releases_version_number_key;
+alter table public.work_policy_releases
+  add constraint work_policy_releases_company_version_key
+  unique (company_id, version_number);
+
+drop index if exists public.idx_work_policy_one_published_release;
+create unique index work_policy_one_published_release_per_company_uidx
+  on public.work_policy_releases (company_id)
+  where status = 'published';
+
+-- Employment terms belong to a company membership, not to a global user alone.
+alter table public.employee_employment_terms
+  drop constraint unique_employee_terms_version;
+alter table public.employee_employment_terms
+  add constraint employee_employment_terms_company_version_key
+  unique (company_id, employee_id, version_number);
+
+drop index if exists public.idx_one_published_terms_per_employee;
+create unique index employee_employment_one_published_per_company_uidx
+  on public.employee_employment_terms (company_id, employee_id)
+  where status = 'published';
+
+drop index if exists public.one_draft_per_employee;
+create unique index employee_employment_one_draft_per_company_uidx
+  on public.employee_employment_terms (company_id, employee_id)
+  where status = 'draft';
+
+-- These one-row-per-user tables become one-row-per-company-membership.
+alter table public.employee_work_schedules
+  drop constraint employee_work_schedules_pkey;
+alter table public.employee_work_schedules
+  add constraint employee_work_schedules_pkey
+  primary key (company_id, employee_id);
+
+alter table public.employee_leave_settings
+  drop constraint employee_leave_settings_pkey;
+alter table public.employee_leave_settings
+  add constraint employee_leave_settings_pkey
+  primary key (company_id, employee_id);
+
+-- Keep global identity invariants global during this phase:
+-- profiles.username unique globally; profiles.employee_code remains globally
+-- unique until all frontend employee-code reads/upserts are moved to memberships.
+-- employee_push_subscriptions.endpoint and employee_chat_preferences.user_id
+-- remain global device/user preferences by design.
+
+commit;
