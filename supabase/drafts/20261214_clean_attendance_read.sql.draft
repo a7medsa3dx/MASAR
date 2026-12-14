@@ -1,0 +1,7 @@
+BEGIN;
+CREATE FUNCTION private.clean_attendance_enabled(p_company_id uuid) RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path='' AS $$ SELECT private.has_active_company_membership(p_company_id) AND EXISTS (SELECT 1 FROM public.company_enabled_modules m WHERE m.company_id=p_company_id AND m.module_key='attendance' AND m.enabled) $$;
+REVOKE ALL ON FUNCTION private.clean_attendance_enabled(uuid) FROM PUBLIC,anon,authenticated;
+GRANT EXECUTE ON FUNCTION private.clean_attendance_enabled(uuid) TO authenticated;
+CREATE POLICY clean_attendance_read ON public.attendance FOR SELECT TO authenticated USING (private.clean_attendance_enabled(company_id) AND (employee_id=(SELECT auth.uid()) OR private.has_company_role(company_id,ARRAY['owner','admin'])));
+GRANT SELECT ON public.attendance TO authenticated;
+COMMIT;
