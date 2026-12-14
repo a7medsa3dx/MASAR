@@ -9583,6 +9583,29 @@ async function mountCompanySalesPerformance() {
           card.append(el("p",name+": "+value));
         }
         result.replaceChildren(card);
+        if (window.TEAMHUB_CLEAN_TARGET_WRITES_ENABLED === true && ["owner","admin"].includes(scope.role)) {
+          const form=el("form",""); form.className="card";
+          const staff=el("select",""), amount=el("input",""), save=el("button",tr("حفظ الهدف","Save target")), feedback=el("p","");
+          staff.setAttribute("aria-label",tr("نوع الهدف","Target recipient"));
+          amount.setAttribute("aria-label",tr("المبلغ","Amount")); amount.type="number"; amount.min="0.01"; amount.step="any"; amount.required=true;
+          const companyOption=el("option",tr("هدف الشركة","Company target")); companyOption.value=""; staff.append(companyOption);
+          for(const person of employees){const o=el("option",person.full_name||"—");o.value=person.employee_id;staff.append(o);}
+          save.type="submit"; save.className="btn"; feedback.setAttribute("role","status");
+          form.append(staff,amount,save,feedback); result.append(form);
+          form.onsubmit=async event=>{
+            event.preventDefault();
+            const employeeId=staff.value||null, value=Number(amount.value);
+            const valid=()=>current() && data.isCurrent() && form.isConnected && window.TEAMHUB_CLEAN_TARGET_WRITES_ENABLED===true;
+            if(!valid() || save.disabled || (employeeId && !employees.some(p=>p.employee_id===employeeId))) return;
+            save.disabled=true;
+            try {
+              const {saveCleanTarget}=await import("./platform/clean-targets-client.mjs");
+              const saved=await saveCleanTarget({supabase:db,companyId:scope.companyId,employeeId,month:selectedMonth,amount:value,isCurrent:valid});
+              if(saved.isCurrent && valid()) await load();
+            } catch(error) {if(valid()) feedback.textContent=tr("تعذر حفظ الهدف.","Could not save target.");}
+            finally {if(valid()) save.disabled=false;}
+          };
+        }
         const ledger = $("companySalesLedger");
         const drawLedger = () => {
           ledger.classList.remove("hide-me");
