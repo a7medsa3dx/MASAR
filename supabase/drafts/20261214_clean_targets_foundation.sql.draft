@@ -1,0 +1,31 @@
+-- Clean workspace candidate only. Do not apply to legacy production.
+-- No legacy commission rules or automatic targets.
+BEGIN;
+ALTER TABLE public.company_memberships ADD CONSTRAINT clean_membership_company_user_unique UNIQUE (company_id,user_id);
+CREATE TABLE public.monthly_company_targets (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ company_id uuid NOT NULL REFERENCES public.companies(id),
+ month_start date NOT NULL CHECK (extract(day from month_start)=1),
+ target_amount numeric NOT NULL CHECK (target_amount>=0 AND target_amount<'Infinity'::numeric),
+ created_by uuid,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(company_id,month_start),
+ FOREIGN KEY(company_id,created_by) REFERENCES public.company_memberships(company_id,user_id)
+);
+CREATE TABLE public.monthly_employee_targets (
+ id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
+ company_id uuid NOT NULL REFERENCES public.companies(id),
+ employee_id uuid NOT NULL,
+ month_start date NOT NULL CHECK (extract(day from month_start)=1),
+ target_amount numeric NOT NULL CHECK (target_amount>=0 AND target_amount<'Infinity'::numeric),
+ created_by uuid,
+ created_at timestamptz NOT NULL DEFAULT now(),
+ UNIQUE(company_id,employee_id,month_start),
+ FOREIGN KEY(company_id,employee_id) REFERENCES public.company_memberships(company_id,user_id),
+ FOREIGN KEY(company_id,created_by) REFERENCES public.company_memberships(company_id,user_id)
+);
+ALTER TABLE public.monthly_company_targets ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.monthly_employee_targets ENABLE ROW LEVEL SECURITY;
+REVOKE ALL ON public.monthly_company_targets,public.monthly_employee_targets FROM anon,authenticated;
+-- Fail closed until module-aware read and writer gateways are reviewed.
+COMMIT;
