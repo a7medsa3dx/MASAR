@@ -1,0 +1,39 @@
+name: Isolated native logical restore
+on:
+  workflow_dispatch:
+  push:
+    branches: [naghm/continuous-development]
+    paths: ['.github/workflows/isolated-native-restore.yml']
+permissions:
+  contents: read
+jobs:
+  restore:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated dependencies
+        run: npm install --prefix "$RUNNER_TEMP/native" --no-audit --no-fund embedded-postgres@17.12.0-beta.19 pg@8.16.3
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl --fail --location https://www.postgresql.org/media/keys/ACCC4CF8.asc -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc
+          echo 'deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt noble-pgdg main' | sudo tee /etc/apt/sources.list.d/pgdg.list
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client-17
+      - name: Verify separate cluster restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TEAMHUB_TEST_EMBEDDED_POSTGRES_MODULE="$RUNNER_TEMP/native/node_modules/embedded-postgres/dist/index.js"
+          export TEAMHUB_TEST_PG_MODULE="$RUNNER_TEMP/native/node_modules/pg/lib/index.js"
+          export TEAMHUB_TEST_PG_DUMP=/usr/lib/postgresql/17/bin/pg_dump
+          export TEAMHUB_TEST_PG_RESTORE=/usr/lib/postgresql/17/bin/pg_restore
+          "$TEAMHUB_TEST_PG_DUMP" --version
+          "$TEAMHUB_TEST_PG_RESTORE" --version
+          node scripts/check-operational-postgres-isolated.mjs | tee "$RUNNER_TEMP/restore.log"
+          grep -F 'Tenancy first-wave logical restore: separate PostgreSQL cluster restored all 52 pre-migration rows, settings, enabled hooks and grant; migrated source unchanged.' "$RUNNER_TEMP/restore.log"
+          grep -F 'Logical pg_dump/pg_restore to a separate disposable PostgreSQL cluster: restored rows, RLS and grants; source unchanged.' "$RUNNER_TEMP/restore.log"

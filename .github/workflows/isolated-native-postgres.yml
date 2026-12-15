@@ -1,0 +1,25 @@
+name: Isolated native PostgreSQL
+on:
+  workflow_dispatch:
+  push:
+    branches: [naghm/continuous-development]
+    paths: ['.github/workflows/isolated-native-postgres.yml']
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install isolated dependencies
+        run: npm install --prefix "$RUNNER_TEMP/native" --no-audit --no-fund embedded-postgres@17.12.0-beta.19 pg@8.16.3
+      - name: Run disposable PostgreSQL acceptance
+        shell: bash
+        run: |
+          export TEAMHUB_TEST_EMBEDDED_POSTGRES_MODULE="$RUNNER_TEMP/native/node_modules/embedded-postgres/dist/index.js"
+          export TEAMHUB_TEST_PG_MODULE="$RUNNER_TEMP/native/node_modules/pg/lib/index.js"
+          node scripts/check-operational-postgres-isolated.mjs
