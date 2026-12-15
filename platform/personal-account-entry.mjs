@@ -14,6 +14,8 @@ export async function startPersonalAccount({
   const link=consumePersonalAccountLink(windowRef);
   const [{createClient},{mountPersonalCv}]=await Promise.all([loadSdk(),loadProfile()]);
   const supabase=createPersonalAccountClient(createClient,config.backendOrigin,config.publishableKey);
+  // Normalize the legacy workspace flag; explicit granular settings take precedence.
+  config={...config,workspaceListEnabled:config.workspaceListEnabled??(config.workspaces===true)};
   const [list,create,editor,inbox,interest,saleTypes,commissionSummary,commissionReview,targetReview,targetSave,reportsSetting]=await Promise.all([
     config.workspaceListEnabled===true?import("./personal-workspace-list.mjs"):null,
     config.workspaceListEnabled===true&&config.workspaceCreateEnabled===true?import("./personal-company-create.mjs"):null,
