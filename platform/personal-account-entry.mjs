@@ -15,7 +15,10 @@ export async function startPersonalAccount({
   const [{createClient},{mountPersonalCv}]=await Promise.all([loadSdk(),loadProfile()]);
   const supabase=createPersonalAccountClient(createClient,config.backendOrigin,config.publishableKey);
   // Normalize the legacy workspace flag; explicit granular settings take precedence.
-  config={...config,workspaceListEnabled:config.workspaceListEnabled??(config.workspaces===true)};
+  // Keep the legacy customization route available only when explicitly selected.
+  const useLegacyWorkspace=config.workspaceListEnabled===undefined&&config.workspaces===true;
+  const mountWorkspaces=useLegacyWorkspace?(await import("./workspace-panel.mjs")).mountWorkspaces:undefined;
+  config={...config,workspaceListEnabled:config.workspaceListEnabled===true};
   const [list,create,editor,inbox,interest,saleTypes,commissionSummary,commissionReview,targetReview,targetSave,reportsSetting]=await Promise.all([
     config.workspaceListEnabled===true?import("./personal-workspace-list.mjs"):null,
     config.workspaceListEnabled===true&&config.workspaceCreateEnabled===true?import("./personal-company-create.mjs"):null,
@@ -33,7 +36,7 @@ export async function startPersonalAccount({
       import("./personal-company-reports-setting.mjs"):null,
   ]);
   const interestSlug=interest?.personalInterestSlug(interestUrl);
-  return mountPersonalAccountShell({root,windowRef,supabase,enabled:true,link,mountProfile:mountPersonalCv,
+  return mountPersonalAccountShell({root,windowRef,supabase,enabled:true,link,mountWorkspaces,mountProfile:mountPersonalCv,
     mountInterestSend:interestSlug?args=>interest.mountPersonalCompanyInterestSend({...args,config,slug:interestSlug}):null,mountInterestInbox:inbox?args=>inbox.mountPersonalCompanyInterestInbox({...args,showSharedCv:config.workspaceInterestSharedCvEnabled===true}):null,mountPublicPageEditor:editor?.mountPersonalCompanyPublicPage,mountSaleTypes:saleTypes?.mountPersonalCompanySaleTypes,mountCommissionSummary:commissionSummary?args=>commissionSummary.mountPersonalCompanyCommissionSummary({...args,mountReview:commissionReview?.mountCommissionReview}):null,mountTargetReview:targetReview?args=>targetReview.mountPersonalCompanyMonthlyTargetReview({...args,showEmployeeReview:config.workspaceEmployeeTargetReviewEnabled===true,mountSave:targetSave?.mountPersonalCompanyMonthlyTargetSave}):null,mountReportsSetting:reportsSetting?.mountPersonalCompanyReportsSetting,showWorkspaceModules:config.workspaceModulesEnabled===true,mountWorkspaceList:list?.mountPersonalWorkspaceList,mountCompanyCreate:create?.mountPersonalCompanyCreate});
 }
 
