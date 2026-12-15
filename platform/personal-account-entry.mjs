@@ -7,7 +7,7 @@ export async function startPersonalAccount({
   loadProfile=()=>import("./personal-cv-view.mjs"),
 }={}){
   if(config?.enabled!==true||windowRef.location.origin!==config.appOrigin||
-    !/^\/personal(?:\/confirm)?\/?$/.test(windowRef.location.pathname)||windowRef.navigator.serviceWorker?.controller)return null;
+    !/^\/personal(?:\.html|\/confirm)?\/?$/.test(windowRef.location.pathname)||windowRef.navigator.serviceWorker?.controller)return null;
   const root=windowRef.document.getElementById("personal-account");
   if(!root)return null;
   const interestUrl=new URL(windowRef.location.href);
