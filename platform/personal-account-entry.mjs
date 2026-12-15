@@ -43,7 +43,26 @@ export async function startPersonalAccount({
 const configElement=globalThis.document?.getElementById("personal-account-config");
 if(configElement){
   const config=JSON.parse(configElement.textContent);
-  if(config?.enabled===true)void startPersonalAccount({config}).catch(()=>{
-    // The unavailable message stays visible when the configured entry cannot start.
+  if(config?.enabled===true)void (async()=>{
+    const status=document.querySelector("#personal-account > p");
+    // Only retire our own legacy root worker on the explicitly configured production origin.
+    if(location.origin===config.appOrigin&&config.appOrigin==="https://teamhub-pro.pages.dev"&&/^\/personal(?:\.html|\/confirm)?\/?$/.test(location.pathname)&&navigator.serviceWorker?.controller){
+      const registration=await navigator.serviceWorker.getRegistration();
+      if(registration?.scope===location.origin+"/"&&navigator.serviceWorker.controller.scriptURL===location.origin+"/service-worker.js"){
+        if(status)status.textContent="جارٍ تحديث نسخة الحساب الشخصي. افتح الصفحة مرة أخرى إذا لزم الأمر.";
+        if(await registration.unregister()){
+          location.reload();
+          return;
+        }
+      }
+      if(status)status.textContent="أغلق تبويبات TeamHub القديمة وافتح الحساب الشخصي من نافذة جديدة.";
+      return;
+    }
+    const mounted=await startPersonalAccount({config});
+    if(!mounted&&status?.isConnected)status.textContent="تعذّر بدء الحساب الشخصي: تحقق من عنوان الصفحة.";
+  })().catch(error=>{
+    console.error("Personal account initialization failed",error?.name);
+    const status=document.querySelector("#personal-account > p");
+    if(status)status.textContent="تعذّر تحميل الحساب الشخصي. حاول تحديث الصفحة.";
   });
 }
