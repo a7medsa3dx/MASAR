@@ -160,6 +160,12 @@ export async function buildStagingPreview({outDir,sourceDir=ROOT,employeeTaskCom
     directory=raw.replace(anchor,(_m,a,b)=>a+JSON.stringify({enabled:true,appOrigin,backendOrigin,publishableKey,
       interestSendEnabled:personalSignupEnabled===true&&personalCompanyInterestSendEnabled===true})+b)
       .replace(policy,"connect-src "+backendOrigin);
+    // The isolated directory uses the read-only, credential-free directory contract.
+    const entryTag='/platform/public-companies-entry.mjs';
+    if(directory.includes(entryTag)){
+      if(directory.split(entryTag).length!==2)throw new Error("Ambiguous directory entry");
+      directory=directory.replace(entryTag,"/platform/public-company-directory.mjs");
+    }else if(!directory.includes("/platform/public-company-directory.mjs"))throw new Error("Missing directory entry");
     verifyRuntime(directory,checks,"companies.html");
     const home=/<main class="container">/g;
     unique(personalIndex,home,"directory preview navigation");
