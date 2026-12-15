@@ -1,2 +1,5 @@
 /invite /index.html 200
 /platform-registry /index.html 200
+
+/personal/confirm /personal.html 200
+/personal/confirm/ /personal.html 200
