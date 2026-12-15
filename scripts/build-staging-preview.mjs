@@ -122,8 +122,8 @@ export async function buildStagingPreview({outDir,sourceDir=ROOT,employeeTaskCom
   if(personalSignupEnabled===true){
     const {appOrigin,backendOrigin,publishableKey}=validateStagingConfig(config);
     const personalSource=await readFile(join(source,"personal.html"),"utf8");
-    const configAnchor=/(<script id="personal-account-config" type="application\/json">)null(<\/script>)/g;
-    const policyAnchor=/connect-src 'none'/g;
+    const configAnchor=/(<script id="personal-account-config" type="application\/json">)(?:null|\{[^\r\n]*\})(<\/script>)/g;
+    const policyAnchor=/connect-src (?:'none'|https:\/\/[a-z0-9-]+\.supabase\.co)(?=;)/g;
     unique(personalSource,configAnchor,"personal preview configuration");
     unique(personalSource,policyAnchor,"personal preview connection policy");
     const personalConfig={enabled:true,appOrigin,backendOrigin,publishableKey,workspaceListEnabled:personalWorkspaceListEnabled===true,
