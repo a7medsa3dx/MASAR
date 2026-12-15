@@ -1,0 +1,176 @@
+-- Isolated rollout migration. Depends on the workspace membership foundation.
+begin;
+
+create table private.company_public_pages (
+  company_id uuid primary key references public.companies(id) on delete cascade,
+  name text not null check (char_length(name) between 1 and 120),
+  summary text not null check (char_length(summary)<=1600),
+  logo_png text check (char_length(logo_png)<=174764),
+  published boolean not null default false
+);
+create table private.company_recruiters (
+  company_id uuid not null,
+  user_id uuid not null,
+  primary key(company_id,user_id),
+  foreign key(company_id,user_id) references public.company_memberships(company_id,user_id) on delete cascade
+);
+create table private.company_interest_requests (
+  id uuid primary key default gen_random_uuid(),
+  company_id uuid not null references public.companies(id) on delete cascade,
+  applicant_id uuid not null references public.profiles(id) on delete cascade,
+  message text not null check (char_length(message) between 1 and 1000),
+  selected_fields text[] not null,
+  shared_profile jsonb not null,
+  created_at timestamptz not null default now(),
+  unique(company_id,applicant_id)
+);
+alter table private.company_public_pages enable row level security;
+alter table private.company_recruiters enable row level security;
+alter table private.company_interest_requests enable row level security;
+revoke all on private.company_public_pages,private.company_recruiters,private.company_interest_requests
+  from public,anon,authenticated,service_role;
+
+create function public.company_recruiting(p_actor uuid,p_action text,p_company uuid,p_data jsonb)
+returns jsonb language plpgsql security definer set search_path='' set row_security=off
+as $fn$
+declare
+  v_role text;
+  v_recruiter boolean;
+  v_logo text;
+  v_page private.company_public_pages%rowtype;
+  v_interest private.company_interest_requests%rowtype;
+  v_recruiter_id uuid;
+  v_message text;
+  v_fields text[];
+  v_profile jsonb := '{}'::jsonb;
+  v_slug text;
+begin
+  if p_action='directory' then
+    return coalesce((select jsonb_agg(to_jsonb(entry)) from (
+      select c.slug,p.name,p.summary,p.logo_png
+      from private.company_public_pages p join public.companies c on c.id=p.company_id
+      where c.status='active' and p.published
+        and c.slug > coalesce(p_data->>'after','')
+      order by c.slug limit 25
+    ) entry),'[]'::jsonb);
+  elsif p_action='page' then
+    return (select jsonb_build_object('slug',c.slug,'name',p.name,'summary',p.summary,'logo_png',p.logo_png)
+      from private.company_public_pages p join public.companies c on c.id=p.company_id
+      where c.slug=p_data->>'slug' and c.status='active' and p.published);
+  end if;
+
+  if p_actor is null or not exists(select 1 from public.profiles
+    where id=p_actor and active is true and account_status='active') then
+    raise exception using errcode='42501',message='Company action unavailable';
+  end if;
+
+  if p_action='interest' then
+    -- Share an explicit snapshot only. The request never inserts a membership.
+    v_message := btrim(p_data->>'message');
+    select coalesce(array_agg(distinct key order by key),array[]::text[]) into v_fields
+      from jsonb_array_elements_text(p_data->'fields') AS fields(key);
+    if v_message is null or char_length(v_message) not between 1 and 1000
+      or not v_fields <@ array['title','bio','experience','education','skills','achievements']::text[] then
+      raise exception using errcode='22023',message='Invalid interest request';
+    end if;
+    select p.company_id into p_company from private.company_public_pages p
+      join public.companies c on c.id=p.company_id
+      where c.slug=p_data->>'slug' and c.status='active' and p.published for share of p,c;
+    if not found then raise exception using errcode='42501',message='Company action unavailable'; end if;
+    perform pg_advisory_xact_lock(hashtextextended('company-interest:'||p_company::text||':'||p_actor::text,0));
+    select * into v_interest from private.company_interest_requests
+      where company_id=p_company and applicant_id=p_actor;
+    if found then
+      if v_interest.message<>v_message or v_interest.selected_fields<>v_fields then
+        raise exception using errcode='PT409',message='Interest was already submitted';
+      end if;
+      return jsonb_build_object('id',v_interest.id);
+    end if;
+    if cardinality(v_fields)>0 then
+      -- Optional bridge to the independently delivered CV schema.
+      if to_regclass('private.personal_cvs') is null then
+        raise exception using errcode='22023',message='CV sharing is unavailable';
+      end if;
+      execute 'select coalesce(jsonb_object_agg(e.key,e.value),''{}''::jsonb)
+        from private.personal_cvs cv cross join lateral jsonb_each(cv.fields) e
+        where cv.user_id=$1 and e.key=any($2) and jsonb_typeof(e.value)=''string''
+          and btrim(e.value #>> ''{}'')<>''''' into v_profile using p_actor,v_fields;
+      if exists(select 1 from unnest(v_fields) k where not v_profile ? k) then
+        raise exception using errcode='22023',message='Selected CV fields must be saved first';
+      end if;
+    end if;
+    insert into private.company_interest_requests(company_id,applicant_id,message,selected_fields,shared_profile)
+      values(p_company,p_actor,v_message,v_fields,v_profile) returning * into v_interest;
+    return jsonb_build_object('id',v_interest.id);
+  end if;
+
+  if p_action='own_cv_fields' then
+    if to_regclass('private.personal_cvs') is null then return '{}'::jsonb; end if;
+    execute 'select coalesce(jsonb_object_agg(e.key,e.value),''{}''::jsonb)
+      from private.personal_cvs cv cross join lateral jsonb_each(cv.fields) e
+      where cv.user_id=$1 and e.key=any($2) and jsonb_typeof(e.value)=''string''
+        and btrim(e.value #>> ''{}'')<>''''' into v_profile using p_actor,
+      array['title','bio','experience','education','skills','achievements']::text[];
+    return v_profile;
+  end if;
+
+  if p_action='workspaces' then
+    return coalesce((select jsonb_agg(to_jsonb(entry)) from (
+      select c.id,c.name,c.slug,m.role in ('owner','admin') as can_publish,m.role='owner' as can_delegate,
+        (m.role='owner' or r.user_id is not null) as can_read
+      from public.company_memberships m join public.companies c on c.id=m.company_id
+      left join private.company_recruiters r on r.company_id=m.company_id and r.user_id=m.user_id
+      where m.user_id=p_actor and m.status='active' and c.status='active'
+        and (m.role in ('owner','admin') or r.user_id is not null)
+      order by c.name,c.id
+    ) entry),'[]'::jsonb);
+  end if;
+
+  select m.role,c.slug into v_role,v_slug from public.company_memberships m
+    join public.companies c on c.id=m.company_id
+    where m.company_id=p_company and m.user_id=p_actor and m.status='active' and c.status='active'
+    for share of m,c;
+  if not found then raise exception using errcode='42501',message='Company action unavailable'; end if;
+  select true into v_recruiter from private.company_recruiters
+    where company_id=p_company and user_id=p_actor for share;
+
+  if p_action in ('edit','editor') and v_role in ('owner','admin') then
+    if p_action='edit' then
+      select logo_png into v_logo from private.company_public_pages where company_id=p_company for update;
+      insert into private.company_public_pages(company_id,name,summary,logo_png,published)
+        values(p_company,btrim(p_data->>'name'),btrim(p_data->>'summary'),
+          case when p_data ? 'logo_png' then p_data->>'logo_png' else v_logo end,(p_data->>'published')::boolean)
+        on conflict(company_id) do update set name=excluded.name,summary=excluded.summary,
+          logo_png=case when p_data ? 'logo_png' then excluded.logo_png else company_public_pages.logo_png end,
+          published=excluded.published;
+    end if;
+    select * into v_page from private.company_public_pages where company_id=p_company;
+    return jsonb_build_object('slug',v_slug,'name',v_page.name,'summary',v_page.summary,
+      'logo_png',v_page.logo_png,'published',coalesce(v_page.published,false));
+  elsif p_action='inbox' and (v_role='owner' or v_recruiter is true) then
+    return coalesce((select jsonb_agg(to_jsonb(entry)) from (
+      select id,message,shared_profile,created_at from private.company_interest_requests
+      where company_id=p_company and (created_at,id)<(
+        coalesce((p_data->>'before')::timestamptz,'infinity'::timestamptz),
+        coalesce((p_data->>'before_id')::uuid,'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid))
+      order by created_at desc,id desc limit 25
+    ) entry),'[]'::jsonb);
+  elsif p_action='delegate' and v_role='owner' then
+    v_recruiter_id := (p_data->>'user_id')::uuid;
+    if (p_data->>'enabled')::boolean then
+      perform 1 from public.company_memberships m join public.profiles p on p.id=m.user_id
+        where m.company_id=p_company and m.user_id=v_recruiter_id and m.status='active'
+          and p.active is true and p.account_status='active' for share of m,p;
+      if not found then raise exception using errcode='42501',message='Company action unavailable'; end if;
+      insert into private.company_recruiters values(p_company,v_recruiter_id) on conflict do nothing;
+    else
+      delete from private.company_recruiters where company_id=p_company and user_id=v_recruiter_id;
+    end if;
+    return jsonb_build_object('updated',true);
+  end if;
+  raise exception using errcode='42501',message='Company action unavailable';
+end;
+$fn$;
+revoke all on function public.company_recruiting(uuid,text,uuid,jsonb) from public,anon,authenticated,service_role;
+grant execute on function public.company_recruiting(uuid,text,uuid,jsonb) to service_role;
+commit;
