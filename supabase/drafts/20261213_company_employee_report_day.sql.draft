@@ -1,0 +1,51 @@
+-- DRAFT ONLY. Read-only report date for the exact active employee workspace.
+-- This helper does not authorize report writes or change any date consumer.
+-- A future trusted gateway must supply a verified actor and server instant.
+begin;
+create function private.resolve_company_employee_report_day(
+  p_actor uuid,p_company uuid,p_instant timestamptz
+)
+returns jsonb
+language plpgsql stable security invoker
+set search_path='' set row_security=off as $fn$
+declare
+  company_slug text;
+  company_zone text;
+  report_day date;
+begin
+  if p_actor is null or p_company is null then
+    raise insufficient_privilege using message='Company report day unavailable';
+  end if;
+  if p_instant is null or not pg_catalog.isfinite(p_instant) then
+    raise invalid_parameter_value using message='An exact report instant is required';
+  end if;
+  begin
+    select c.slug,s.timezone into strict company_slug,company_zone
+      from public.company_memberships m
+      join public.companies c on c.id=m.company_id
+      join public.profiles p on p.id=m.user_id
+      left join public.company_workspace_settings s on s.company_id=c.id
+      where m.company_id=p_company and m.user_id=p_actor and m.role='member' and m.status='active'
+        and c.status='active' and p.active is true and p.account_status='active';
+  exception when no_data_found or too_many_rows then
+    raise insufficient_privilege using message='Company report day unavailable';
+  end;
+
+  if nullif(pg_catalog.btrim(company_slug),'') is null then
+    raise insufficient_privilege using message='Company report day unavailable';
+  end if;
+  if company_slug='el-lithy-group' then
+    company_zone:='Africa/Cairo';
+  end if;
+  if company_zone is null or pg_catalog.char_length(company_zone)>128
+    or company_zone !~ '^(UTC|[A-Za-z_]+(/[A-Za-z0-9_+.-]+)+)$'
+    or not exists(select 1 from pg_catalog.pg_timezone_names tz where tz.name=company_zone) then
+    raise exception using errcode='PT409',message='Company report timezone is not confirmed';
+  end if;
+  report_day:=(p_instant at time zone company_zone)::date;
+  return pg_catalog.jsonb_build_object('company_id',p_company,'report_date',report_day,'time_zone',company_zone);
+end;
+$fn$;
+revoke all on function private.resolve_company_employee_report_day(uuid,uuid,timestamptz)
+  from public,anon,authenticated,service_role;
+commit;

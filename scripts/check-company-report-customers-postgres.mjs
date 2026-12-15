@@ -4,8 +4,8 @@ import {readFile} from "node:fs/promises";
 import {pathToFileURL} from "node:url";
 import {buildCompanyEmployeeDailyReportHandler} from "../supabase/functions/company-employee-daily-report/handler.mjs";
 import {buildCompanyEmployeeAssignmentResponseHandler} from "../supabase/functions/company-employee-assignment-response/handler.mjs";
-import pg from "npm:pg@8.16.3";
-const db=new pg.Client({connectionString:Deno.env.get("TEAMHUB_OPERATIONAL_DATABASE_URL")});
+import {createFixtureClient} from "./operational-postgres-fixture-client.mjs";
+const db=await createFixtureClient();
 await db.connect();
 await db.query("set search_path to public, auth");
 const exec=sql=>db.query(sql);
@@ -204,6 +204,8 @@ try {
       $$ begin new.fixture_insert_trigger=true; return new; end $$;
     create trigger fixture_report_insert before insert on public.daily_reports for each row
       execute function public.fixture_report_insert_trigger();`);
+  await exec(await draft("20261212_company_enabled_modules"));
+  await db.query("insert into public.company_enabled_modules(company_id,module_key,enabled,changed_by) values ($1,'reports',true,$3),($2,'reports',true,$3)",[company,otherCompany,writer]);
   await exec(await draft("20261211_company_employee_report_initial_submit"));
   const fn="private.submit_initial_company_employee_report(uuid,date,uuid,integer,integer,integer,integer,integer,text)";
   const submitSql="select private.submit_initial_company_employee_report($1,$2,$3,$4,$5,$6,$7,$8,$9) as id";

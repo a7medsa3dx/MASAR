@@ -1,0 +1,94 @@
+-- DRAFT ONLY. Reports blockers for an existing-customer generic approval
+-- writer; does not approve requests, loosen constraints, or change old rows.
+-- A clean report is necessary but not sufficient; lock/recheck in a future
+-- writer and compare the tested schema fingerprint, policies and runtime grants.
+begin;
+create function private.review_company_sale_downstream_shape()
+returns text[] language sql stable security invoker set search_path=''
+as $fn$
+ with expected_rel(name,oid) as (
+   values ('sales_transactions',pg_catalog.to_regclass('public.sales_transactions')),
+          ('customer_sale_executions',pg_catalog.to_regclass('public.customer_sale_executions'))
+ ), cols(table_name,name,ty,required) as (
+   values
+      ('sales_transactions','id','uuid',true),('sales_transactions','company_id','uuid',true),
+      ('sales_transactions','sale_request_id','uuid',true),('sales_transactions','employee_id','uuid',true),
+      ('sales_transactions','company_sale_type_id','uuid',false),
+      ('sales_transactions','sale_type','text',false),('sales_transactions','amount','numeric',true),
+      ('sales_transactions','sale_date','date',true),
+      ('customer_sale_executions','id','uuid',true),('customer_sale_executions','company_id','uuid',true),
+      ('customer_sale_executions','sale_request_id','uuid',true),('customer_sale_executions','employee_id','uuid',true),
+      ('customer_sale_executions','sales_transaction_id','uuid',true),('customer_sale_executions','master_customer_id','uuid',true),
+      ('customer_sale_executions','application_type_id','uuid',true),
+      ('customer_sale_executions','sale_type','text',false),('customer_sale_executions','amount','numeric',true),
+      ('customer_sale_executions','sale_date','date',true)
+ ), fk(table_name,child_columns,target_oid,parent_columns) as (
+   values
+    ('sales_transactions',array['company_id','sale_request_id'],pg_catalog.to_regclass('public.employee_sale_requests'),array['company_id','id']),
+    ('customer_sale_executions',array['company_id','sale_request_id'],pg_catalog.to_regclass('public.employee_sale_requests'),array['company_id','id']),
+    ('customer_sale_executions',array['company_id','sales_transaction_id'],pg_catalog.to_regclass('public.sales_transactions'),array['company_id','id']),
+    ('customer_sale_executions',array['company_id','master_customer_id'],pg_catalog.to_regclass('public.master_customers'),array['company_id','id']),
+    ('customer_sale_executions',array['company_id','sale_request_id','application_type_id'],pg_catalog.to_regclass('public.employee_sale_requests'),array['company_id','id','application_type_id'])
+ ), wanted_key(table_name,column_name) as (
+   values ('sales_transactions','sale_request_id'),('customer_sale_executions','sale_request_id'),
+          ('customer_sale_executions','sales_transaction_id')
+ ), problems(reason) as (
+   select 'relation:'||r.name from expected_rel r left join pg_catalog.pg_class c on c.oid=r.oid
+    where c.relkind is distinct from 'r' or c.relrowsecurity is not true
+   union all
+   select 'column:'||r.name||'.'||d.name from cols d join expected_rel r on r.name=d.table_name
+    left join pg_catalog.pg_attribute a on a.attrelid=r.oid and a.attnum>0 and not a.attisdropped and a.attname=d.name
+    where a.atttypid is distinct from pg_catalog.to_regtype('pg_catalog.'||d.ty)
+       or a.attgenerated is distinct from ''
+       or a.attnotnull is distinct from d.required
+       or (d.name in ('sale_type','company_sale_type_id') and a.atthasdef)
+   union all
+   select 'legacy_sale_type_check:'||r.name from expected_rel r
+    where exists(select 1 from pg_catalog.pg_constraint k join pg_catalog.pg_attribute a
+      on a.attrelid=r.oid and a.attname='sale_type' and a.attnum=any(k.conkey)
+      where k.conrelid=r.oid and k.contype='c')
+   union all
+   select 'unknown_required_column:'||r.name||'.'||a.attname from expected_rel r join pg_catalog.pg_attribute a
+     on a.attrelid=r.oid and a.attnum>0 and not a.attisdropped and a.attnotnull
+     and not a.atthasdef and a.attgenerated='' and a.attidentity=''
+    where not exists(select 1 from cols x where x.table_name=r.name and x.name=a.attname)
+   union all
+   select 'tenant_fk:'||r.name||'.'||array_to_string(f.child_columns,',') from fk f join expected_rel r on r.name=f.table_name
+    where not exists(select 1 from pg_catalog.pg_constraint k
+     where k.contype='f' and k.conrelid=r.oid and k.confrelid=f.target_oid
+        and k.convalidated and not k.condeferrable and k.confdeltype in ('a','r') and k.confupdtype in ('a','r')
+        and array(select a.attname::text from pg_catalog.unnest(k.conkey) with ordinality x(num,i)
+          join pg_catalog.pg_attribute a on a.attrelid=k.conrelid and a.attnum=x.num order by x.i)=f.child_columns
+        and array(select a.attname::text from pg_catalog.unnest(k.confkey) with ordinality x(num,i)
+          join pg_catalog.pg_attribute a on a.attrelid=k.confrelid and a.attnum=x.num order by x.i)=f.parent_columns
+    )
+   union all
+   select 'unique_link:'||r.name||'.'||k.column_name from wanted_key k join expected_rel r on r.name=k.table_name
+    where not exists(select 1 from pg_catalog.pg_index ix
+      join pg_catalog.pg_class i on i.oid=ix.indexrelid
+      join pg_catalog.pg_am am on am.oid=i.relam and am.amname='btree'
+      join pg_catalog.pg_opclass op on op.oid=ix.indclass[0] and op.opcdefault
+      join pg_catalog.pg_attribute a on a.attrelid=r.oid and a.attname=k.column_name and a.attnum=ix.indkey[0]
+      where ix.indrelid=r.oid and ix.indisunique and ix.indisvalid and ix.indisready and ix.indislive and ix.indimmediate
+       and ix.indnkeyatts=1 and ix.indexprs is null and ix.indpred is null)
+   union all
+   select 'write_hook:'||r.name from expected_rel r
+    where exists(select 1 from pg_catalog.pg_trigger g where g.tgrelid=r.oid and not g.tgisinternal and g.tgenabled<>'D'
+      and (g.tgtype::integer & 20)<>0 and not (
+        r.name='sales_transactions' and g.tgname='company_sale_type_assignment_guard' and g.tgenabled='O'
+        and g.tgtype::integer=23 and g.tgqual is null and g.tgnargs=0 and g.tgconstraint=0
+        and not g.tgdeferrable and g.tgoldtable is null and g.tgnewtable is null
+        and array(select a.attname::text from pg_catalog.unnest(g.tgattr::smallint[]) with ordinality x(num,i)
+             join pg_catalog.pg_attribute a on a.attrelid=r.oid and a.attnum=x.num order by x.i)
+             =array['company_id','company_sale_type_id']
+        and exists(select 1 from pg_catalog.pg_proc f join pg_catalog.pg_namespace n on n.oid=f.pronamespace
+             where f.oid=g.tgfoid and n.nspname='private' and f.proname='guard_company_sale_type_assignment'
+               and f.pronargs=0 and not f.prosecdef and f.prorettype='pg_catalog.trigger'::regtype
+               and f.proconfig=array['search_path=""']::text[] and pg_catalog.md5(f.prosrc)='4fccef21fb28767c68ca7d27518aab97')
+      ))
+      or exists(select 1 from pg_catalog.pg_rewrite w where w.ev_class=r.oid and w.ev_type in ('2','3') and w.ev_enabled<>'D')
+ )
+ select coalesce(array_agg(reason order by reason),array[]::text[]) from problems;
+$fn$;
+revoke all on function private.review_company_sale_downstream_shape() from public,anon,authenticated,service_role;
+commit;

@@ -1,0 +1,15 @@
+-- Draft only. Do not grant or deploy without isolated RLS/writer acceptance.
+begin;
+create function public.create_company_employee_private_note(
+  p_company uuid,p_request uuid,p_title text,p_body text
+)
+returns jsonb
+language sql security definer set search_path=''
+as $note_gateway$
+  select private.create_company_employee_private_note(
+    (select auth.uid()),p_company,p_request,p_title,p_body
+  )
+$note_gateway$;
+revoke all on function public.create_company_employee_private_note(uuid,uuid,text,text)
+  from public,anon,authenticated,service_role;
+commit;

@@ -124,3 +124,37 @@ persistence after invitation. Latest upstream efd7f31 adds pending invitation
 revocation and changes the invitation endpoint; include those changes in the
 isolated compatibility run before marking acceptance complete. The earlier
 fixture-schema acceptance above is historical, not a new test result.
+
+### Read-only company membership preview
+
+The isolated preview can opt in with both `TEAMHUB_PERSONAL_SIGNUP_CV_ENABLED=true`
+and `TEAMHUB_PERSONAL_WORKSPACE_LIST_ENABLED=true`. The list is off otherwise.
+It shows names from the verified account's active memberships in active companies.
+The existing memberships and companies SELECT policies remain the access boundary;
+the query requests only linked company IDs and names. It is not a public directory,
+does not create or switch memberships, and does not persist company details.
+A confirmed invitation refreshes the list; sign-out removes it immediately when the
+session ends. The membership query still needs isolated PostgREST acceptance before
+rollout; Chromium's synthetic API fixture and local SQL policy checks are separate.
+
+### Explicit company creation in preview
+
+Company creation is a separate opt-in, `TEAMHUB_PERSONAL_COMPANY_CREATE_ENABLED=true`,
+in addition to both personal preview flags above. The existing server gate
+`TENANT_COMPANY_CREATION_ENABLED` must also be enabled on the isolated backend.
+It uses the existing atomic `company-create` route and requires an explicit
+workspace address. If a response is lost, refresh the list before retrying with
+the same address; the unique address rejects a duplicate without claiming that
+the first request succeeded. A verified receipt adds no automatic workspace switch.
+No existing company's rules are copied or changed.
+
+### Read-only module status
+
+The personal preview can explicitly opt in with
+`TEAMHUB_PERSONAL_WORKSPACE_MODULES_ENABLED=true` plus the signup and membership
+list flags. Select a company explicitly from “My companies” to read its
+module flags. This does not change the operational company or enable anything.
+The preview checks owner/admin membership in the same request that returns
+flags, using the existing RLS on memberships, companies and module settings.
+Unconfigured modules are shown as off; missing or denied responses are not
+shown as settings. This list does not imply each module is ready to run.

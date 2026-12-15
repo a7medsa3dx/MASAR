@@ -15,7 +15,8 @@ try {
     ((now() at time zone 'Africa/Cairo')::date-1)::text as yesterday`);
   await db.exec(`
     create role anon;create role authenticated;create role service_role;create schema private;
-    create table public.companies(id uuid primary key,status text);
+    create table public.companies(id uuid primary key,status text,slug text not null default 'fixture-company');
+    create table public.company_enabled_modules(company_id uuid,module_key text,enabled boolean,primary key(company_id,module_key));
     create table public.profiles(id uuid primary key,active boolean,account_status text);
     create table public.company_memberships(company_id uuid,user_id uuid,role text,status text,unique(company_id,user_id));
     create table public.employee_task_settings(company_id uuid,employee_id uuid,setting_key text,setting_value jsonb,effective_from date,updated_at timestamptz default now());
@@ -29,7 +30,7 @@ try {
       $$ begin new.edit_count=old.edit_count+1; return new; end $$;
     create trigger fixture_track_legacy_update before update on public.daily_reports
       for each row execute function public.fixture_track_legacy_update();
-    insert into public.companies values ('${north}','active'),('${south}','active');
+    insert into public.companies(id,status) values ('${north}','active'),('${south}','active');
     insert into public.profiles values ('${staff}',true,'active'),('${owner}',true,'active'),('${peer}',true,'active');
     insert into public.company_memberships values ('${north}','${staff}','member','active'),('${south}','${staff}','member','active'),
       ('${north}','${owner}','owner','active'),('${north}','${peer}','member','active');
@@ -38,6 +39,7 @@ try {
       ('${southReport}','${south}','${staff}','${today}','${otherCampaign}',3,1,1,1,0,'South original');
     insert into public.employee_customers values ('${id(31)}','${north}','${staff}','${today}','${campaign}','${northReport}','daily_report');
   `);
+  await q("insert into public.company_enabled_modules values ($1,'reports',true),($2,'reports',false)",[north,south]);
   const viewSql=await draft("20261206_tenant_aware_views");
   await db.exec(viewSql.slice(viewSql.indexOf("create or replace function public.get_company_employee_task_setting"),
     viewSql.indexOf("create or replace view public.monthly_employee_sales_performance")));
@@ -57,6 +59,10 @@ try {
   for(const actor of [peer,owner])await assert.rejects(edit({actor}),{code:"42501"});
   await assert.rejects(edit({report:southReport,from:otherCampaign}),{code:"42501"});
   await assert.rejects(edit({at:yesterday}),{code:"22023"});
+  const southEdit={company:south,report:southReport,from:otherCampaign,counts:[4,2,1,1]};
+  await assert.rejects(edit(southEdit),{code:"42501"});
+  await q("delete from public.company_enabled_modules where company_id=$1 and module_key='reports'",[south]);
+  await assert.rejects(edit(southEdit),{code:"42501"});
   await assert.rejects(edit({from:otherCampaign}),{code:"42501"});
   await assert.rejects(edit({counts:[4,2,1,1]}),{code:"22023"});
   await q("insert into public.daily_report_exemptions values ($1,$2,$3)",[north,staff,today]);

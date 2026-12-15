@@ -24,10 +24,20 @@ declare
   v_latest public.employee_employment_terms%rowtype;
   v_saved public.employee_employment_terms%rowtype;
   v_next_version integer;
+  v_legacy_finance boolean;
 begin
   if p_company_id is null or p_employee_id is null or p_actor_id is null
      or p_payload is null or jsonb_typeof(p_payload) <> 'object' then
     raise exception 'Invalid employment terms draft input' using errcode = '22023';
+  end if;
+
+  -- The legacy commission fields are private to their original company.
+  -- For other companies they stay null; finance settings live separately.
+  select c.slug = 'el-lithy-group' into v_legacy_finance
+    from public.companies c where c.id=p_company_id and c.status='active'
+      and nullif(btrim(c.slug),'') is not null for share;
+  if not found then
+    raise insufficient_privilege using message='Employment agreement company unavailable';
   end if;
 
   -- Serialize version allocation and edits for this employee within this company.
@@ -45,14 +55,13 @@ begin
   if found and v_latest.status = 'draft' then
     update public.employee_employment_terms
     set job_title = nullif(p_payload->>'job_title', ''),
-        monthly_target = null,
         monthly_salary = nullif(p_payload->>'monthly_salary', '')::numeric,
         monthly_target = null,
-        tier1_min_target_percent = nullif(p_payload->>'tier1_min_target_percent', '')::numeric,
-        tier1_total_sales_rate = nullif(p_payload->>'tier1_total_sales_rate', '')::numeric,
-        tier2_min_target_percent = nullif(p_payload->>'tier2_min_target_percent', '')::numeric,
-        tier2_triple_zero_rate = nullif(p_payload->>'tier2_triple_zero_rate', '')::numeric,
-        tier2_plus_rate = nullif(p_payload->>'tier2_plus_rate', '')::numeric,
+        tier1_min_target_percent = case when v_legacy_finance then nullif(p_payload->>'tier1_min_target_percent', '')::numeric end,
+        tier1_total_sales_rate = case when v_legacy_finance then nullif(p_payload->>'tier1_total_sales_rate', '')::numeric end,
+        tier2_min_target_percent = case when v_legacy_finance then nullif(p_payload->>'tier2_min_target_percent', '')::numeric end,
+        tier2_triple_zero_rate = case when v_legacy_finance then nullif(p_payload->>'tier2_triple_zero_rate', '')::numeric end,
+        tier2_plus_rate = case when v_legacy_finance then nullif(p_payload->>'tier2_plus_rate', '')::numeric end,
         work_start = nullif(p_payload->>'work_start', '')::time,
         work_end = nullif(p_payload->>'work_end', '')::time,
         break_minutes = nullif(p_payload->>'break_minutes', '')::integer,
@@ -80,11 +89,11 @@ begin
     ) values (
       p_company_id, p_employee_id, nullif(p_payload->>'job_title', ''),
       nullif(p_payload->>'monthly_salary', '')::numeric, null,
-      nullif(p_payload->>'tier1_min_target_percent', '')::numeric,
-      nullif(p_payload->>'tier1_total_sales_rate', '')::numeric,
-      nullif(p_payload->>'tier2_min_target_percent', '')::numeric,
-      nullif(p_payload->>'tier2_triple_zero_rate', '')::numeric,
-      nullif(p_payload->>'tier2_plus_rate', '')::numeric,
+      case when v_legacy_finance then nullif(p_payload->>'tier1_min_target_percent', '')::numeric end,
+      case when v_legacy_finance then nullif(p_payload->>'tier1_total_sales_rate', '')::numeric end,
+      case when v_legacy_finance then nullif(p_payload->>'tier2_min_target_percent', '')::numeric end,
+      case when v_legacy_finance then nullif(p_payload->>'tier2_triple_zero_rate', '')::numeric end,
+      case when v_legacy_finance then nullif(p_payload->>'tier2_plus_rate', '')::numeric end,
       nullif(p_payload->>'work_start', '')::time,
       nullif(p_payload->>'work_end', '')::time,
       nullif(p_payload->>'break_minutes', '')::integer,

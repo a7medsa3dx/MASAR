@@ -1,0 +1,78 @@
+-- DRAFT ONLY. Builds on Codex b2bac71/bddab38, without exposing its legacy-shaped RPC.
+-- Requires the tenant backfill and enabled-module tables. Not an approval, payout,
+-- notification, or client endpoint. Do not grant actor-param execution to browsers.
+begin;
+create function private.reject_reviewed_company_sale_request(
+  p_actor uuid,p_company uuid,p_request uuid,p_expected_updated_at timestamptz,p_comment text
+)
+returns jsonb
+language plpgsql security definer
+set search_path='' set row_security=off set timezone='UTC' as $fn$
+declare
+  v_target public.employee_sale_requests%rowtype;
+  v_comment text := pg_catalog.btrim(coalesce(p_comment,''));
+  v_revision timestamptz;
+  v_count bigint;
+begin
+  if p_actor is null or p_company is null or p_request is null or p_expected_updated_at is null
+      or not pg_catalog.isfinite(p_expected_updated_at) or pg_catalog.char_length(coalesce(p_comment,''))>2000 then
+    raise invalid_parameter_value using message='Invalid sale rejection review';
+  end if;
+
+  perform 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    join public.company_enabled_modules cfg on cfg.company_id=c.id and cfg.module_key='sales' and cfg.enabled
+    where m.company_id=p_company and m.user_id=p_actor and m.role in ('owner','admin') and m.status='active'
+      and p.active is true and p.account_status='active' and c.status='active'
+      and nullif(pg_catalog.btrim(c.slug),'') is not null and c.slug<>'el-lithy-group'
+    for share of m,c,p,cfg;
+  if not found then raise insufficient_privilege using message='Company sale review unavailable'; end if;
+
+  -- A regular writing lock also excludes registration/enabling of unreviewed
+  -- hooks between the check and the mutation. Always scope the record by tenant.
+  lock table only public.employee_sale_requests in row exclusive mode;
+  if not exists (
+    select 1 from pg_catalog.pg_class t where t.oid='public.employee_sale_requests'::pg_catalog.regclass
+      and t.relkind='r' and t.relrowsecurity and not t.relhassubclass
+  ) or exists (
+    select 1 from pg_catalog.pg_trigger t where t.tgrelid='public.employee_sale_requests'::pg_catalog.regclass
+      and not t.tgisinternal and t.tgenabled in ('A','O') and (t.tgtype::int&16)<>0
+  ) or exists (
+    select 1 from pg_catalog.pg_rewrite r where r.ev_class='public.employee_sale_requests'::pg_catalog.regclass
+      and r.ev_type='2' and r.ev_enabled in ('A','O')
+  ) or exists (
+    select 1 from pg_catalog.pg_constraint fk
+    join pg_catalog.pg_attribute a on a.attrelid=fk.confrelid and a.attnum=any(fk.confkey)
+    where fk.confrelid='public.employee_sale_requests'::pg_catalog.regclass and fk.contype='f'
+      and fk.confupdtype in ('c','n','d')
+      and a.attname in ('status','manager_comment','reviewed_by','reviewed_at','updated_at')
+  ) then
+    raise sqlstate 'PT409' using message='Sale rejection schema requires review';
+  end if;
+
+  select * into v_target from only public.employee_sale_requests r
+    where r.company_id=p_company and r.id=p_request for update;
+  if not found then raise insufficient_privilege using message='Company sale review unavailable'; end if;
+  if v_target.status is distinct from 'pending'
+      or v_target.updated_at is distinct from p_expected_updated_at
+      or v_target.reviewed_at is not null or v_target.reviewed_by is not null then
+    raise sqlstate 'PT409' using message='Review the latest sale request before rejecting it';
+  end if;
+
+  v_revision := greatest(pg_catalog.clock_timestamp(),v_target.updated_at+interval '1 microsecond');
+  update only public.employee_sale_requests
+     set status='rejected',manager_comment=v_comment,reviewed_by=p_actor,
+         reviewed_at=v_revision,updated_at=v_revision
+    where id=p_request and company_id=p_company and status='pending' and updated_at=p_expected_updated_at;
+  get diagnostics v_count = row_count;
+  if v_count<>1 then raise sqlstate 'PT409' using message='Sale rejection was not confirmed'; end if;
+
+  return pg_catalog.jsonb_build_object('company_id',p_company,'request_id',p_request,
+    'status','rejected','updated_at',v_revision);
+end;
+$fn$;
+
+revoke all on function private.reject_reviewed_company_sale_request(uuid,uuid,uuid,timestamptz,text)
+  from public,anon,authenticated,service_role;
+commit;

@@ -101,8 +101,8 @@ begin
     returning id into new_company;
   insert into public.company_memberships (company_id,user_id,role,status,joined_at)
     values (new_company,p_actor,'owner','active',accepted);
-  -- Use conservative zero/disabled deduction defaults; copy no legacy settings.
-  insert into public.company_workspace_settings (company_id) values (new_company);
+  -- Same neutral settings as an independent owner's new workspace.
+  perform private.insert_neutral_company_workspace_settings(new_company);
   update public.platform_company_owner_handoffs
     set accepted_at=accepted,accepted_company_id=new_company where id=offer.id;
   return new_company;

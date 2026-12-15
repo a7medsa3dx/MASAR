@@ -1,0 +1,16 @@
+-- Draft only. No user or service grant ships with this gateway.
+begin;
+create function public.set_reviewed_company_campaign_archive(
+  p_company uuid,p_campaign uuid,p_expected_archived_at timestamptz,p_archive boolean,p_confirmed boolean
+)
+returns jsonb
+language sql security definer
+set search_path=''
+as $campaign_archive_gateway$
+  select private.set_reviewed_company_campaign_archive(
+    (select auth.uid()),p_company,p_campaign,p_expected_archived_at,p_archive,p_confirmed
+  )
+$campaign_archive_gateway$;
+revoke all on function public.set_reviewed_company_campaign_archive(uuid,uuid,timestamptz,boolean,boolean)
+  from public,anon,authenticated,service_role;
+commit;

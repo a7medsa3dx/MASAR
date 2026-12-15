@@ -1,0 +1,12 @@
+BEGIN;
+CREATE FUNCTION public.clean_save_company_target(p_company_id uuid,p_month_start date,p_amount numeric) RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$ BEGIN
+UPDATE public.monthly_company_targets SET target_amount=p_amount WHERE company_id=p_company_id AND month_start=p_month_start;
+IF NOT FOUND THEN INSERT INTO public.monthly_company_targets(company_id,month_start,target_amount,created_by) VALUES(p_company_id,p_month_start,p_amount,auth.uid()); END IF;
+END $$;
+CREATE FUNCTION public.clean_save_employee_target(p_company_id uuid,p_employee_id uuid,p_month_start date,p_amount numeric) RETURNS void LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$ BEGIN
+UPDATE public.monthly_employee_targets SET target_amount=p_amount WHERE company_id=p_company_id AND employee_id=p_employee_id AND month_start=p_month_start;
+IF NOT FOUND THEN INSERT INTO public.monthly_employee_targets(company_id,employee_id,month_start,target_amount,created_by) VALUES(p_company_id,p_employee_id,p_month_start,p_amount,auth.uid()); END IF;
+END $$;
+REVOKE ALL ON FUNCTION public.clean_save_company_target(uuid,date,numeric),public.clean_save_employee_target(uuid,uuid,date,numeric) FROM PUBLIC,anon;
+GRANT EXECUTE ON FUNCTION public.clean_save_company_target(uuid,date,numeric),public.clean_save_employee_target(uuid,uuid,date,numeric) TO authenticated;
+COMMIT;

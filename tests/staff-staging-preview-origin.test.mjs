@@ -31,7 +31,7 @@ test("configured preview must be an exact canonical staging Pages origin", () =>
 test("staff and leave entrypoints share the same staging selector", () => {
   for (const name of ["employee-login","company-context","company-member-admin-directory","admin-update-company-member",
     "company-member-leave-settings","company-employee-leave-requests","company-leave-request-review",
-    "employee-account-update","company-employment-terms"]) {
+    "employee-account-update","company-employment-terms","company-create"]) {
     const code=readFileSync(new URL(`../supabase/functions/${name}/index.ts`, import.meta.url), "utf8");
     assert.match(code, /allowStagingPreviewOrigin\(name => Deno\.env\.get\(name\)\)/, name);
   }
@@ -54,6 +54,7 @@ function isolatedEntrypoint(name, env) {
 
 for(const [name,disabled] of [
   ["employee-account-update","USERNAME_UPDATE_NOT_ENABLED"],
+  ["company-create","COMPANY_CREATION_NOT_ENABLED"],
   ["company-employment-terms","EMPLOYMENT_TERMS_NOT_ENABLED"]
 ]) {
   test(`${name}: exact isolated preview preflight works without opening business gates`,async()=>{

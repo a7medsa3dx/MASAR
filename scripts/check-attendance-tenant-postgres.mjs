@@ -1,6 +1,7 @@
+import {readFile} from "node:fs/promises";
 import assert from "node:assert/strict";
-import pg from "npm:pg@8.16.3";
-const db=new pg.Client({connectionString:Deno.env.get("TEAMHUB_OPERATIONAL_DATABASE_URL")});
+import {createFixtureClient} from "./operational-postgres-fixture-client.mjs";
+const db=await createFixtureClient();
 await db.connect();
 const a="00000000-0000-4000-8000-000000000001", b="00000000-0000-4000-8000-000000000002", actor="00000000-0000-4000-8000-000000000003";
 try {
@@ -14,7 +15,7 @@ try {
  insert into companies values ('${a}','active'),('${b}','active');
  insert into profiles values ('${actor}',true,'active');
  insert into company_memberships values ('${a}','${actor}','active','member');`);
- const read=n=>Deno.readTextFile(new URL("../supabase/drafts/"+n+".sql.draft",import.meta.url));
+ const read=n=>readFile(new URL("../supabase/drafts/"+n+".sql.draft",import.meta.url),"utf8");
  const rls=await read("20261205_workspace_membership_rls");
  await db.query(rls.slice(rls.indexOf("create or replace function private.has_active_company_membership"),rls.indexOf("drop policy if exists companies_select_active_members")));
  const guards=await read("20261206_operational_tenant_rls_guards");

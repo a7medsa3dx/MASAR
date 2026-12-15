@@ -6,6 +6,8 @@ const migration = readFileSync(
   new URL("../supabase/drafts/20261207_atomic_company_bootstrap.sql.draft", import.meta.url),
   "utf8",
 );
+const settings=readFileSync(new URL("../supabase/drafts/20261207_company_workspace_settings.sql.draft",import.meta.url),"utf8");
+const handoff=readFileSync(new URL("../supabase/drafts/20261211_platform_company_owner_handoff.sql.draft",import.meta.url),"utf8");
 const endpoint = readFileSync(
   new URL("../supabase/functions/company-create/index.ts", import.meta.url),
   "utf8",
@@ -20,7 +22,9 @@ test("atomic workspace bootstrap draft is explicitly gated as draft-only", () =>
 test("atomic bootstrap creates company, first owner and settings in one transaction", () => {
   assert.match(migration, /insert into public\.companies/i);
   assert.match(migration, /role, status, joined_at[\s\S]*'owner', 'active'/i);
-  assert.match(migration, /insert into public\.company_workspace_settings/i);
+  assert.match(migration, /perform private\.insert_neutral_company_workspace_settings\(v_company\.id\)/i);
+  assert.match(handoff, /perform private\.insert_neutral_company_workspace_settings\(new_company\)/i);
+  assert.match(settings, /revoke all on function private\.insert_neutral_company_workspace_settings\(uuid\)\s+from public,anon,authenticated,service_role/i);
   assert.match(migration, /security definer[\s\S]*set search_path = ''/i);
 });
 

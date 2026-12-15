@@ -1,0 +1,128 @@
+-- DRAFT ONLY. Read-only customer review for a UUID-backed sale request.
+-- Does not choose a national dialing plan, infer historical IDs, or approve a sale.
+begin;
+
+create function private.review_company_customer_contact_index_shape()
+returns boolean language sql stable security invoker set search_path='' as $catalog$
+ with relation as (
+   select c.oid
+   from pg_catalog.pg_class c
+   where c.oid='public.master_customers'::pg_catalog.regclass and c.relkind='r'
+     and c.relrowsecurity and not c.relispartition and not c.relhassubclass
+ ), attrs as (
+   select a.attnum,a.attname,a.atttypid,a.attnotnull
+   from relation r join pg_catalog.pg_attribute a on a.attrelid=r.oid and a.attnum>0 and not a.attisdropped
+ ), all_unique as (
+   select i.*,am.amname,coalesce((select array_agg(a.attname::text order by k.position)
+        from unnest(i.indkey) with ordinality k(attnum,position)
+        join attrs a on a.attnum=k.attnum where k.position<=i.indnkeyatts),'{}'::text[]) as keys
+   from relation r join pg_catalog.pg_index i on i.indrelid=r.oid and i.indisunique
+   join pg_catalog.pg_class idx on idx.oid=i.indexrelid
+   join pg_catalog.pg_am am on am.oid=idx.relam
+ ), canonical_keys as (
+   select x.keys,pg_catalog.pg_get_expr(x.indpred,x.indrelid) as predicate
+   from all_unique x
+   where x.indisvalid and x.indisready and x.indislive and x.indimmediate and x.amname='btree'
+     and not x.indnullsnotdistinct and x.indnkeyatts=x.indnatts and x.indexprs is null
+     and not exists (
+       select 1 from unnest(x.indkey,x.indcollation,x.indclass,x.indoption) n(attnum,coll,op,opt)
+       join pg_catalog.pg_attribute a on a.attrelid=x.indrelid and a.attnum=n.attnum
+       join pg_catalog.pg_opclass opc on opc.oid=n.op
+       where n.coll<>a.attcollation or not opc.opcdefault or n.opt<>0
+     )
+ )
+ select exists(select 1 from relation)
+   and (select count(*) from attrs where attname in ('company_id','id') and attnotnull
+          and atttypid='pg_catalog.uuid'::regtype)=2
+   and exists(select 1 from all_unique where indisprimary and indisvalid and indisready
+          and keys=array['id']::text[])
+   and exists(select 1 from canonical_keys where keys=array['company_id','phone']::text[]
+     and (predicate is null or predicate='(phone IS NOT NULL)'))
+   and exists(select 1 from canonical_keys where keys=array['company_id','whatsapp_username_normalized']::text[]
+     and (predicate is null or predicate='(whatsapp_username_normalized IS NOT NULL)'))
+   and not exists(select 1 from all_unique
+     where not (indisprimary and keys=array['id']::text[]) and not ('company_id'=any(keys)));
+$catalog$;
+revoke all on function private.review_company_customer_contact_index_shape() from public,anon,authenticated,service_role;
+
+create function private.review_pending_sale_customer_candidate(
+  p_actor uuid,p_company uuid,p_request uuid,p_expected_updated_at timestamptz
+)
+returns jsonb language plpgsql stable security definer set search_path='' set row_security=off as $fn$
+declare
+  request public.employee_sale_requests%rowtype;
+  phone_key text; handle_key text;
+  phones uuid[]; handles uuid[]; candidate uuid;
+  result_state text;
+begin
+  if p_actor is null or p_company is null or p_request is null or p_expected_updated_at is null
+      or not pg_catalog.isfinite(p_expected_updated_at) then raise invalid_parameter_value; end if;
+
+  if not exists (
+    select 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id and p.active is true and p.account_status='active'
+    join public.company_enabled_modules s on s.company_id=c.id and s.module_key='sales' and s.enabled
+    where m.company_id=p_company and m.user_id=p_actor and m.role in ('owner','admin') and m.status='active'
+      and c.status='active' and nullif(pg_catalog.btrim(c.slug),'') is not null and c.slug<>'el-lithy-group'
+  ) then raise insufficient_privilege using message='Company sale review unavailable'; end if;
+  begin
+  select r.* into strict request from public.employee_sale_requests r
+    join public.company_memberships employee on employee.company_id=r.company_id and employee.user_id=r.employee_id
+      and employee.role='member' and employee.status='active'
+    join public.profiles p on p.id=employee.user_id and p.active is true and p.account_status='active'
+    join private.company_sale_pending_application_allowlist a
+      on a.company_id=r.company_id and a.application_type_key=r.application_type_id::text
+    join public.application_types t on t.id=r.application_type_id and t.active
+      and pg_catalog.lower(pg_catalog.btrim(t.name))=pg_catalog.lower(pg_catalog.btrim(a.request_label))
+    where r.company_id=p_company and r.id=p_request and r.application_type_id is not null;
+  exception
+    when no_data_found then raise insufficient_privilege using message='Company sale review unavailable';
+    when too_many_rows then raise sqlstate 'PT409' using message='Company sale or customer catalog requires review';
+  end;
+  if request.status is distinct from 'pending' or request.updated_at is distinct from p_expected_updated_at
+     or request.reviewed_by is not null or request.reviewed_at is not null
+     or not private.review_company_customer_contact_index_shape() then
+    raise sqlstate 'PT409' using message='Company sale or customer catalog requires review';
+  end if;
+
+  phone_key:=nullif(pg_catalog.btrim(request.customer_phone),'');
+  handle_key:=nullif(pg_catalog.btrim(request.whatsapp_username),'');
+  if (phone_key is null and handle_key is null)
+      or (phone_key is not null and phone_key collate "C" !~ '^[+][1-9][0-9]{7,14}$')
+      or (handle_key is not null and handle_key collate "C" !~ '^@?[A-Za-z0-9_.-]{1,64}$') then
+    result_state:='requires_contact_review';
+  else
+    if handle_key is not null then
+      handle_key:=pg_catalog.lower(pg_catalog.regexp_replace(handle_key collate "C",'^@',''));
+    end if;
+    if phone_key is not null then
+      phones:=array(select c.id from public.master_customers c
+         where c.company_id=p_company and c.phone=phone_key order by c.id limit 2);
+    end if;
+    if handle_key is not null then
+      handles:=array(select c.id from public.master_customers c
+         where c.company_id=p_company and c.whatsapp_username_normalized=handle_key order by c.id limit 2);
+    end if;
+    if coalesce(cardinality(phones),0)>1 or coalesce(cardinality(handles),0)>1
+       or (phones[1] is not null and handles[1] is not null and phones[1]<>handles[1]) then
+      result_state:='conflicting_contacts';
+    elsif phones[1] is null and handles[1] is null then
+      result_state:='no_exact_match';
+    elsif (phone_key is not null and phones[1] is null) or (handle_key is not null and handles[1] is null) then
+      result_state:='requires_contact_review';
+    else
+      result_state:='exact_candidate';
+      candidate:=coalesce(phones[1],handles[1]);
+    end if;
+  end if;
+
+  -- Candidate only, not authority to reuse a stale receipt for a write.
+  -- Real approval must check exact schema/calibration and re-resolve under locks.
+  return pg_catalog.jsonb_build_object('company_id',p_company,'request_id',p_request,
+      'state',result_state,'candidate_customer_id',candidate);
+end;
+$fn$;
+revoke all on function private.review_pending_sale_customer_candidate(uuid,uuid,uuid,timestamptz)
+ from public,anon,authenticated,service_role;
+commit;

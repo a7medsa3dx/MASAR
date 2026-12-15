@@ -49,20 +49,7 @@ begin
     null, 'owner', 'active', pg_catalog.now()
   );
 
-  insert into public.company_workspace_settings (
-    company_id, address, latitude, longitude, allowed_radius_m,
-    grace_minutes, break_minutes, timezone, work_start, work_end,
-    manager_logo_url, employee_logo_url,
-    late_check_in_enabled, late_check_in_amount,
-    early_check_out_enabled, early_check_out_amount,
-    daily_report_deduction_enabled, daily_report_activation_date,
-    daily_report_deduction_amount
-  )
-  values (
-    v_company.id, 'Not set', null, null, 100,
-    15, 60, 'Africa/Cairo', time '10:00', time '18:00',
-    null, null, true, 50, true, 50, false, null, 50
-  );
+  perform private.insert_neutral_company_workspace_settings(v_company.id);
 
   return pg_catalog.jsonb_build_object(
     'company', pg_catalog.jsonb_build_object(

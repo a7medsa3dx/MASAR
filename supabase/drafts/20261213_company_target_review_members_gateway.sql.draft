@@ -1,0 +1,19 @@
+-- DRAFT ONLY. Fixed, read-only authenticated gateway: no execution grants.
+begin;
+create function public.list_reviewed_company_target_members(p_company uuid,p_month date,p_after uuid)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path=''
+as $member_gateway$
+begin
+  if (select auth.uid()) is null then
+    raise insufficient_privilege using message='Verified account required';
+  end if;
+  return private.list_company_target_review_members(p_company,p_month,p_after);
+end;
+$member_gateway$;
+revoke all on function public.list_reviewed_company_target_members(uuid,date,uuid)
+  from public,anon,authenticated,service_role;
+commit;

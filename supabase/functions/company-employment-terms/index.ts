@@ -284,17 +284,23 @@ Deno.serve(async (req) => {
         console.error("company-employment-terms profile lookup failed");
         return respond({ error: "Unable to load employee job title." }, 500);
       }
+      const { data: companyIdentity, error: companyError } = await admin.from("companies")
+        .select("slug").eq("id", actor.companyId).eq("status", "active").maybeSingle();
+      if (companyError || typeof companyIdentity?.slug !== "string" || !companyIdentity.slug.trim()) {
+        return respond({ code: "EMPLOYMENT_COMPANY_UNAVAILABLE", error: "Unable to verify the agreement company." }, 403);
+      }
+      const legacyContract = companyIdentity.slug === "el-lithy-group";
       const payload = {
         job_title: profile.job_title ?? null,
         monthly_salary: body.monthly_salary ?? null,
-        tier1_min_target_percent: body.tier1_min_target_percent ?? 70,
-        tier1_total_sales_rate: body.tier1_total_sales_rate ?? 0.5,
-        tier2_min_target_percent: body.tier2_min_target_percent ?? 100,
-        tier2_triple_zero_rate: body.tier2_triple_zero_rate ?? 0.5,
-        tier2_plus_rate: body.tier2_plus_rate ?? 1,
+        tier1_min_target_percent: legacyContract ? (body.tier1_min_target_percent ?? 70) : null,
+        tier1_total_sales_rate: legacyContract ? (body.tier1_total_sales_rate ?? 0.5) : null,
+        tier2_min_target_percent: legacyContract ? (body.tier2_min_target_percent ?? 100) : null,
+        tier2_triple_zero_rate: legacyContract ? (body.tier2_triple_zero_rate ?? 0.5) : null,
+        tier2_plus_rate: legacyContract ? (body.tier2_plus_rate ?? 1) : null,
         work_start: body.work_start ?? null,
         work_end: body.work_end ?? null,
-        break_minutes: body.break_minutes ?? 60,
+        break_minutes: body.break_minutes ?? (legacyContract ? 60 : null),
         weekly_day_off: body.weekly_day_off ?? null,
         effective_from: body.effective_from ?? null,
         additional_terms: body.additional_terms ?? null,

@@ -1,27 +1,118 @@
 -- DRAFT ONLY. Requires tenant backfill and membership helpers.
 begin;
+-- Explicit normalized whole-sales achievement tiers; no implicit company rules.
+create function private.valid_company_commission_tiers(v jsonb)
+returns boolean language plpgsql immutable set search_path='' as $valid$
+declare
+  item jsonb;
+  threshold numeric;
+  amount_rate numeric;
+  previous numeric := -1;
+begin
+  if pg_catalog.jsonb_typeof(v) is distinct from 'array' then return false; end if;
+  if pg_catalog.jsonb_array_length(v) not between 1 and 12 then return false; end if;
+  for item in select value from pg_catalog.jsonb_array_elements(v)
+  loop
+    if pg_catalog.jsonb_typeof(item) is distinct from 'object' then return false; end if;
+    if (item - 'minimum_percent' - 'rate') <> '{}'::jsonb
+      or pg_catalog.jsonb_typeof(item->'minimum_percent') is distinct from 'number'
+      or pg_catalog.jsonb_typeof(item->'rate') is distinct from 'number' then return false; end if;
+    threshold := (item->>'minimum_percent')::numeric;
+    amount_rate := (item->>'rate')::numeric;
+    if threshold not between 0 and 10000 or amount_rate not between 0 and 100
+      or threshold<=previous or threshold<>pg_catalog.round(threshold,2)
+      or amount_rate<>pg_catalog.round(amount_rate,4) then return false; end if;
+    previous:=threshold;
+  end loop;
+  return true;
+end;
+$valid$;
+revoke all on function private.valid_company_commission_tiers(jsonb) from public,anon,authenticated,service_role;
+
 create table public.company_commission_policies (
  company_id uuid not null references public.companies(id),
  effective_month date not null check(extract(day from effective_month)=1),
- mode text not null check(mode in ('none','flat','legacy')),
+ mode text not null check(mode in ('none','flat','legacy','tiered')),
  rate numeric check(rate between 0 and 100),
+ tiers jsonb,
  changed_by uuid not null references public.profiles(id),
  changed_at timestamptz not null default now(),
  primary key(company_id,effective_month),
- check((mode='flat' and rate is not null) or (mode<>'flat' and rate is null))
+ check((mode='flat' and rate is not null) or (mode<>'flat' and rate is null)),
+ check((mode='tiered' and private.valid_company_commission_tiers(tiers))
+    or (mode<>'tiered' and tiers is null))
 );
 alter table public.company_commission_policies enable row level security;
 revoke all on public.company_commission_policies from public,anon,authenticated;
+-- Internal ledger of closed reports: no client can edit, remove or replace a snapshot.
+create table private.company_commission_periods (
+ company_id uuid not null references public.companies(id),
+ month_start date not null check(pg_catalog.isfinite(month_start) and extract(day from month_start)=1),
+ closed_by uuid not null references public.profiles(id),
+ closed_at timestamptz not null default pg_catalog.clock_timestamp(),
+ report_rows jsonb not null check(pg_catalog.jsonb_typeof(report_rows)='array'),
+ primary key(company_id,month_start)
+);
+alter table private.company_commission_periods enable row level security;
+revoke all on private.company_commission_periods from public,anon,authenticated,service_role;
+-- Approved corrections are separate entries, never a rewrite of the closed snapshot.
+create table private.company_commission_adjustments (
+ company_id uuid not null,
+ month_start date not null,
+ request_id uuid not null,
+ employee_id uuid not null references public.profiles(id),
+ delta numeric not null check(delta<>0 and delta between -1000000000 and 1000000000 and delta=pg_catalog.round(delta,2)),
+ reason text not null check(pg_catalog.char_length(reason) between 3 and 240),
+ recorded_by uuid not null references public.profiles(id),
+ recorded_at timestamptz not null default pg_catalog.clock_timestamp(),
+ primary key(company_id,request_id),
+ foreign key(company_id,month_start) references private.company_commission_periods(company_id,month_start)
+);
+create index company_commission_adjustments_month_employee
+ on private.company_commission_adjustments(company_id,month_start,employee_id);
+alter table private.company_commission_adjustments enable row level security;
+revoke all on private.company_commission_adjustments from public,anon,authenticated,service_role;
+
 create function public.set_company_commission_policy(c uuid,m date,policy_mode text,policy_rate numeric)
 returns void language plpgsql security definer set search_path='' as $$
 begin
  if not private.has_company_role(c,array['owner','admin']) or not private.company_module_enabled(c,'commissions') then raise insufficient_privilege; end if;
- if policy_mode not in ('none','flat') then raise invalid_parameter_value; end if;
+ if c is null or m is null or not pg_catalog.isfinite(m) or extract(day from m)<>1
+   or policy_mode is null or policy_mode not in ('none','flat') then raise invalid_parameter_value; end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('teamhub-commission-period:'||c::text,0));
+ if not private.has_company_role(c,array['owner','admin']) or not private.company_module_enabled(c,'commissions') then raise insufficient_privilege; end if;
+ -- A newly inserted version may affect later months; do not backdate across a close.
+ if exists(select 1 from private.company_commission_periods p where p.company_id=c and p.month_start>=m) then
+   raise exception using errcode='PT409',message='A closed commission period would be affected';
+ end if;
  insert into public.company_commission_policies(company_id,effective_month,mode,rate,changed_by)
  values(c,m,policy_mode,policy_rate,auth.uid());
 end $$;
 revoke all on function public.set_company_commission_policy(uuid,date,text,numeric) from public,anon,authenticated;
 grant execute on function public.set_company_commission_policy(uuid,date,text,numeric) to authenticated;
+-- Staged only. Configuration is owner/admin scoped, append-only and does
+-- not grant access to the underlying policy table or close/reopen controls.
+create function public.set_company_commission_tiers(c uuid,m date,v jsonb)
+returns void language plpgsql security definer set search_path='' as $tiers$
+begin
+  if not private.has_company_role(c,array['owner','admin']) or not private.company_module_enabled(c,'commissions') then
+    raise insufficient_privilege;
+  end if;
+  if c is null or m is null or not pg_catalog.isfinite(m) or extract(day from m)<>1
+     or not private.valid_company_commission_tiers(v) then raise invalid_parameter_value; end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('teamhub-commission-period:'||c::text,0));
+  if not private.has_company_role(c,array['owner','admin']) or not private.company_module_enabled(c,'commissions') then
+    raise insufficient_privilege;
+  end if;
+  if exists(select 1 from private.company_commission_periods p where p.company_id=c and p.month_start>=m) then
+    raise exception using errcode='PT409',message='A closed commission period would be affected';
+  end if;
+  insert into public.company_commission_policies(company_id,effective_month,mode,rate,tiers,changed_by)
+    values(c,m,'tiered',null,v,auth.uid());
+end;
+$tiers$;
+revoke all on function public.set_company_commission_tiers(uuid,date,jsonb) from public,anon,authenticated,service_role;
+
 create or replace function private.get_company_commission_setting(p_company_id uuid,p_employee_id uuid,p_setting_key text,p_as_of date,p_default jsonb)
 returns jsonb language sql stable set search_path = '' as $$
  select coalesce((select case when s.setting_value='null'::jsonb then p_default else s.setting_value end
@@ -35,11 +126,33 @@ CREATE OR REPLACE FUNCTION public.get_company_monthly_commissions(p_company_id u
  SECURITY DEFINER
  SET search_path TO 'public', 'pg_temp'
 AS $function$
-declare policy_mode text; policy_rate numeric;
+declare policy_mode text; policy_rate numeric; policy_tiers jsonb; saved_rows jsonb;
 begin
  if auth.uid() is null or not private.has_company_role(p_company_id, array['owner','admin']::text[]) then raise exception 'غير مصرح لك بعرض تقرير العمولات'; end if;
  if not private.company_module_enabled(p_company_id,'sales') then raise exception 'Sales module disabled' using errcode='42501'; end if;
- select p.mode,p.rate into policy_mode,policy_rate from public.company_commission_policies p where p.company_id=p_company_id and p.effective_month<=date_trunc('month',p_month)::date order by p.effective_month desc limit 1;
+ if p_month is null or not pg_catalog.isfinite(p_month) then raise invalid_parameter_value; end if;
+ select p.report_rows into saved_rows from private.company_commission_periods p
+  where p.company_id=p_company_id and p.month_start=pg_catalog.date_trunc('month',p_month::timestamp)::date;
+ if found then
+   return query with corrections as (
+    select a.employee_id,pg_catalog.sum(a.delta) as amount
+    from private.company_commission_adjustments a where a.company_id=p_company_id
+      and a.month_start=pg_catalog.date_trunc('month',p_month::timestamp)::date group by a.employee_id
+   )
+   select r.employee_id,r.employee_name,r.monthly_target,r.total_sales,r.plus_sales,r.triple_zero_sales,
+    r.achievement_percent,
+    case when private.company_module_enabled(p_company_id,'commissions')
+      then r.commission_amount+coalesce(c.amount,0) else null end,
+    case when private.company_module_enabled(p_company_id,'commissions') then
+      case when c.employee_id is not null then 'عمولة مقفولة بتسوية' else r.commission_tier end else null end
+   from pg_catalog.jsonb_to_recordset(saved_rows) as r(employee_id uuid,employee_name text,monthly_target numeric,
+    total_sales numeric,plus_sales numeric,triple_zero_sales numeric,achievement_percent numeric,
+    commission_amount numeric,commission_tier text)
+   left join corrections c on c.employee_id=r.employee_id
+   order by r.employee_name,r.employee_id;
+   return;
+ end if;
+ select p.mode,p.rate,p.tiers into policy_mode,policy_rate,policy_tiers from public.company_commission_policies p where p.company_id=p_company_id and p.effective_month<=date_trunc('month',p_month)::date order by p.effective_month desc limit 1;
  return query
  with month_dates as (
   select date_trunc('month',p_month::timestamp)::date start_date,
@@ -63,22 +176,31 @@ begin
    coalesce(s.triple_zero_sales,0)::numeric triple_zero_sales,
    t.tier1_min_target_percent,t.tier1_total_sales_rate,t.tier2_min_target_percent,
    t.tier2_triple_zero_rate,t.tier2_plus_rate,
-   private.get_company_commission_setting(p_company_id,p.id,'commission_rate',d.settings_date,'null'::jsonb) commission_rate_override,
+   case when policy_mode='legacy' then
+     private.get_company_commission_setting(p_company_id,p.id,'commission_rate',d.settings_date,'null'::jsonb)
+     else null end commission_rate_override,
    case when private.company_module_enabled(p_company_id,'targets') and coalesce((private.get_company_commission_setting(p_company_id,p.id,'sales_target_enabled',d.settings_date,'true'::jsonb)#>>'{}')::boolean,true)
              and mt.target_amount>0
         then (coalesce(s.total_sales,0)/mt.target_amount*100)::numeric else null end achievement
   from public.profiles p join public.company_memberships m on m.user_id=p.id and m.company_id=p_company_id and m.status='active' cross join month_dates d
   left join public.monthly_employee_targets mt on mt.company_id=p_company_id and mt.employee_id=p.id and mt.month_start=d.start_date
-  left join public.employee_employment_terms t on t.company_id=p_company_id and t.employee_id=p.id and t.status='published'
+  left join public.employee_employment_terms t on policy_mode='legacy' and t.company_id=p_company_id
+    and t.employee_id=p.id and t.status='published'
   left join sales_summary s on s.employee_id=p.id
   where p.active=true and p.account_status='active' and m.role<>'owner'
  )
- select e.id,e.full_name,e.monthly_target,e.total_sales,e.plus_sales,e.triple_zero_sales,
+ -- Legacy buckets stay available to explicitly migrated legacy policy only.
+ -- All companies still get their complete sales total, whatever sale types they use.
+ select e.id,e.full_name,e.monthly_target,e.total_sales,
+  case when policy_mode='legacy' then e.plus_sales else null end,
+  case when policy_mode='legacy' then e.triple_zero_sales else null end,
   round(e.achievement,2),
   round(case
    when not private.company_module_enabled(p_company_id,'commissions') then null
    when policy_mode='none' then null
    when policy_mode='flat' then e.total_sales*policy_rate/100
+   when policy_mode='tiered' then case when e.achievement is not null
+     then e.total_sales*coalesce(chosen.rate,0)/100 else null end
    when policy_mode is distinct from 'legacy' then null
    when e.commission_rate_override<>'null'::jsonb
      then e.total_sales*((e.commission_rate_override#>>'{}')::numeric/100)
@@ -94,6 +216,8 @@ begin
    when not private.company_module_enabled(p_company_id,'commissions') then null
    when policy_mode='none' then null
    when policy_mode='flat' then 'عمولة ثابتة للشركة'
+   when policy_mode='tiered' then case when e.achievement is null then null
+     when chosen.rate is null then 'بدون عمولة' else 'عمولة حسب تحقيق التارجت' end
    when policy_mode is distinct from 'legacy' then null
    when e.commission_rate_override<>'null'::jsonb then 'عمولة خاصة'
    when e.monthly_target is null or e.monthly_target<=0 then 'لم يتم تحديد التارجت'
@@ -104,9 +228,122 @@ begin
    else 'بدون عمولة'
   end
  from employee_data e
+ left join lateral (
+  select t.rate from pg_catalog.jsonb_to_recordset(policy_tiers) as t(minimum_percent numeric,rate numeric)
+  where t.minimum_percent<=e.achievement order by t.minimum_percent desc limit 1
+ ) chosen on policy_mode='tiered'
  order by e.full_name,e.id;
 end; $function$
 ;
 revoke all on function public.get_company_monthly_commissions(uuid,date) from public,anon,authenticated;
 grant execute on function public.get_company_monthly_commissions(uuid,date) to authenticated;
+
+-- Deliberate owner-only close. Keep execute unavailable to API roles until an
+-- independently reviewed UI/approval flow and isolated rollout are approved.
+create function public.close_company_commission_period(p_company_id uuid,p_month date)
+returns jsonb language plpgsql security definer set search_path='' as $close$
+declare
+  actor uuid := auth.uid();
+  zone text;
+  snap private.company_commission_periods%rowtype;
+begin
+  if actor is null or not private.has_company_role(p_company_id,array['owner']::text[])
+      or not private.company_module_enabled(p_company_id,'sales')
+      or not private.company_module_enabled(p_company_id,'commissions') then raise insufficient_privilege; end if;
+  if p_month is null or not pg_catalog.isfinite(p_month) or extract(day from p_month)<>1 then
+    raise invalid_parameter_value;
+  end if;
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('teamhub-commission-period:'||p_company_id::text,0));
+  perform 1 from public.company_enabled_modules m where m.company_id=p_company_id
+    and m.module_key in ('sales','targets','commissions') order by m.module_key for share;
+  if not private.has_company_role(p_company_id,array['owner']::text[])
+      or not private.company_module_enabled(p_company_id,'sales')
+      or not private.company_module_enabled(p_company_id,'commissions') then raise insufficient_privilege; end if;
+  select * into snap from private.company_commission_periods p
+   where p.company_id=p_company_id and p.month_start=p_month;
+  if not found then
+    select s.timezone into zone from public.company_workspace_settings s
+      where s.company_id=p_company_id
+       and exists(select 1 from pg_catalog.pg_timezone_names z where z.name=s.timezone) for share;
+    if zone is null or p_month>=pg_catalog.date_trunc('month',pg_catalog.clock_timestamp() at time zone zone)::date then
+      raise invalid_parameter_value;
+    end if;
+    if coalesce((select p.mode from public.company_commission_policies p
+          where p.company_id=p_company_id and p.effective_month<=p_month
+          order by p.effective_month desc limit 1),'none')='none' then
+      raise exception using errcode='PT409',message='No company commission policy exists for this month';
+    end if;
+    insert into private.company_commission_periods(company_id,month_start,closed_by,report_rows)
+    select p_company_id,p_month,actor,
+      coalesce(pg_catalog.jsonb_agg(pg_catalog.to_jsonb(r) order by r.employee_id),'[]'::jsonb)
+    from public.get_company_monthly_commissions(p_company_id,p_month) r
+    returning * into snap;
+  end if;
+  return pg_catalog.jsonb_build_object('company_id',snap.company_id,'month_start',snap.month_start,
+    'closed_by',snap.closed_by,'closed_at',snap.closed_at,'row_count',pg_catalog.jsonb_array_length(snap.report_rows));
+end;
+$close$;
+revoke all on function public.close_company_commission_period(uuid,date) from public,anon,authenticated,service_role;
+-- Owner-only and staged. Do not expose private notes, amounts or record mutation to API roles.
+create function public.record_closed_commission_adjustment(
+ p_company_id uuid,p_month date,p_employee_id uuid,p_request_id uuid,p_delta numeric,p_reason text)
+returns jsonb language plpgsql security definer set search_path='' as $adjust$
+declare
+ actor uuid := auth.uid();
+ note text := pg_catalog.btrim(p_reason,E' \t\r\n');
+ saved private.company_commission_adjustments%rowtype;
+ original_amount numeric;
+ total_delta numeric;
+begin
+ if actor is null or not private.has_company_role(p_company_id,array['owner']::text[])
+      or not private.company_module_enabled(p_company_id,'sales')
+      or not private.company_module_enabled(p_company_id,'commissions') then raise insufficient_privilege; end if;
+ if p_month is null or not pg_catalog.isfinite(p_month) or extract(day from p_month)<>1
+      or p_employee_id is null or p_request_id is null or p_delta is null
+      or p_delta not between -1000000000 and 1000000000 or p_delta=0
+      or p_delta<>pg_catalog.round(p_delta,2) or note is null
+      or pg_catalog.char_length(note) not between 3 and 240 then raise invalid_parameter_value; end if;
+ perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('teamhub-commission-period:'||p_company_id::text,0));
+ perform 1 from public.company_enabled_modules m where m.company_id=p_company_id
+    and m.module_key in ('sales','commissions') order by m.module_key for share;
+ if not private.has_company_role(p_company_id,array['owner']::text[])
+      or not private.company_module_enabled(p_company_id,'sales')
+      or not private.company_module_enabled(p_company_id,'commissions') then raise insufficient_privilege; end if;
+
+ select * into saved from private.company_commission_adjustments a
+  where a.company_id=p_company_id and a.request_id=p_request_id;
+ if found then
+   if saved.recorded_by<>actor or saved.month_start<>p_month or saved.employee_id<>p_employee_id
+        or saved.delta<>p_delta or saved.reason<>note then
+     raise exception using errcode='PT409',message='Adjustment request no longer matches';
+   end if;
+ else
+   -- Do not make changes to existing legacy settlements through this feature.
+   if coalesce((select p.mode from public.company_commission_policies p
+      where p.company_id=p_company_id and p.effective_month<=p_month
+      order by p.effective_month desc limit 1),'none') not in ('flat','tiered') then
+     raise exception using errcode='PT409',message='No supported closed commission policy';
+   end if;
+   select r.commission_amount into original_amount
+     from private.company_commission_periods p cross join lateral
+       pg_catalog.jsonb_to_recordset(p.report_rows) as r(employee_id uuid,commission_amount numeric)
+     where p.company_id=p_company_id and p.month_start=p_month and r.employee_id=p_employee_id;
+   if not found or original_amount is null then
+     raise exception using errcode='PT409',message='No adjustable closed commission record';
+   end if;
+   select coalesce(pg_catalog.sum(a.delta),0) into total_delta from private.company_commission_adjustments a
+     where a.company_id=p_company_id and a.month_start=p_month and a.employee_id=p_employee_id;
+   if original_amount+total_delta+p_delta<0 then
+     raise exception using errcode='PT409',message='Adjustment would make the commission negative';
+   end if;
+   insert into private.company_commission_adjustments
+       (company_id,month_start,request_id,employee_id,delta,reason,recorded_by)
+     values (p_company_id,p_month,p_request_id,p_employee_id,p_delta,note,actor) returning * into saved;
+ end if;
+ return pg_catalog.jsonb_build_object('company_id',saved.company_id,'month_start',saved.month_start,
+    'employee_id',saved.employee_id,'request_id',saved.request_id,'recorded_at',saved.recorded_at);
+end;
+$adjust$;
+revoke all on function public.record_closed_commission_adjustment(uuid,date,uuid,uuid,numeric,text)
+ from public,anon,authenticated,service_role;
 commit;

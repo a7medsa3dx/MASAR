@@ -1,0 +1,19 @@
+-- DRAFT ONLY. No service, browser, or app role grant. Requires sealed pending writer.
+begin;
+create function public.submit_company_pending_sale_after_review(
+  p_actor uuid,p_company uuid,p_submission uuid,p_application uuid,p_category uuid,p_sale_date date,
+  p_amount numeric,p_phone text,p_whatsapp text,p_customer_name text,p_note text
+)
+returns jsonb language plpgsql security definer
+set search_path='' set row_security=off set timezone='UTC' set datestyle='ISO, YMD' as $fn$
+declare v_receipt jsonb;
+begin
+  v_receipt:=private.submit_reviewed_company_pending_sale_request(
+    p_actor,p_company,p_submission,p_application,p_category,p_sale_date,p_amount,p_phone,p_whatsapp,p_customer_name,p_note);
+  return pg_catalog.jsonb_build_object('company_id',v_receipt->'company_id','employee_id',v_receipt->'employee_id',
+    'submission_id',p_submission,'request_id',v_receipt->'request_id','replayed',v_receipt->'replayed');
+end;
+$fn$;
+revoke all on function public.submit_company_pending_sale_after_review(uuid,uuid,uuid,uuid,uuid,date,numeric,text,text,text,text)
+  from public,anon,authenticated,service_role;
+commit;

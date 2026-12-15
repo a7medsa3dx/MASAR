@@ -1,0 +1,8 @@
+BEGIN;
+CREATE POLICY clean_company_target_insert ON public.monthly_company_targets FOR INSERT TO authenticated WITH CHECK (private.has_company_role(company_id,ARRAY['owner','admin']) AND private.clean_targets_enabled(company_id) AND created_by=(SELECT auth.uid()));
+CREATE POLICY clean_company_target_update ON public.monthly_company_targets FOR UPDATE TO authenticated USING (private.has_company_role(company_id,ARRAY['owner','admin']) AND private.clean_targets_enabled(company_id)) WITH CHECK (private.has_company_role(company_id,ARRAY['owner','admin']) AND private.clean_targets_enabled(company_id));
+CREATE POLICY clean_employee_target_insert ON public.monthly_employee_targets FOR INSERT TO authenticated WITH CHECK (private.has_company_role(company_id,ARRAY['owner','admin']) AND private.clean_targets_enabled(company_id) AND created_by=(SELECT auth.uid()));
+CREATE POLICY clean_employee_target_update ON public.monthly_employee_targets FOR UPDATE TO authenticated USING (private.has_company_role(company_id,ARRAY['owner','admin']) AND private.clean_targets_enabled(company_id)) WITH CHECK (private.has_company_role(company_id,ARRAY['owner','admin']) AND private.clean_targets_enabled(company_id));
+GRANT INSERT(company_id,month_start,target_amount,created_by), UPDATE(target_amount) ON public.monthly_company_targets TO authenticated;
+GRANT INSERT(company_id,employee_id,month_start,target_amount,created_by), UPDATE(target_amount) ON public.monthly_employee_targets TO authenticated;
+COMMIT;

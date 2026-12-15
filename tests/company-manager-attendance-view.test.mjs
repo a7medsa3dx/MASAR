@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {projectManagerCompanyAttendance,installCompanyManagerAttendance,buildCompanyAttendanceCsv} from "../platform/company-manager-attendance-view.mjs";
+import {projectManagerCompanyAttendance,installCompanyManagerAttendance,buildCompanyAttendanceCsv,projectManagerOpenShiftReview} from "../platform/company-manager-attendance-view.mjs";
 const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const at="2026-12-11T10:30:00Z";
 test("attendance summary preserves recorded attendance after company suspension without inflating missing staff",()=>{
@@ -28,4 +28,24 @@ test("attendance CSV only emits fixed columns, quotes names, and handles Cairo s
  assert.match(csv,/"'  @company","2027-07-03","""Case, Person"" role","Present","2027-07-03 11:15","","0","No"/);
  assert.doesNotMatch(csv,/hidden/);
  assert.throws(()=>buildCompanyAttendanceCsv({day:"2027-02-30"}),/Invalid/);
+});
+
+test("manager attendance CSV formats the same instant in the selected company's zone",()=>{
+ const common={day:"2026-12-12",company:"Fixture",labels:{present:"Present"},yes:"Yes",no:"No",
+  headers:["Workspace","Date","Employee","Status","In","Out","Late","Suspended"],
+  rows:[{name:"Employee",state:"present",arrival:"2026-12-12T11:00:00Z",late:0,suspended:false}]};
+ assert.match(buildCompanyAttendanceCsv({...common,timeZone:"America/Los_Angeles"}),/"Present","2026-12-12 03:00"/);
+ assert.match(buildCompanyAttendanceCsv({...common,timeZone:"Pacific/Kiritimati"}),/"Present","2026-12-13 01:00"/);
+ assert.throws(()=>buildCompanyAttendanceCsv({...common,timeZone:"Mars/Olympus"}),RangeError);
+});
+
+test("open shift review only projects the exact company, canonical date and consistent bounded counts",()=>{
+  const company_id="00000000-0000-4000-8000-000000000010";
+  const data={company_id,work_date:"2026-12-01",earlier_open:500,unresolved_open:0,
+    earlier_capped:true,unresolved_capped:false,employee_id:"private"};
+  assert.deepEqual(projectManagerOpenShiftReview(data,company_id),
+    {workDate:"2026-12-01",earlier:500,unresolved:0,earlierCapped:true,unresolvedCapped:false});
+  for(const bad of [{company_id:"other"},{work_date:"2026-02-31"},{earlier_open:501},
+    {earlier_open:2},{unresolved_open:"0"},{unresolved_capped:true}])
+    assert.equal(projectManagerOpenShiftReview({...data,...bad},company_id),null);
 });

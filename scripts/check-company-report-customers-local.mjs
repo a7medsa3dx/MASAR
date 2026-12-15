@@ -202,6 +202,8 @@ try {
       $$ begin new.fixture_insert_trigger=true; return new; end $$;
     create trigger fixture_report_insert before insert on public.daily_reports for each row
       execute function public.fixture_report_insert_trigger();`);
+  await db.exec(await draft("20261212_company_enabled_modules"));
+  await db.query("insert into public.company_enabled_modules(company_id,module_key,enabled,changed_by) values ($1,'reports',true,$3),($2,'reports',true,$3)",[company,otherCompany,writer]);
   await db.exec(await draft("20261211_company_employee_report_initial_submit"));
   const fn="private.submit_initial_company_employee_report(uuid,date,uuid,integer,integer,integer,integer,integer,text)";
   const submitSql="select private.submit_initial_company_employee_report($1,$2,$3,$4,$5,$6,$7,$8,$9) as id";

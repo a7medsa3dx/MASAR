@@ -19,7 +19,7 @@ test("operational company_id backfill covers all 52 declared base tables exactly
   assert.equal(tables.length, 52);
   assert.equal(new Set(tables).size, tables.length);
   assert.match(backfill, /DRAFT ONLY[\s\S]*NOT APPLIED/i);
-  assert.match(backfill, /alter column company_id set not null/i);
+  assert.match(backfill, /add column company_id uuid default %L::uuid not null/i);
 });
 
 test("master_customer_employee_apps is treated as a tenant-aware view, not a base table", () => {

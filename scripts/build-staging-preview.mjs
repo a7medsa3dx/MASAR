@@ -86,23 +86,61 @@ export function rewriteStagingEntry(source,rawConfig){
   return {html,config};
 }
 
-export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupEnabled=false,workspaces=false,...config}={}){
+export async function buildStagingPreview({outDir,sourceDir=ROOT,employeeTaskCompletionEnabled=false,managerSaleReviewEnabled=false,managerSaleApprovalEnabled=false,personalSignupEnabled=false,workspaces=false,personalWorkspaceListEnabled=workspaces,personalWorkspaceSaleTypesEnabled=false,personalWorkspaceCommissionSummaryEnabled=false,personalWorkspaceCommissionReviewEnabled=false,personalWorkspaceTargetReviewEnabled=false,personalWorkspaceEmployeeTargetReviewEnabled=false,personalWorkspaceTargetSaveEnabled=false,personalWorkspaceReportsSettingEnabled=false,personalCompanyCreateEnabled=false,personalWorkspaceModulesEnabled=false,publicCompanyDirectoryEnabled=false,personalWorkspacePublicEditorEnabled=false,personalWorkspaceInterestInboxEnabled=false,personalWorkspaceInterestSharedCvEnabled=false,personalCompanyInterestSendEnabled=false,personalCompanyInterestCvEnabled=false,...config}={}){
   if(typeof outDir!=="string"||!outDir)throw new Error("An explicit new output directory is required");
   const source=await realpath(sourceDir);
   const target=resolve(outDir);
   const parent=await realpath(dirname(target));
   if(parent===source||parent.startsWith(source+"/"))throw new Error("Build outside the source checkout");
   const dest=join(parent,basename(target));
-  const {html,config:checks}=rewriteStagingEntry(await readFile(join(source,"index.html"),"utf8"),config);
+  let {html,config:checks}=rewriteStagingEntry(await readFile(join(source,"index.html"),"utf8"),config);
+  if(managerSaleApprovalEnabled===true && managerSaleReviewEnabled!==true){
+    throw new Error("Staging manager approval requires the reviewed sale queue profile");
+  }
+  if(employeeTaskCompletionEnabled===true||managerSaleReviewEnabled===true){
+    const marker=/const teamHubCompanyContextEnabled = false;/g;
+    unique(html,marker,"company context test flag");
+    html=html.replace(marker,"const teamHubCompanyContextEnabled = true;");
+  }
+  if(employeeTaskCompletionEnabled===true){
+    html=html.replace(/<head>/i,head=>head+'\n<script>window.TEAMHUB_EMPLOYEE_COMPANY_NOTEBOOK_ENABLED = true; window.TEAMHUB_EMPLOYEE_COMPANY_TASK_COMPLETION_ENABLED = true;</script>');
+    verifyRuntime(html,checks,"employee task preview");
+  }
+  if(managerSaleReviewEnabled===true){
+    const {appOrigin}=validateStagingConfig(config);
+    const content=[
+      "window.TEAMHUB_COMPANY_MANAGER_SALES_ENABLED = true;",
+      "window.TEAMHUB_COMPANY_SALE_REQUEST_LISTS_V2_ENABLED = true;",
+      "window.TEAMHUB_COMPANY_SALE_REQUEST_REVIEW_ENABLED = true;",
+      ...(managerSaleApprovalEnabled===true?["window.TEAMHUB_COMPANY_EXISTING_CUSTOMER_SALE_APPROVAL_ENABLED = true;"]:[]),
+    ].join(" ");
+    html=html.replace(/<head>/i,head=>head+'\n<script id="staging-reviewed-sale-profile">if (location.origin === '+
+      JSON.stringify(appOrigin)+' && !navigator.serviceWorker?.controller) { '+content+' }</script>');
+    verifyRuntime(html,checks,"reviewed sale preview");
+  }
   let personal=null, personalIndex=html;
   if(personalSignupEnabled===true){
     const {appOrigin,backendOrigin,publishableKey}=validateStagingConfig(config);
     const personalSource=await readFile(join(source,"personal.html"),"utf8");
-    const configAnchor=/(<script id="personal-account-config" type="application\/json">)null(<\/script>)/g;
-    const policyAnchor=/connect-src 'none'/g;
+    const configAnchor=/(<script id="personal-account-config" type="application\/json">)(?:null|\{[^\r\n]*\})(<\/script>)/g;
+    const policyAnchor=/connect-src (?:'none'|https:\/\/[a-z0-9-]+\.supabase\.co)(?=;)/g;
     unique(personalSource,configAnchor,"personal preview configuration");
     unique(personalSource,policyAnchor,"personal preview connection policy");
-    const personalConfig={enabled:true,...(workspaces===true?{workspaces:true}:{}),appOrigin,backendOrigin,publishableKey};
+    const personalConfig={enabled:true,appOrigin,backendOrigin,publishableKey,...(workspaces===true?{workspaces:true}:{workspaceListEnabled:personalWorkspaceListEnabled===true}),
+      workspaceCommissionReviewEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceCommissionSummaryEnabled===true&&personalWorkspaceCommissionReviewEnabled===true,
+      workspaceReportsSettingEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceReportsSettingEnabled===true,
+      workspaceTargetSaveEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceTargetReviewEnabled===true&&personalWorkspaceTargetSaveEnabled===true,
+      workspaceEmployeeTargetReviewEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceTargetReviewEnabled===true&&personalWorkspaceEmployeeTargetReviewEnabled===true,
+      workspaceTargetReviewEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceTargetReviewEnabled===true,
+      workspaceCommissionSummaryEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceCommissionSummaryEnabled===true,
+      workspaceSaleTypesEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceSaleTypesEnabled===true,
+      workspaceCreateEnabled:personalWorkspaceListEnabled===true&&personalCompanyCreateEnabled===true,
+      workspaceModulesEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceModulesEnabled===true,
+      workspacePublicEditorEnabled:personalWorkspaceListEnabled===true&&personalWorkspacePublicEditorEnabled===true,
+      workspaceInterestInboxEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceInterestInboxEnabled===true,
+      workspaceInterestSharedCvEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceInterestInboxEnabled===true&&personalWorkspaceInterestSharedCvEnabled===true,
+      companyInterestSendEnabled:publicCompanyDirectoryEnabled===true&&personalCompanyInterestSendEnabled===true,
+      companyInterestCvEnabled:publicCompanyDirectoryEnabled===true&&personalCompanyInterestSendEnabled===true&&personalCompanyInterestCvEnabled===true};
     personal=personalSource.replace(configAnchor,(_match,open,close)=>open+JSON.stringify(personalConfig)+close)
       .replace(policyAnchor,"connect-src "+backendOrigin);
     verifyRuntime(personal,checks,"personal.html");
@@ -111,12 +149,34 @@ export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupE
     personalIndex=html.replace(entryAnchor,match=>match+
       '\n<a href="/personal" class="btn sec">الحساب الشخصي / Personal account</a>');
   }
+  let directory=null;
+  if(publicCompanyDirectoryEnabled===true){
+    const {appOrigin,backendOrigin,publishableKey}=validateStagingConfig(config);
+    const raw=await readFile(join(source,"companies.html"),"utf8");
+    const anchor=/(<script id="company-directory-config" type="application\/json">)null(<\/script>)/g;
+    const policy=/connect-src 'none'/g;
+    unique(raw,anchor,"public company directory preview configuration");
+    unique(raw,policy,"public company directory preview connection policy");
+    directory=raw.replace(anchor,(_m,a,b)=>a+JSON.stringify({enabled:true,appOrigin,backendOrigin,publishableKey,
+      interestSendEnabled:personalSignupEnabled===true&&personalCompanyInterestSendEnabled===true})+b)
+      .replace(policy,"connect-src "+backendOrigin);
+    // The isolated directory uses the read-only, credential-free directory contract.
+    const entryTag='/platform/public-companies-entry.mjs';
+    if(directory.includes(entryTag)){
+      if(directory.split(entryTag).length!==2)throw new Error("Ambiguous directory entry");
+      directory=directory.replace(entryTag,"/platform/public-company-directory.mjs");
+    }else if(!directory.includes("/platform/public-company-directory.mjs"))throw new Error("Missing directory entry");
+    verifyRuntime(directory,checks,"companies.html");
+    const home=/<main class="container">/g;
+    unique(personalIndex,home,"directory preview navigation");
+    personalIndex=personalIndex.replace(home,tag=>tag+'<a href="/companies.html" class="btn sec">دليل الشركات / Companies</a>');
+  }
   const entries=await readdir(join(source,"platform"),{withFileTypes:true});
   const modules=entries.filter(v=>v.isFile()&&/^[a-z0-9-]+\.mjs$/.test(v.name)).map(v=>v.name).sort();
   if(!modules.includes("legacy-company-context-bootstrap.mjs")||entries.some(v=>v.isSymbolicLink()||v.isDirectory()||!modules.includes(v.name))){
     throw new Error("Unexpected staging runtime module directory");
   }
-  const runtime=await Promise.all(modules.map(async name=>{
+  const runtime=await Promise.all(modules.filter(name=>name!=="clean-workspace-entry.mjs").map(async name=>{
     const module=await readFile(join(source,"platform",name),"utf8");
     verifyRuntime(module,checks,"platform/"+name);
     return [name,module];
@@ -130,6 +190,7 @@ export async function buildStagingPreview({outDir,sourceDir=ROOT,personalSignupE
       writeFile(join(dest,"_headers"),"/*\n  Cache-Control: no-store\n  Referrer-Policy: no-referrer\n  X-Robots-Tag: noindex, nofollow\n"),
       writeFile(join(dest,"_redirects"),"/invite /index.html 200\n/platform-registry /index.html 200\n"+
         (personal===null?"":"/personal /personal.html 200\n/personal/confirm /personal.html 200\n")),
+      ...(directory===null?[]:[writeFile(join(dest,"companies.html"),directory)]),
       ...(personal===null?[]:[writeFile(join(dest,"personal.html"),personal)]),
       ...runtime.map(([name,module])=>writeFile(join(dest,"platform",name),module)),
       ...ASSETS.map(name=>copyFile(join(source,name),join(dest,name))),
@@ -146,8 +207,27 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
     const result=await buildStagingPreview({outDir:process.argv[2],appOrigin:process.env.TEAMHUB_PREVIEW_ORIGIN,
       backendOrigin:process.env.TEAMHUB_STAGING_SUPABASE_ORIGIN,publishableKey:process.env.TEAMHUB_STAGING_SUPABASE_PUBLISHABLE_KEY,
       verifiedStagingRef:process.env.TEAMHUB_VERIFIED_STAGING_SUPABASE_REF,
-      workspaces:process.env.TEAMHUB_WORKSPACE_CUSTOMIZATION==="true",
-      personalSignupEnabled:process.env.TEAMHUB_PERSONAL_SIGNUP_CV_ENABLED==="true"});
+      employeeTaskCompletionEnabled:process.env.TEAMHUB_EMPLOYEE_COMPANY_TASK_COMPLETION_ENABLED==="true",
+      managerSaleReviewEnabled:process.env.TEAMHUB_PREVIEW_MANAGER_SALE_REVIEW_ENABLED==="true",
+      managerSaleApprovalEnabled:process.env.TEAMHUB_PREVIEW_MANAGER_SALE_APPROVAL_ENABLED==="true",
+      personalSignupEnabled:process.env.TEAMHUB_PERSONAL_SIGNUP_CV_ENABLED==="true",
+      personalWorkspaceCommissionReviewEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_COMMISSION_REVIEW_ENABLED==="true",
+      personalWorkspaceReportsSettingEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_REPORTS_SETTING_ENABLED==="true",
+      personalWorkspaceTargetSaveEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_TARGET_SAVE_ENABLED==="true",
+      personalWorkspaceEmployeeTargetReviewEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_EMPLOYEE_TARGET_REVIEW_ENABLED==="true",
+      personalWorkspaceTargetReviewEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_TARGET_REVIEW_ENABLED==="true",
+      personalWorkspaceCommissionSummaryEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_COMMISSION_SUMMARY_ENABLED==="true",
+      personalWorkspaceSaleTypesEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_SALE_TYPES_ENABLED==="true",
+      workspaces:process.env.TEAMHUB_WORKSPACE_CUSTOMIZATION==="true"&&process.env.TEAMHUB_PERSONAL_WORKSPACE_LIST_ENABLED!=="true",
+      personalWorkspaceListEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_LIST_ENABLED==="true",
+      personalCompanyCreateEnabled:process.env.TEAMHUB_PERSONAL_COMPANY_CREATE_ENABLED==="true",
+      personalWorkspaceModulesEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_MODULES_ENABLED==="true",
+      publicCompanyDirectoryEnabled:process.env.TEAMHUB_PUBLIC_COMPANY_DIRECTORY_ENABLED==="true",
+      personalWorkspacePublicEditorEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_PUBLIC_EDITOR_ENABLED==="true",
+      personalWorkspaceInterestInboxEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_INTEREST_INBOX_ENABLED==="true",
+      personalWorkspaceInterestSharedCvEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_INTEREST_SHARED_CV_ENABLED==="true",
+      personalCompanyInterestSendEnabled:process.env.TEAMHUB_PERSONAL_COMPANY_INTEREST_SEND_ENABLED==="true",
+      personalCompanyInterestCvEnabled:process.env.TEAMHUB_PERSONAL_COMPANY_INTEREST_CV_ENABLED==="true"});
     console.log("Isolated preview artifact: "+result);
   }catch(error){
     console.error("Preview build failed: "+error.message);

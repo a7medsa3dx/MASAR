@@ -8,7 +8,7 @@ import {installCompanyEmployeeAttendanceHistory} from "/platform/company-employe
 const id=n=>"00000000-0000-4000-8000-"+String(n).padStart(12,"0");
 const [user,north,south]=[id(1),id(2),id(3)];
 let company=north,active;
-window.APP={profile:{id:user}};window.calls=[];window.mode="ok";window.hold=false;
+window.APP={profile:{id:user}};window.calls=[];window.mode="ok";window.hold=false;window.calendarHold=false;window.calendarFail=false;
 const sync=()=>{
  active={actor:{role:"member",user_id:user,company_id:company},company:{id:company,name:company===north?"Fixture North":"Fixture South"}};
  window.dispatchEvent(new Event("teamhub:company-context-change"));
@@ -16,7 +16,16 @@ const sync=()=>{
 window.chooseSouth=()=>{company=south;sync();};sync();
 const provider={enabled:true,getSnapshot:()=>({authStatus:"authenticated",userId:user,company:{active},
  gate:{allowed:true,decision:"open_dashboard",role:"member",companyId:company}})};
-const supabase={auth:{getSession:async()=>({data:{session:{user:{id:user}}}})},from(table){
+const supabase={auth:{getSession:async()=>({data:{session:{user:{id:user},access_token:"fixture-signed-token"}}})},
+ functions:{async invoke(name,{body,headers}){
+   if(name!=="employee-attendance"||body.action!=="history_calendar"||body.company_id!==company||
+      headers.Authorization!=="Bearer fixture-signed-token")throw Error("Unexpected calendar call");
+   const pinned=company;
+   if(window.calendarHold){window.calendarHold=false;await new Promise(r=>window.releaseCalendar=r);}
+   if(window.calendarFail)return {error:new Error("Fixture unconfirmed calendar")};
+   return {data:{success:true,company_id:pinned,work_date:pinned===north?"2031-01-01":"2030-12-31",
+     time_zone:pinned===north?"Pacific/Kiritimati":"America/Los_Angeles"}};
+ }},from(table){
  if(table!=="attendance")throw Error("Unexpected table");
  const conditions={};
  const q={select(columns){if(/latitude|longitude|location/.test(columns))throw Error("Private field");return q;},order(){return q;}};
@@ -34,10 +43,11 @@ const supabase={auth:{getSession:async()=>({data:{session:{user:{id:user}}}})},f
  };return q;
 }};
 window.TEAMHUB_COMPANY_EMPLOYEE_ATTENDANCE_HISTORY_ENABLED=location.search!=="?off";
+window.TEAMHUB_COMPANY_ATTENDANCE_WORK_DATE_ENABLED=location.search==="?calendar";
 installCompanyEmployeeAttendanceHistory({provider,supabase});
 </script></body></html>`;
 const server=createServer(async(req,res)=>{
- if(["/","/?off"].includes(req.url))return res.writeHead(200,{"Content-Type":"text/html"}).end(html);
+ if(["/","/?off","/?calendar"].includes(req.url))return res.writeHead(200,{"Content-Type":"text/html"}).end(html);
  if(!/^\/platform\/[a-z-]+\.mjs$/.test(req.url))return res.writeHead(404).end();
  res.writeHead(200,{"Content-Type":"text/javascript"}).end(await readFile(new URL(".."+req.url,import.meta.url)));
 });
@@ -73,5 +83,32 @@ try{
  await panel.getByRole("button",{name:"Load history"}).click();
  await panel.getByText(/Could not load attendance/).waitFor();
  assert.equal(await panel.locator("li").count(),0);
+ await p.goto(origin+"/?calendar");
+ const month=panel.getByLabel("Attendance month");
+ assert.equal(await month.inputValue(),"");
+ await open();
+ await panel.getByText("2031-01-01 · In 22:00",{exact:true}).waitFor();
+ await panel.getByText("Displayed time zone: Pacific/Kiritimati",{exact:true}).waitFor();
+ assert.equal(await month.inputValue(),"2031-01");
+ assert.ok(await p.evaluate(()=>calls.every(row=>row.ltework_date==="2031-01-01")));
+ const count=await p.evaluate(()=>calls.length);
+ await p.evaluate(()=>{window.calendarHold=true;});
+ await panel.getByRole("button",{name:"Load history"}).click();
+ await p.waitForFunction(()=>typeof window.releaseCalendar==="function");
+ await p.evaluate(()=>{window.chooseSouth();window.releaseCalendar();});
+ await p.waitForFunction(()=>!document.querySelector("[data-company-employee-attendance-history]").open);
+ assert.equal(await p.evaluate(()=>calls.length),count); // Stale calendar never starts a history query.
+ assert.equal(await month.inputValue(),"");
+ await open();
+ await panel.getByText("2030-12-12 · Offsite · In 23:15",{exact:true}).waitFor();
+ await panel.getByText("Displayed time zone: America/Los_Angeles",{exact:true}).waitFor();
+ assert.equal(await month.inputValue(),"2030-12");
+ assert.ok(await p.evaluate(()=>calls.at(-1).ltework_date==="2030-12-31"));
+ const beforeFailure=await p.evaluate(()=>calls.length);
+ await p.evaluate(()=>{window.calendarFail=true;});
+ await panel.getByRole("button",{name:"Load history"}).click();
+ await panel.getByText(/Could not load attendance/).waitFor();
+ assert.equal(await p.evaluate(()=>calls.length),beforeFailure); // No Cairo fallback.
+ console.log("Employee attendance history calendar: distinct month-end dates, labeled zones, stale and unavailable calendar denied.");
  console.log("Employee attendance history: default off, month and Cairo time, two pages, exact account/company, role-scoped query and stale or mismatched responses discarded.");
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

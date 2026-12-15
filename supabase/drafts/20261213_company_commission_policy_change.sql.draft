@@ -1,0 +1,67 @@
+-- DRAFT ONLY. Apply after the monthly commission policy draft in isolation.
+-- Append a generic policy version; never edit a closed month or migrate a legacy plan.
+begin;
+
+create function public.append_reviewed_company_commission_policy(
+  p_company uuid,p_month date,p_expected_effective_month date,p_mode text,p_rate numeric,p_tiers jsonb
+) returns jsonb language plpgsql security definer
+set search_path='' set row_security=off as $fn$
+declare
+  actor uuid:=auth.uid();
+  baseline date;
+  eligible integer;
+begin
+  if actor is null or not private.has_company_role(p_company,array['owner','admin']::text[]) then
+    raise insufficient_privilege using message='Company administration required';
+  end if;
+  if p_month is null or not pg_catalog.isfinite(p_month) or extract(day from p_month)<>1
+    or (p_expected_effective_month is not null and (
+      not pg_catalog.isfinite(p_expected_effective_month) or extract(day from p_expected_effective_month)<>1
+      or p_expected_effective_month>=p_month))
+    or p_mode is null or p_mode not in ('none','flat','tiered')
+    or (p_mode='flat' and (p_rate is null or p_rate not between 0 and 100 or p_rate<>pg_catalog.round(p_rate,4)))
+    or (p_mode<>'flat' and p_rate is not null)
+    or (p_mode='tiered' and not private.valid_company_commission_tiers(p_tiers))
+    or (p_mode<>'tiered' and p_tiers is not null) then
+    raise invalid_parameter_value using message='A valid reviewed commission policy is required';
+  end if;
+
+  -- The period-close and policy setters use this same company lock.
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('teamhub-commission-period:'||p_company::text,0));
+  perform 1 from public.company_enabled_modules m where m.company_id=p_company
+    and m.module_key in ('sales','commissions') and m.enabled
+    order by m.module_key for share;
+  get diagnostics eligible=row_count;
+  if eligible<>2 then raise insufficient_privilege using message='Company sales and commissions must be enabled'; end if;
+  perform 1 from public.company_memberships m
+    join public.profiles p on p.id=m.user_id join public.companies c on c.id=m.company_id
+    where m.company_id=p_company and m.user_id=actor and m.role in ('owner','admin') and m.status='active'
+      and p.active is true and p.account_status='active' and c.status='active'
+    for share of m,p,c;
+  if not found then raise insufficient_privilege using message='Company administration required'; end if;
+
+  if exists(select 1 from public.company_commission_policies p where p.company_id=p_company and p.mode='legacy')
+    or exists(select 1 from private.company_commission_periods p where p.company_id=p_company and p.month_start>=p_month) then
+    raise exception using errcode='PT409',message='An existing commission policy or closed period is protected';
+  end if;
+
+  select p.effective_month into baseline from public.company_commission_policies p
+    where p.company_id=p_company and p.effective_month<=p_month order by p.effective_month desc limit 1;
+  if baseline is distinct from p_expected_effective_month or baseline=p_month then
+    raise exception using errcode='PT409',message='Commission policy changed; review it again';
+  end if;
+  insert into public.company_commission_policies(company_id,effective_month,mode,rate,tiers,changed_by)
+  values(p_company,p_month,p_mode,p_rate,p_tiers,actor);
+  return pg_catalog.jsonb_build_object('company_id',p_company,'effective_month',p_month,'policy',p_mode);
+end;
+$fn$;
+
+-- No API grant in this draft. Retire the earlier draft's direct setter grants
+-- so a later preview cannot bypass reviewed-version or independent-module checks.
+revoke all on function public.append_reviewed_company_commission_policy(uuid,date,date,text,numeric,jsonb)
+  from public,anon,authenticated,service_role;
+revoke all on function public.set_company_commission_policy(uuid,date,text,numeric)
+  from public,anon,authenticated,service_role;
+revoke all on function public.set_company_commission_tiers(uuid,date,jsonb)
+  from public,anon,authenticated,service_role;
+commit;

@@ -1,0 +1,137 @@
+-- DRAFT ONLY. Installs no catalog approval, API, or app grants.
+-- Apply only in an authorized, isolated fixture after the identity and terms drafts.
+begin;
+
+create table private.pending_sale_writer_catalog_review(
+  singleton boolean primary key default true check(singleton),
+  catalog_digest text not null check(catalog_digest ~ '^[0-9a-f]{64}$')
+);
+create table private.reviewed_company_pending_sale_receipts(
+  company_id uuid not null,
+  employee_id uuid not null,
+  submission_id uuid not null,
+  request_id uuid not null unique references public.employee_sale_requests(id) on update restrict on delete restrict,
+  payload_digest bytea not null,
+  primary key(company_id,employee_id,submission_id)
+);
+alter table private.pending_sale_writer_catalog_review enable row level security;
+alter table private.reviewed_company_pending_sale_receipts enable row level security;
+revoke all on private.pending_sale_writer_catalog_review,private.reviewed_company_pending_sale_receipts
+  from public,anon,authenticated,service_role;
+
+-- Distinct from the discovery report: this digest binds a reviewed writer to
+-- its direct request-table catalog. It is not an attestation of transitive
+-- functions, database backup, grants, or application correctness.
+create function private.review_pending_sale_request_writer_catalog()
+returns text language plpgsql volatile security invoker set search_path='' as $catalog$
+declare target regclass := 'public.employee_sale_requests'::regclass;
+        facts jsonb;
+begin
+  if not exists(select 1 from pg_catalog.pg_class c where c.oid=target and c.relkind='r' and c.relrowsecurity
+     and not c.relispartition and not c.relhassubclass)
+   or not exists(select 1 from pg_catalog.pg_attribute a where a.attrelid=target and a.attnum>0 and not a.attisdropped
+     and a.attname='sale_type' and not a.attnotnull and a.atttypid='pg_catalog.text'::regtype and a.attgenerated='')
+   or not exists(select 1 from pg_catalog.pg_trigger t join pg_catalog.pg_proc f on f.oid=t.tgfoid
+     join pg_catalog.pg_namespace n on n.oid=f.pronamespace
+     where t.tgrelid=target and not t.tgisinternal and t.tgname='pending_sale_request_identity_guard'
+       and t.tgenabled='O' and t.tgtype::int=21 and t.tgqual is null and t.tgnargs=0
+       and t.tgconstraint=0 and not t.tgdeferrable and t.tgoldtable is null and t.tgnewtable is null
+       and n.nspname='private' and f.proname='guard_pending_sale_request_identity'
+       and f.pronargs=0 and not f.prosecdef and f.prorettype='pg_catalog.trigger'::regtype
+       and f.proconfig=array['search_path=""']::text[]
+       and pg_catalog.md5(f.prosrc)='df6630ddd1760797221ddad6dc4614c5')
+   or (select count(*) from pg_catalog.pg_trigger t where t.tgrelid=target and not t.tgisinternal
+         and t.tgenabled in ('O','A','R') and (t.tgtype::int&4)<>0)<>1
+   or exists(select 1 from pg_catalog.pg_rewrite r where r.ev_class=target and r.ev_type='3' and r.ev_enabled in ('O','A','R'))
+  then return null;
+  end if;
+  select pg_catalog.jsonb_build_object(
+    'fields',(select jsonb_agg(jsonb_build_array(a.attname,pg_catalog.format_type(a.atttypid,a.atttypmod),
+       a.attnotnull,a.attgenerated,a.attidentity,pg_catalog.pg_get_expr(d.adbin,d.adrelid)) order by a.attname)
+      from pg_catalog.pg_attribute a left join pg_catalog.pg_attrdef d on d.adrelid=a.attrelid and d.adnum=a.attnum
+      where a.attrelid=target and a.attnum>0 and not a.attisdropped),
+    'constraints',(select jsonb_agg(jsonb_build_array(c.conname,c.convalidated,pg_catalog.pg_get_constraintdef(c.oid,false)) order by c.conname)
+      from pg_catalog.pg_constraint c where c.conrelid=target),
+    'indexes',(select jsonb_agg(jsonb_build_array(rel.relname,i.indisvalid,pg_catalog.pg_get_indexdef(i.indexrelid)) order by rel.relname)
+      from pg_catalog.pg_index i join pg_catalog.pg_class rel on rel.oid=i.indexrelid where i.indrelid=target),
+    'guard',(select pg_catalog.pg_get_triggerdef(t.oid,false) from pg_catalog.pg_trigger t
+       where t.tgrelid=target and t.tgname='pending_sale_request_identity_guard')
+  ) into facts;
+  return pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(facts::text,'UTF8')),'hex');
+end;
+$catalog$;
+revoke all on function private.review_pending_sale_request_writer_catalog() from public,anon,authenticated,service_role;
+
+create function private.submit_reviewed_company_pending_sale_request(
+  p_actor uuid,p_company uuid,p_submission uuid,p_application uuid,p_category uuid,p_sale_date date,
+  p_amount numeric,p_phone text,p_whatsapp text,p_customer_name text,p_note text
+)
+returns jsonb language plpgsql security definer
+set search_path='' set row_security=off set timezone='UTC' set datestyle='ISO, YMD' as $fn$
+declare
+  parsed jsonb;
+  v_message_digest bytea;
+  v_saved private.reviewed_company_pending_sale_receipts%rowtype;
+  v_request uuid := pg_catalog.gen_random_uuid();
+  v_phone text:=nullif(pg_catalog.btrim(p_phone),'');
+  v_whatsapp text:=nullif(pg_catalog.btrim(p_whatsapp),'');
+  v_name text:=nullif(pg_catalog.btrim(p_customer_name),'');
+  v_note text:=coalesce(pg_catalog.btrim(p_note),'');
+  expected text;
+begin
+  if p_actor is null or p_company is null or p_submission is null or p_application is null or p_sale_date is null
+    or not pg_catalog.isfinite(p_sale_date) or p_sale_date < date '1900-01-01' or p_sale_date > date '9999-12-31'
+    or p_amount is null or not (p_amount between 0.01 and 999999999999.99) or p_amount<>pg_catalog.round(p_amount,2)
+    or pg_catalog.char_length(coalesce(p_phone,''))>32 or pg_catalog.char_length(coalesce(p_whatsapp,''))>128
+    or pg_catalog.char_length(coalesce(p_customer_name,''))>200 or pg_catalog.char_length(coalesce(p_note,''))>2000
+    or (v_phone is null and v_whatsapp is null)
+    or (v_phone is not null and v_phone !~ '^\+?[0-9]{7,15}$')
+    or (v_whatsapp is not null and v_whatsapp !~ '^@?[[:alnum:]_.-]{1,64}$') then
+      raise invalid_parameter_value using message='Invalid pending sale request';
+  end if;
+
+  -- Gate actor, membership, Sales switch, current company allowlisted app
+  -- and optional company category in this transaction, not a prior preview.
+  parsed:=private.lock_company_pending_sale_terms(p_actor,p_company,p_application,p_category);
+  if not exists(select 1 from public.companies c where c.id=p_company and
+     nullif(pg_catalog.btrim(c.slug),'') is not null and c.slug<>'el-lithy-group') then
+    raise insufficient_privilege using message='Company pending submission unavailable';
+  end if;
+
+  lock table only public.employee_sale_requests in row exclusive mode;
+  select catalog_digest into expected from private.pending_sale_writer_catalog_review where singleton for share;
+  if not found or pg_catalog.current_setting('session_replication_role')<>'origin'
+     or pg_catalog.current_setting('transaction_isolation')<>'read committed'
+     or expected is distinct from private.review_pending_sale_request_writer_catalog() then
+    raise sqlstate 'PT409' using message='Pending sales table requires isolated review';
+  end if;
+
+  v_message_digest:=pg_catalog.sha256(pg_catalog.convert_to(pg_catalog.jsonb_build_array(
+    p_application,p_category,p_sale_date,pg_catalog.round(p_amount,2),v_phone,v_whatsapp,v_name,v_note
+  )::text,'UTF8'));
+  perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended(
+    'reviewed-pending-sale:'||p_company::text||':'||p_actor::text||':'||p_submission::text,0));
+  select * into v_saved from private.reviewed_company_pending_sale_receipts
+    where company_id=p_company and employee_id=p_actor and submission_id=p_submission;
+  if found then
+    if v_saved.payload_digest is distinct from v_message_digest or not exists(
+      select 1 from public.employee_sale_requests where id=v_saved.request_id
+        and company_id=p_company and employee_id=p_actor
+        and application_type_id=p_application and company_sale_type_id is not distinct from p_category
+    ) then raise sqlstate 'PT409' using message='Review the original pending submission'; end if;
+    return pg_catalog.jsonb_build_object('company_id',p_company,'employee_id',p_actor,'request_id',v_saved.request_id,'replayed',true);
+  end if;
+
+  insert into public.employee_sale_requests(id,company_id,employee_id,sale_date,application,application_type_id,
+    company_sale_type_id,sale_type,amount,customer_phone,whatsapp_username,customer_name,note,status,updated_at)
+  values(v_request,p_company,p_actor,p_sale_date,parsed->'application'->>'label',p_application,
+    p_category,null,p_amount,v_phone,v_whatsapp,v_name,v_note,'pending',pg_catalog.clock_timestamp());
+  insert into private.reviewed_company_pending_sale_receipts(company_id,employee_id,submission_id,request_id,payload_digest)
+  values(p_company,p_actor,p_submission,v_request,v_message_digest);
+  return pg_catalog.jsonb_build_object('company_id',p_company,'employee_id',p_actor,'request_id',v_request,'replayed',false);
+end;
+$fn$;
+
+revoke all on function private.submit_reviewed_company_pending_sale_request(uuid,uuid,uuid,uuid,uuid,date,numeric,text,text,text,text)
+ from public,anon,authenticated,service_role;
+commit;

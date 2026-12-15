@@ -1,0 +1,190 @@
+{
+  "version": 1,
+  "kind": "offline_review_not_a_migration",
+  "first_wave_fixture": [
+    "foundation",
+    "backfill"
+  ],
+  "writer_key_rehearsal": [
+    "writer_keys"
+  ],
+  "later_reviews": [
+    "auth_mapping",
+    "membership_rls",
+    "operational_rls",
+    "tenant_links",
+    "retire_legacy_keys",
+    "sale_type_identity",
+    "pending_identity",
+    "pending_catalog",
+    "pending_terms",
+    "pending_writer",
+    "customer_match",
+    "downstream_shape",
+    "receipt_review",
+    "approval_writer",
+    "approval_gateway"
+  ],
+  "files": [
+    {
+      "id": "foundation",
+      "path": "supabase/drafts/20261205_workspace_membership_foundation.sql.draft",
+      "sha256": "6071d5c267e5b5a2caf15234b85b3e5df768f1d4fb3f2f20a82362dd9e2ea91a",
+      "after": []
+    },
+    {
+      "id": "backfill",
+      "path": "supabase/drafts/20261206_operational_company_id_backfill.sql.draft",
+      "sha256": "afe3f1946dd1d1f7577497013846294524db8ea87837cb2444cfce1e5632211c",
+      "after": [
+        "foundation"
+      ]
+    },
+    {
+      "id": "writer_keys",
+      "path": "supabase/drafts/20261213_pre_cutover_legacy_writer_keys.sql.draft",
+      "sha256": "955518c736dd9c25ec66c0826ffc77880949135df7e0bcd5dbeb6bb1a9fe4967",
+      "after": [
+        "backfill"
+      ]
+    },
+    {
+      "id": "auth_mapping",
+      "path": "supabase/drafts/20261205_stable_auth_email.sql.draft",
+      "sha256": "c79e7522559618905f38c7ee152e0353830a006e3cd55328645d3eb21edc2835",
+      "after": []
+    },
+    {
+      "id": "membership_rls",
+      "path": "supabase/drafts/20261205_workspace_membership_rls.sql.draft",
+      "sha256": "dd640c658f4f08daa882649b9d85c5d60fc0ad041863dc1c7519063b5ba8e24f",
+      "after": [
+        "foundation",
+        "backfill"
+      ]
+    },
+    {
+      "id": "operational_rls",
+      "path": "supabase/drafts/20261206_operational_tenant_rls_guards.sql.draft",
+      "sha256": "bb6d23020d4b7608e1753e441ddcd4cf11f742602a55d1f6f9832730ce13674a",
+      "after": [
+        "membership_rls",
+        "backfill"
+      ]
+    },
+    {
+      "id": "tenant_links",
+      "path": "supabase/drafts/20261206_tenant_composite_foreign_keys.sql.draft",
+      "sha256": "7904f1ab150cca6ab6a1ffc56eacf9569d76db12c1d4aa7d950145edd1e266bc",
+      "after": [
+        "foundation",
+        "backfill"
+      ]
+    },
+    {
+      "id": "retire_legacy_keys",
+      "path": "supabase/drafts/20261206_tenant_unique_constraints.sql.draft",
+      "sha256": "7ef482bc48f1a53047faafdfa812ce9a3d4f96cdc8317091b2b863f88684ce1f",
+      "after": [
+        "writer_keys",
+        "tenant_links"
+      ]
+    },
+    {
+      "id": "sale_type_identity",
+      "path": "supabase/drafts/20261213_company_sale_type_identity.sql.draft",
+      "sha256": "e6adffe9ce7f1cc444ec06faf8eb73f67c81ecaa2b943dd28ff51e297cc76c98",
+      "after": [
+        "backfill"
+      ]
+    },
+    {
+      "id": "pending_identity",
+      "path": "supabase/drafts/20261213_pending_sale_request_identities.sql.draft",
+      "sha256": "cc918cf49013d0da50d99b80fe1e70f1e2c7b8164f8a44083da426f7061f444c",
+      "after": [
+        "sale_type_identity"
+      ]
+    },
+    {
+      "id": "pending_catalog",
+      "path": "supabase/drafts/20261211_company_sale_pending_catalog.sql.draft",
+      "sha256": "3f388e1ecb926c0b18e58670c08c56e10a5c1f1a55d4a58bf9eff24a2e71dd6b",
+      "after": [
+        "backfill"
+      ]
+    },
+    {
+      "id": "pending_terms",
+      "path": "supabase/drafts/20261213_company_pending_sale_terms.sql.draft",
+      "sha256": "843e922a39ed67b4a005219d81f596e101019cb45f79b87d39e182a1677ca697",
+      "after": [
+        "pending_catalog",
+        "sale_type_identity"
+      ]
+    },
+    {
+      "id": "pending_writer",
+      "path": "supabase/drafts/20261213_submit_reviewed_company_pending_sale_request.sql.draft",
+      "sha256": "f9c872900bed105199c81834963b38ed176b06ab46af3895b04a2febac1a6d0b",
+      "after": [
+        "pending_identity",
+        "pending_terms"
+      ]
+    },
+    {
+      "id": "customer_match",
+      "path": "supabase/drafts/20261213_reviewed_pending_sale_customer_match.sql.draft",
+      "sha256": "9217c9cf425580b05855352e8cd3bde984f082a736060b2a835b1a9267bebbea",
+      "after": [
+        "pending_identity",
+        "pending_catalog"
+      ]
+    },
+    {
+      "id": "downstream_shape",
+      "path": "supabase/drafts/20261213_reviewed_company_sale_downstream_shape.sql.draft",
+      "sha256": "de2992c2980ae1c70368cd36cccc021ff9106470d1700bb826ad2d767136da1e",
+      "after": [
+        "pending_identity",
+        "sale_type_identity"
+      ]
+    },
+    {
+      "id": "receipt_review",
+      "path": "supabase/drafts/20261213_reviewed_company_sale_receipt.sql.draft",
+      "sha256": "c646c73da9667ec6c1f63a5c376917df06ef8aef94cce451aec20570aef47796",
+      "after": [
+        "pending_identity",
+        "sale_type_identity"
+      ]
+    },
+    {
+      "id": "approval_writer",
+      "path": "supabase/drafts/20261213_approve_reviewed_existing_customer_sale.sql.draft",
+      "sha256": "6230dfffb054ec1a4e19ab4dcdd9e0a00590b87ed85adc99290b703653acf57c",
+      "after": [
+        "pending_writer",
+        "customer_match",
+        "downstream_shape",
+        "receipt_review"
+      ]
+    },
+    {
+      "id": "approval_gateway",
+      "path": "supabase/drafts/20261213_reviewed_existing_customer_sale_gateway.sql.draft",
+      "sha256": "4e7b75bfd09a7f77c4fadc87858df18a92d5b712c44536bf4a4235477dabd469",
+      "after": [
+        "approval_writer"
+      ]
+    }
+  ],
+  "unverified": [
+    "hosted_schema_and_existing_triggers",
+    "hosted_auth_storage_and_grants",
+    "existing_customer_identity_constraints_and_lock_impact",
+    "all_legacy_writers_migrated",
+    "production_backup_and_rollback",
+    "staging_and_release_approval"
+  ]
+}

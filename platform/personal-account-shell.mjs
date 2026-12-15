@@ -9,7 +9,7 @@ import {resolvePersonalAreaRoute} from "./personal-area-route.mjs";
 import {loadVerifiedPersonalIdentity,provisionVerifiedPersonalIdentity} from "./personal-identity-client.mjs";
 
 export function mountPersonalAccountShell({
-  root,windowRef=globalThis.window,supabase,enabled=false,link={},mountProfile,mountWorkspaces,
+  root,windowRef=globalThis.window,supabase,enabled=false,link={},mountProfile,mountWorkspaces,mountWorkspaceList,mountCompanyCreate,mountPublicPageEditor,mountInterestInbox,mountInterestSend,mountSaleTypes,mountCommissionSummary,mountTargetReview,mountReportsSetting,showWorkspaceModules=false,showInvitation=true,showReturnLink=true,
 }={}){
   if(enabled!==true||!root||!supabase?.auth)return null;
   const doc=root.ownerDocument;
@@ -45,17 +45,24 @@ export function mountPersonalAccountShell({
   invitation.append(inviteButton,inviteFeedback);
   const keep=el("a",text("ارجع إلى TeamHub","Back to TeamHub"));keep.href="/";
   authForm.append(submit,change);recover.append(recoverSubmit);
-  const spaces=el("section");let workspace;
-  root.replaceChildren(heading,feedback,authForm,recover,spaces,profile,invitation,signOut,keep);
+  const workspaceList=mountWorkspaceList||mountWorkspaces?el("section"):null;
+  const companyCreate=mountCompanyCreate?el("section"):null;
+  const interestSend=mountInterestSend?el("section"):null;
+  root.replaceChildren(heading,feedback,authForm,recover,...(interestSend?[interestSend]:[]),profile,...(showInvitation?[invitation]:[]),
+    ...[workspaceList,companyCreate].filter(Boolean),signOut,...(showReturnLink?[keep]:[]));
+
   let state="loading",mode="sign_in",closed=false,busy=false,revision=0,userId=null,mounted;
-  let authReady=false,subscription;
+  let authReady=false,subscription,workspaceMounted,creationMounted,interestMounted,workspaceSelected=false;
 
   function announce(ar,en){feedback.textContent=text(ar,en);}
   function render(){
     const signed=state==="verified";
     authForm.hidden=state!=="signed_out";
     recover.hidden=state!=="username_unavailable";
-    profile.hidden=invitation.hidden=!signed||Boolean(workspace?.active);
+    profile.hidden=!signed||!mountProfile||workspaceSelected;invitation.hidden=!signed||!showInvitation||workspaceSelected;
+    if(interestSend)interestSend.hidden=!signed;
+    if(workspaceList)workspaceList.hidden=!signed;
+    if(companyCreate)companyCreate.hidden=!signed;
     signOut.hidden=!userId&&state!=="blocked";
     const signup=mode==="sign_up";
     userName.label.hidden=!signup;userName.input.required=signup;
@@ -70,14 +77,14 @@ export function mountPersonalAccountShell({
       inviteField.input,inviteButton,signOut])control.disabled=busy;
   }
   function clearProfile(){
-    workspace?.destroy();workspace=null;spaces.replaceChildren();profile.hidden=invitation.hidden=true;
     try{mounted?.destroy?.();}finally{mounted=null;profile.replaceChildren();}
   }
   function forgetInvitation(){
     inviteField.input.value="";inviteFeedback.textContent="";
   }
   function invalidate(){
-    ++revision;clearProfile();state="loading";
+    ++revision;interestMounted?.destroy();interestMounted=null;creationMounted?.destroy();creationMounted=null;
+    workspaceMounted?.destroy();workspaceMounted=null;workspaceSelected=false;clearProfile();state="loading";
   }
   async function verify({expected,username}={}){
     invalidate();
@@ -109,9 +116,19 @@ export function mountPersonalAccountShell({
       });
       if(route.decision!=="personal_profile")throw new Error("Personal identity unavailable.");
       state="verified";announce("","");
-      workspace=mountWorkspaces?.({root:spaces,supabase,userId:pinned,isCurrent,onSelect:active=>{profile.hidden=invitation.hidden=active;}});
       mounted=mountProfile?.({root:profile,supabase,userId:route.userId,locale,enabled:true,
         isCurrent:()=>isCurrent()&&state==="verified"});
+      const isVerified=()=>isCurrent()&&state==="verified";
+      interestMounted=mountInterestSend?.({root:interestSend,windowRef,supabase,userId:route.userId,locale,isCurrent:isVerified,
+        sessionToken:async()=>{
+          if(!isVerified())return null;
+          const result=await supabase.auth.getSession(),session=result.data?.session;
+          return isVerified()&&!result.error&&session?.user?.id===route.userId&&session.user.is_anonymous!==true&&
+            typeof session.access_token==="string"?session.access_token:null;
+        }});
+      workspaceMounted=mountWorkspaces?mountWorkspaces({root:workspaceList,supabase,userId:route.userId,isCurrent:isVerified,onSelect:selected=>{if(isVerified()){workspaceSelected=selected;render();}}}):mountWorkspaceList?.({root:workspaceList,windowRef,supabase,userId:route.userId,locale,isCurrent:isVerified,showModules:showWorkspaceModules,mountPublicPageEditor,mountInterestInbox,mountSaleTypes,mountCommissionSummary,mountTargetReview,mountReportsSetting});
+      creationMounted=mountCompanyCreate?.({root:companyCreate,supabase,userId:route.userId,locale,isCurrent:isVerified,
+        onCreated:()=>void workspaceMounted?.refresh()});
     }catch{
       if(!active())return;
       state="blocked";
@@ -197,11 +214,11 @@ export function mountPersonalAccountShell({
       inviteFeedback.textContent=text("جارٍ التحقق من الدعوة…","Checking your invitation…");
       try{
         const receipt=await acceptPersonalCompanyInvite({supabase,userId,token,isCurrent:current});
-        if(receipt&&current())workspace?.refresh();
         if(!current())return;
         inviteFeedback.textContent=receipt
           ?text("الدعوة اتقبلت على نفس حسابك.","The invitation was accepted for this account.")
           :text("مقدرناش نأكد قبول الدعوة للحساب ده.","Could not confirm invitation acceptance for this account.");
+        if(receipt)void workspaceMounted?.refresh();
       }catch{
         if(current())inviteFeedback.textContent=text("تعذر تأكيد الدعوة. راجعها مع شركتك.",
           "Could not confirm the invitation. Check with your company.");

@@ -1,6 +1,7 @@
 -- DRAFT ONLY — NOT APPLIED. Same Cairo-day edit of counts/notes only.
 -- Existing triggers remain in place. Verify deadline and trigger parity in
 -- isolated staging before broadening eligibility or granting the adapter.
+-- Requires the company module settings table; a missing Reports row denies modern writes.
 begin;
 
 alter table public.daily_reports
@@ -35,6 +36,7 @@ declare
   v_now timestamptz:=pg_catalog.statement_timestamp();
   v_today date:=(v_now at time zone 'Africa/Cairo')::date;
   v_row public.daily_reports%rowtype;
+  v_company_slug text;
   v_notes text:=nullif(pg_catalog.regexp_replace(p_notes,'^[[:space:]]+|[[:space:]]+$','','g'),'');
   v_revision bigint;
   v_linked bigint;
@@ -47,7 +49,7 @@ begin
     or p_not_interested is null or p_not_interested<0 or pg_catalog.char_length(p_notes)>4000 then
     raise exception using errcode='22023',message='Invalid report counts or notes';
   end if;
-  perform 1 from public.company_memberships m join public.companies c on c.id=m.company_id
+  select c.slug into v_company_slug from public.company_memberships m join public.companies c on c.id=m.company_id
     join public.profiles p on p.id=m.user_id
     where m.company_id=p_company and m.user_id=p_actor and m.role='member' and m.status='active'
       and c.status='active' and p.active is true and p.account_status='active'
@@ -55,6 +57,16 @@ begin
   if not found or public.get_company_employee_task_setting(p_company,p_actor,'daily_reports_required',v_today,'true'::jsonb)
     is distinct from 'true'::jsonb then
     raise exception using errcode='42501',message='Report edit unavailable';
+  end if;
+  -- The module row stays locked until report (and any linked rows) commit.
+  -- Only the exact locked legacy company retains its existing behavior.
+  if v_company_slug is distinct from 'el-lithy-group' then
+    perform 1 from public.company_enabled_modules cfg
+      where cfg.company_id=p_company and cfg.module_key='reports' and cfg.enabled is true
+      for share;
+    if not found then
+      raise exception using errcode='42501',message='Report edit unavailable';
+    end if;
   end if;
   if exists(select 1 from public.daily_report_exemptions e
     where e.company_id=p_company and e.employee_id=p_actor and e.report_date=p_day)

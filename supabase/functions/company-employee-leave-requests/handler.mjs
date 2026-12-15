@@ -17,6 +17,7 @@ function project(row){
 const ERRORS={
   42501:[403,"UNAVAILABLE","Company leave requests are unavailable."],
   22023:[400,"INVALID_REQUEST","Invalid leave request."],
+  PT403:[403,"LEAVES_DISABLED","New leave requests are disabled for this company."],
   PT409:[409,"CONFLICT","Leave request conflicts with an existing record."],
   PT429:[429,"TOO_MANY_PENDING","Too many pending leave requests."],
 };

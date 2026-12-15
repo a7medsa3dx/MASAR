@@ -13,6 +13,9 @@ try{
   await db.exec(`
     create role anon; create role authenticated; create role service_role;
     create schema private;grant usage on schema private to authenticated,service_role;
+    create schema auth;
+    create function auth.uid() returns uuid language sql stable as $$
+      select nullif(current_setting('fixture.actor',true),'')::uuid $$;
     create table public.companies(id uuid primary key,status text);
     create table public.profiles(id uuid primary key,active boolean,account_status text);
     create table public.company_memberships(company_id uuid,user_id uuid,role text,status text,unique(company_id,user_id));
@@ -32,6 +35,12 @@ try{
   await db.exec(viewSql.slice(viewSql.indexOf("create or replace function public.get_company_employee_task_setting"),
     viewSql.indexOf("create or replace view public.monthly_employee_sales_performance")));
   const migration=await draft("20261211_company_employee_leave_requests");
+  await assert.rejects(db.exec(migration),/company enabled modules draft/);
+  await db.exec("rollback");
+  const rls=await draft("20261205_workspace_membership_rls");
+  await db.exec(rls.slice(rls.indexOf("create or replace function private.has_active_company_membership"),
+    rls.indexOf("drop policy if exists companies_select_active_members")));
+  await db.exec(await draft("20261212_company_enabled_modules"));
   await db.exec(migration);await db.exec(migration);
   const query=(sql,args=[])=>db.query(sql,args).then(r=>r.rows);
   async function as(role,sql,args=[]){
@@ -39,6 +48,13 @@ try{
     try{return await query(sql,args);}
     finally{await db.exec("reset role");}
   }
+  const moduleFlag=async(company,key,enabled)=>{
+    await query("select set_config('fixture.actor',$1,false)",[owner]);
+    if(company===south){
+      await query(`insert into public.company_enabled_modules(company_id,module_key,enabled,changed_by)
+        values($1,$2,$3,$4) on conflict(company_id,module_key) do update set enabled=excluded.enabled`,[company,key,enabled,owner]);
+    }else await as("authenticated","select public.set_company_module($1,$2,$3)",[company,key,enabled]);
+  };
   const day=async offset=>(await query("select (((statement_timestamp() at time zone 'Africa/Cairo')::date)+$1::int)::text as d",[offset]))[0].d;
   const [today,tomorrow,earlier,far]=await Promise.all([day(0),day(1),day(-1),day(366)]);
   const set=(company,actor,enabled,effective=today)=>query(
@@ -53,10 +69,16 @@ try{
   await assert.rejects(as("authenticated",submitSql,[employee,north,request,today,"annual_leave",null]),{code:"42501"});
   await assert.rejects(as("authenticated",listSql,[employee,north,0]),{code:"42501"});
   await assert.rejects(as("service_role","select * from private.company_employee_leave_requests"),{code:"42501"});
-  await assert.rejects(submit(),{code:"42501"}); // Absent setting defaults to disabled.
+  await assert.rejects(submit(),{code:"PT403"}); // No module setting defaults to disabled.
+  await moduleFlag(north,"leaves",true);
+  await assert.rejects(submit(),{code:"42501"}); // An absent employee setting still denies.
   await set(north,employee,true);
   await set(north,peer,"true"); // A string is not a boolean permission.
   await set(south,employee,true,tomorrow);
+  await assert.rejects(submit({company:south}),{code:"PT403"});
+  await moduleFlag(south,"attendance",true);
+  await assert.rejects(submit({company:south}),{code:"PT403"});
+  await moduleFlag(south,"leaves",true);
   await assert.rejects(submit({actor:peer}),{code:"42501"});
   await assert.rejects(submit({company:south}),{code:"42501"});
   await assert.rejects(submit({actor:owner}),{code:"42501"});
@@ -72,6 +94,12 @@ try{
   assert.notEqual(receipt,request);
   assert.deepEqual(initial,[{request_id:receipt,leave_date:today,leave_type:"annual_leave",status:"pending"}]);
   assert.deepEqual(await submit({note:"private note"}),initial);
+  await moduleFlag(north,"leaves",false);
+  assert.deepEqual(await submit(),initial);
+  assert.deepEqual(await list(),initial);
+  await assert.rejects(submit({key:otherRequest,date:await day(2)}),{code:"PT403"});
+  await assert.rejects(submit({note:"different"}),{code:"PT409"});
+  await moduleFlag(north,"leaves",true);
   await assert.rejects(submit({note:"different"}),{code:"PT409"});
   await assert.rejects(submit({key:otherRequest,type:"weekly_day_off"}),{code:"PT409"});
   assert.deepEqual(await list(),initial);
@@ -117,6 +145,11 @@ try{
   const call=body=>handler(new Request("https://fixture.invalid",{
     method:"POST",headers:{authorization:"Bearer synthetic-leave-fixture"},body:JSON.stringify(body),
   }));
+  await moduleFlag(north,"leaves",false);
+  const offResponse=await call({action:"submit",company_id:north,request_id:id(151),
+    leave_date:await day(22),leave_type:"annual_leave",note:null});
+  assert.equal(offResponse.status,403);
+  assert.equal((await offResponse.json()).code,"LEAVES_DISABLED");
   assert.deepEqual(await (await call({action:"submit",company_id:north,request_id:request,
     leave_date:today,leave_type:"annual_leave",note:"private note"})).json(),
     {success:true,company_id:north,request:initial[0]});
@@ -126,6 +159,7 @@ try{
   assert.equal(northHistory.requests.length,20);
   assert.ok(northHistory.requests.every(r=>!("note" in r)&&!("employee_id" in r)));
   assert.deepEqual((await (await call({action:"list",company_id:south,page:0})).json()).requests,[]);
+  await moduleFlag(north,"leaves",true);
   const reviewer=id(81),southAdmin=id(82),leader=id(83),platformAdmin=id(84);
   for(const person of [reviewer,southAdmin,leader,platformAdmin])
     await query("insert into public.profiles values ($1,true,'active')",[person]);

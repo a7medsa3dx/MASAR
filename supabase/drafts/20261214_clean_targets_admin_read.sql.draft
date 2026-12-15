@@ -1,0 +1,5 @@
+BEGIN;
+CREATE POLICY clean_company_target_read ON public.monthly_company_targets FOR SELECT TO authenticated USING (private.has_company_role(company_id,ARRAY['owner','admin']) AND EXISTS (SELECT 1 FROM public.company_enabled_modules m WHERE m.company_id=monthly_company_targets.company_id AND m.module_key='targets' AND m.enabled));
+CREATE POLICY clean_employee_target_admin_read ON public.monthly_employee_targets FOR SELECT TO authenticated USING (private.has_company_role(company_id,ARRAY['owner','admin']) AND EXISTS (SELECT 1 FROM public.company_enabled_modules m WHERE m.company_id=monthly_employee_targets.company_id AND m.module_key='targets' AND m.enabled));
+GRANT SELECT ON public.monthly_company_targets,public.monthly_employee_targets TO authenticated;
+COMMIT;

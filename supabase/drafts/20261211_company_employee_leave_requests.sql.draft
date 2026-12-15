@@ -4,6 +4,15 @@
 -- Submission is pending only: no balance consumption, approval, or attendance write.
 begin;
 
+-- Explicit staged dependency: apply company enabled modules before this draft.
+do $preflight$
+begin
+  if pg_catalog.to_regclass('public.company_enabled_modules') is null then
+    raise exception 'Apply the company enabled modules draft before employee leave requests';
+  end if;
+end;
+$preflight$;
+
 create table if not exists private.company_employee_leave_requests (
   id uuid primary key default pg_catalog.gen_random_uuid(),
   company_id uuid not null references public.companies(id) on delete cascade,
@@ -34,6 +43,7 @@ as $fn$
 declare
   v_today date := (pg_catalog.statement_timestamp() at time zone 'Africa/Cairo')::date;
   v_note text;
+  v_leaves_enabled boolean;
   v_row private.company_employee_leave_requests%rowtype;
 begin
   if p_actor is null or p_company is null or p_request is null or p_day is null
@@ -62,6 +72,13 @@ begin
     -- is turned off or the date passes, but cannot create a new row.
     return query select v_row.id,v_row.leave_date,v_row.leave_type,v_row.status;
     return;
+  end if;
+  -- Check only new submissions. The existing row is locked while inserting
+  -- so a concurrent module toggle cannot slip between the check and write.
+  select m.enabled into v_leaves_enabled from public.company_enabled_modules m
+    where m.company_id=p_company and m.module_key='leaves' for share;
+  if v_leaves_enabled is distinct from true then
+    raise exception using errcode='PT403',message='Company leave module disabled';
   end if;
   if p_day<v_today or p_day>v_today+365 then
     raise exception using errcode='22023',message='Choose an upcoming Cairo date';

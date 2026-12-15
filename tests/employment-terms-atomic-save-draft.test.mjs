@@ -34,3 +34,13 @@ test("employee acknowledgement and response writes are serialized as one mutuall
   assert.match(sql, /revoke all on function public\.record_company_employment_terms_employee_action/);
   assert.match(sql, /grant execute on function public\.record_company_employment_terms_employee_action[\s\S]*to service_role/i);
 });
+
+test("employment draft keeps one target assignment and confines legacy commission defaults to its company",()=>{
+  const draft=sql.slice(0,sql.indexOf("-- Enforce one acknowledgement"));
+  assert.equal([...draft.matchAll(/monthly_target = null/g)].length,1);
+  assert.match(draft,/select c.slug = 'el-lithy-group' into v_legacy_finance/);
+  assert.equal([...draft.matchAll(/case when v_legacy_finance then/g)].length,10);
+  const edge=readFileSync(new URL("../supabase/functions/company-employment-terms/index.ts",import.meta.url),"utf8");
+  assert.match(edge,/const legacyContract = companyIdentity.slug === "el-lithy-group"/);
+  assert.match(edge,/tier1_min_target_percent: legacyContract \? \(body.tier1_min_target_percent \?\? 70\) : null/);
+});

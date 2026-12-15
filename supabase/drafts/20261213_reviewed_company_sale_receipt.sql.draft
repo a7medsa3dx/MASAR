@@ -1,0 +1,67 @@
+-- DRAFT ONLY: private snapshot checker, not an approval RPC or writer.
+-- Requires tenant backfill, pending request identity and the ledger's company
+-- category identity. Run only under a trusted internal role that can see all
+-- downstream rows for the exact request ID; filtering by RLS could hide duplicates.
+-- Does not prove writer hooks, unique key enforcement, or the provenance of the
+-- application's legacy display label. Do not use to authorize any write.
+begin;
+create function private.review_company_sale_receipt(
+ p_actor uuid, p_company uuid, p_request uuid, p_expected_updated_at timestamptz
+) returns jsonb language plpgsql stable security invoker set search_path='' set row_security=off
+as $fn$
+declare
+ r public.employee_sale_requests%rowtype;
+ s public.sales_transactions%rowtype;
+ e public.customer_sale_executions%rowtype;
+begin
+ if p_actor is null or p_company is null or p_request is null or p_expected_updated_at is null
+    or not exists(
+      select 1 from public.companies c
+      join public.company_memberships m on m.company_id=c.id and m.user_id=p_actor
+        and m.role in ('owner','admin') and m.status='active'
+      join public.profiles p on p.id=m.user_id and p.active is true and p.account_status='active'
+      join public.company_enabled_modules mod on mod.company_id=c.id and mod.module_key='sales' and mod.enabled
+      where c.id=p_company and c.status='active' and nullif(pg_catalog.btrim(c.slug),'') is not null
+        and c.slug<>'el-lithy-group'
+    ) then raise insufficient_privilege using message='Company sale review unavailable'; end if;
+ select * into r from public.employee_sale_requests q where q.id=p_request and q.company_id=p_company;
+ if not found then raise insufficient_privilege using message='Company sale review unavailable'; end if;
+ if r.updated_at is distinct from p_expected_updated_at or r.application_type_id is null
+    or r.employee_id is null or r.amount is null or r.sale_date is null then
+   raise sqlstate 'PT409' using message='Sale linkage requires reconciliation';
+ end if;
+
+ if r.status='pending' and r.reviewed_by is null and r.reviewed_at is null then
+   if exists(select 1 from public.sales_transactions where sale_request_id=p_request)
+     or exists(select 1 from public.customer_sale_executions where sale_request_id=p_request) then
+      raise sqlstate 'PT409' using message='Sale linkage requires reconciliation';
+   end if;
+   return pg_catalog.jsonb_build_object('state','pending_no_receipt');
+ end if;
+ if r.status is distinct from 'recorded' or r.reviewed_by is null or r.reviewed_at is null then
+   raise sqlstate 'PT409' using message='Sale linkage requires reconciliation';
+ end if;
+ begin
+   select * into strict s from public.sales_transactions where sale_request_id=p_request;
+   select * into strict e from public.customer_sale_executions where sale_request_id=p_request;
+ exception when no_data_found or too_many_rows then
+   raise sqlstate 'PT409' using message='Sale linkage requires reconciliation';
+ end;
+ if s.company_id is distinct from p_company or e.company_id is distinct from p_company
+    or e.sales_transaction_id is distinct from s.id
+    or s.employee_id is distinct from r.employee_id or e.employee_id is distinct from r.employee_id
+    or s.amount is distinct from r.amount or e.amount is distinct from r.amount
+    or s.sale_date is distinct from r.sale_date or e.sale_date is distinct from r.sale_date
+    or s.company_sale_type_id is distinct from r.company_sale_type_id
+    or not exists(select 1 from public.master_customers c where c.id=e.master_customer_id and c.company_id=p_company)
+    or exists(select 1 from public.customer_sale_executions x where x.sales_transaction_id=s.id and x.id<>e.id) then
+   raise sqlstate 'PT409' using message='Sale linkage requires reconciliation';
+ end if;
+ -- Current catalog re-labeling/withdrawal must not change the historical
+ -- receipt. A pending write must independently lock and check the app ID.
+ return pg_catalog.jsonb_build_object('state','linked_recorded_receipt','sales_transaction_id',s.id,'execution_id',e.id);
+end;
+$fn$;
+revoke all on function private.review_company_sale_receipt(uuid,uuid,uuid,timestamptz)
+ from public,anon,authenticated,service_role;
+commit;

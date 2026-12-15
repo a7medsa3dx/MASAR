@@ -18,7 +18,11 @@ try {
     grant usage on schema private to authenticated;
     create function auth.uid() returns uuid language sql stable as
       $$ select nullif(current_setting('fixture.actor',true),'')::uuid $$;
-    create table public.companies (id uuid primary key,status text);
+    create table public.companies (id uuid primary key,status text,name text);
+    create table public.company_settings (id boolean primary key,company_name text);
+    create table public.employee_leave_settings (company_id uuid not null,employee_id uuid primary key);
+    create table public.employee_smart_messages (company_id uuid not null,employee_id uuid not null,event_key text not null,
+      constraint employee_smart_messages_employee_id_event_key_key unique(employee_id,event_key));
     create table public.profiles (id uuid primary key,account_status text);
     create table public.company_memberships (company_id uuid,user_id uuid,role text,status text,primary key(company_id,user_id));
     create table public.employee_task_settings (company_id uuid,employee_id uuid,setting_key text,setting_value jsonb,
@@ -27,9 +31,21 @@ try {
       constraint monthly_company_targets_month_start_key unique(month_start));
     create table public.monthly_employee_targets (company_id uuid not null,employee_id uuid not null,month_start date not null,target_amount numeric not null,
       constraint monthly_employee_targets_employee_id_month_start_key unique(employee_id,month_start));
-    insert into companies values (${q(north)},'active'),(${q(south)},'active'),(${q(disabled)},'inactive');
+    insert into companies values (${q(north)},'active','Legacy fixture'),(${q(south)},'active','Second fixture'),
+      (${q(disabled)},'inactive','Disabled fixture');
+    insert into company_settings values (true,'Legacy fixture');
     insert into profiles values (${q(owner)},'active'),(${q(admin)},'active'),(${q(rep)},'active'),
       (${q(off)},'inactive'),(${q(onlySouth)},'active'),(${q(notEligible)},'active');
+  `);
+  // Staged indexes are built while the legacy workspace is still the only
+  // populated one. Attaching them later must not recreate missing keys.
+  await db.exec(await draft("20261213_pre_cutover_legacy_writer_keys"));
+  const bridge=(await db.query(`select to_regclass('public.monthly_company_targets_company_month_key') is not null as company,
+         to_regclass('public.monthly_employee_targets_company_employee_month_key') is not null as employee,
+         to_regclass('public.monthly_company_targets_month_start_key') is not null as legacy_company,
+         to_regclass('public.monthly_employee_targets_employee_id_month_start_key') is not null as legacy_employee`)).rows[0];
+  assert.deepEqual(bridge,{company:true,employee:true,legacy_company:true,legacy_employee:true});
+  await db.exec(`
     insert into company_memberships values
       (${q(north)},${q(owner)},'owner','active'),(${q(south)},${q(admin)},'admin','active'),
       (${q(disabled)},${q(owner)},'owner','active'),(${q(north)},${q(rep)},'member','active'),
@@ -81,7 +97,7 @@ try {
   await db.exec("set role authenticated");
   await assert.rejects(save(north,month,"9500"),denied);
   await db.exec("reset role");
-  console.log("Verified actual draft, tenant keys, role/employee guards, validation, and repeated updates across two synthetic companies.");
+  console.log("Verified actual legacy writer-key bridge before tenant key attachment, then role/employee target guards, validation and repeated updates across two synthetic companies.");
 } finally {
   await db.close();
 }

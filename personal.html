@@ -19,6 +19,8 @@
     button { width: fit-content; cursor: pointer; background: #e1f1ee; color: #143031; }
     button:disabled { opacity: 0.55; cursor: progress; }
     a { display: inline-block; margin-inline-start: 0.75rem; color: #19565a; }
+    .personal-workspace-list { overflow-wrap: anywhere; }
+    .personal-workspace-list li > button { display: block; max-width: 100%; margin-block: .3rem; }
     nav,aside { display:flex; flex-wrap:wrap; gap:.4rem; margin-block:1rem; }
     fieldset,form,label,select,textarea { min-width:0; max-width:100%; box-sizing:border-box; }
     select,textarea { font:inherit; padding:.5rem; }
@@ -33,7 +35,7 @@
     <p>الحساب الشخصي مش متاح دلوقتي.</p>
     <a href="/">ارجع إلى TeamHub</a>
   </main>
-  <script id="personal-account-config" type="application/json">{"enabled":true,"appOrigin":"https://teamhub-pro.pages.dev","backendOrigin":"https://fjtglmttcltvtwykdxea.supabase.co","publishableKey":"sb_publishable_4d3iuR3VLh7BCYzL1rhk7w_iTo9XDgO","workspaces":true}</script>
+  <script id="personal-account-config" type="application/json">{"enabled":true,"appOrigin":"https://teamhub-pro.pages.dev","backendOrigin":"https://fjtglmttcltvtwykdxea.supabase.co","publishableKey":"sb_publishable_4d3iuR3VLh7BCYzL1rhk7w_iTo9XDgO","workspaces":true,"workspaceListEnabled":true,"workspaceCreateEnabled":true}</script>
   <script type="module" src="/platform/personal-account-entry.mjs"></script>
 </body>
 </html>

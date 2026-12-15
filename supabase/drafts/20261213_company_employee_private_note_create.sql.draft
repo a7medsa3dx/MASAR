@@ -1,0 +1,83 @@
+-- DRAFT ONLY. Requires tenant notebook RLS, explicit Tasks/Notes module and
+-- disposable verification of all existing policies, constraints and writers.
+-- Nothing here publishes a note or changes the legacy note composer.
+begin;
+
+-- A broad permissive manager policy must not reveal the canonical private
+-- flags in a new company. Keep the verified legacy company on its old path.
+create policy tenant_notebook_canonical_private_note_read
+  on public.employee_daily_notes as restrictive for select to authenticated
+  using (
+    kind is distinct from 'note' or is_shared is distinct from false
+    or share_all is distinct from false or share_scope is distinct from 'none'
+    or employee_id=(select auth.uid())
+    or exists(select 1 from public.companies c
+      where c.id=employee_daily_notes.company_id and c.slug='el-lithy-group' and c.status='active')
+  );
+
+create function private.create_company_employee_private_note(
+  p_actor uuid,p_company uuid,p_request uuid,p_title text,p_body text
+)
+returns jsonb
+language plpgsql security invoker
+set search_path=''
+set row_security=off
+as $private_note$
+declare
+  note public.employee_daily_notes%rowtype;
+  v_title text := pg_catalog.regexp_replace(coalesce(p_title,''),'^[[:space:]]+|[[:space:]]+$','','g');
+  v_body text := pg_catalog.regexp_replace(p_body,'^[[:space:]]+|[[:space:]]+$','','g');
+  saved_at timestamptz := pg_catalog.clock_timestamp();
+begin
+  if p_actor is null or p_company is null then
+    raise insufficient_privilege using message='Company notebook unavailable';
+  end if;
+  if p_request is null or p_request::text !~ '^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'
+    or v_body is null or v_body='' or pg_catalog.char_length(v_body)>5000
+    or pg_catalog.char_length(v_title)>140 then
+    raise invalid_parameter_value using message='Provide a private note and a unique request';
+  end if;
+  perform 1 from public.company_memberships m join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    join public.company_enabled_modules cfg on cfg.company_id=c.id and cfg.module_key='tasks' and cfg.enabled
+    where m.company_id=p_company and m.user_id=p_actor and m.role='member' and m.status='active'
+      and c.status='active' and nullif(pg_catalog.btrim(c.slug),'') is not null and c.slug<>'el-lithy-group'
+      and p.active is true and p.account_status='active' for share of m,c,p,cfg;
+  if not found then raise insufficient_privilege using message='Company notebook unavailable'; end if;
+
+  -- Refuse an unreviewed insert hook that could publish or copy the note.
+  lock table public.employee_daily_notes in row exclusive mode;
+  if not exists(select 1 from pg_catalog.pg_class c
+    where c.oid='public.employee_daily_notes'::regclass and c.relkind='r' and c.relrowsecurity)
+    or exists(select 1 from pg_catalog.pg_trigger t where t.tgrelid='public.employee_daily_notes'::regclass
+      and not t.tgisinternal and t.tgenabled<>'D' and (t.tgtype::integer & 4)<>0)
+    or exists(select 1 from pg_catalog.pg_rewrite r where r.ev_class='public.employee_daily_notes'::regclass
+      and r.ev_type<>'1' and r.ev_enabled<>'D') then
+    raise sqlstate 'PT409' using message='Company notebook schema requires review';
+  end if;
+  insert into public.employee_daily_notes(id,company_id,employee_id,kind,title,body,is_shared,share_all,
+    share_scope,due_at,is_completed,created_at,updated_at)
+    values(p_request,p_company,p_actor,'note',v_title,v_body,false,false,'none',null,false,saved_at,saved_at)
+    on conflict(id) do nothing
+    returning * into note;
+  if not found then
+    -- A retry can acknowledge only an identical note in the same scope.
+    select * into note from public.employee_daily_notes n
+      where n.id=p_request and n.company_id=p_company and n.employee_id=p_actor for update;
+    if not found then raise sqlstate 'PT409' using message='Review the private note request'; end if;
+  end if;
+  if note.id is distinct from p_request or note.company_id is distinct from p_company
+    or note.employee_id is distinct from p_actor or note.kind is distinct from 'note'
+    or note.title is distinct from v_title or note.body is distinct from v_body
+    or note.is_shared is distinct from false or note.share_all is distinct from false
+    or note.share_scope is distinct from 'none' or note.due_at is not null or note.is_completed is distinct from false
+    or note.created_at is null or not pg_catalog.isfinite(note.created_at)
+    or note.updated_at is null or not pg_catalog.isfinite(note.updated_at) then
+    raise sqlstate 'PT409' using message='Review the private note request';
+  end if;
+  return pg_catalog.jsonb_build_object('company_id',p_company,'note_id',note.id,'visibility','private');
+end;
+$private_note$;
+revoke all on function private.create_company_employee_private_note(uuid,uuid,uuid,text,text)
+  from public,anon,authenticated,service_role;
+commit;

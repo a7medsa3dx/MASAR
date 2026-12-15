@@ -65,4 +65,32 @@ alter table public.company_workspace_settings enable row level security;
 comment on table public.company_workspace_settings is
   'Company-owned operational settings. RLS is enabled; API policies/grants are intentionally deferred until the tenant access model is approved.';
 
+
+-- Both new-company creation paths use this internal insert. It must never
+-- copy the singleton's policies into a new tenant or overwrite existing settings.
+create schema if not exists private;
+create or replace function private.insert_neutral_company_workspace_settings(p_company_id uuid)
+returns void language plpgsql security invoker set search_path='' as $fn$
+begin
+  insert into public.company_workspace_settings (
+    company_id, address, latitude, longitude, allowed_radius_m,
+    grace_minutes, break_minutes, timezone, work_start, work_end,
+    manager_logo_url, employee_logo_url,
+    late_check_in_enabled, late_check_in_amount,
+    early_check_out_enabled, early_check_out_amount,
+    daily_report_deduction_enabled, daily_report_activation_date,
+    daily_report_deduction_amount
+  )
+  values (
+    -- Placeholder hours satisfy the existing NOT NULL columns only.
+    -- No location or deduction policy is inherited, and no module is enabled.
+    p_company_id, '', null, null, 150,
+    0, 0, 'UTC', time '09:00', time '17:00',
+    null, null, false, 0, false, 0, false, null, 0
+  );
+end;
+$fn$;
+revoke all on function private.insert_neutral_company_workspace_settings(uuid)
+  from public,anon,authenticated,service_role;
+
 commit;

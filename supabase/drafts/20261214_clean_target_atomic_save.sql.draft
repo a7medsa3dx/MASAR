@@ -1,0 +1,4 @@
+BEGIN;
+CREATE OR REPLACE FUNCTION public.clean_save_company_target(p_company_id uuid,p_month_start date,p_amount numeric) RETURNS void LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$ INSERT INTO public.monthly_company_targets(company_id,month_start,target_amount,created_by) VALUES(p_company_id,p_month_start,p_amount,auth.uid()) ON CONFLICT(company_id,month_start) DO UPDATE SET target_amount=excluded.target_amount $$;
+CREATE OR REPLACE FUNCTION public.clean_save_employee_target(p_company_id uuid,p_employee_id uuid,p_month_start date,p_amount numeric) RETURNS void LANGUAGE sql SECURITY INVOKER SET search_path='' AS $$ INSERT INTO public.monthly_employee_targets(company_id,employee_id,month_start,target_amount,created_by) VALUES(p_company_id,p_employee_id,p_month_start,p_amount,auth.uid()) ON CONFLICT(company_id,employee_id,month_start) DO UPDATE SET target_amount=excluded.target_amount $$;
+COMMIT;

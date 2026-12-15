@@ -2,6 +2,15 @@
 -- views, commissions, sales, ledgers or targets. No API role grants here.
 begin;
 
+-- Explicit staged dependency (the filename dates do not define apply order).
+do $preflight$
+begin
+  if pg_catalog.to_regprocedure('private.company_module_enabled(uuid,text)') is null then
+    raise exception 'Apply the company enabled modules draft before the employee monthly sales draft';
+  end if;
+end;
+$preflight$;
+
 create or replace function private.read_company_employee_monthly_sales(p_company_id uuid,p_month_start date)
 returns table(company_id uuid,employee_id uuid,month_start date,plus_sales text,triple_zero_sales text,
   plus_count text,triple_zero_count text,total_sales text,target_enabled boolean,target_amount text,achievement_percentage text)
@@ -31,15 +40,22 @@ begin
     ) then
     raise exception using errcode='42501',message='Employee sales are not available in this company';
   end if;
+  -- Check scope first: an unauthorized user must not learn a company's configured state.
+  if not private.company_module_enabled(p_company_id,'sales') then
+    raise exception using errcode='PT403',message='Company sales module disabled';
+  end if;
   if p_month_start is null or p_month_start < date '2000-01-01' or p_month_start >= date '2100-01-01'
     or extract(day from p_month_start)<>1 then
     raise exception using errcode='22023',message='Select a valid sales month';
   end if;
   v_calendar_end:=(p_month_start+interval '1 month')::date;
   v_policy_date:=case when v_today>=p_month_start and v_today<v_calendar_end then v_today else p_month_start end;
-  v_enabled:=public.get_company_employee_task_setting(
-    p_company_id,v_actor,'sales_target_enabled',v_policy_date,'true'::jsonb
-  ) is not distinct from 'true'::jsonb;
+  v_enabled:=false;
+  if private.company_module_enabled(p_company_id,'targets') then
+    v_enabled:=public.get_company_employee_task_setting(
+      p_company_id,v_actor,'sales_target_enabled',v_policy_date,'true'::jsonb
+    ) is not distinct from 'true'::jsonb;
+  end if;
   if v_enabled then
     -- The draft tenant unique key guarantees one target for this employee/month.
     -- Scalar subquery also fails closed if a deployment lacks that invariant.

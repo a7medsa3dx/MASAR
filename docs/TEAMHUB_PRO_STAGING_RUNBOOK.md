@@ -6,7 +6,7 @@
 
 - Supabase production project: `xksqddhhnrpmutkxjjaj` (El-lithy Group).
 - Supabase development branches: none currently exist.
-- Git working branch: `feat/teamhub-pro-social-expansion`.
+- Git working branch for the release candidate: `naghm/continuous-development`.
 - Production branch: `main`.
 - The repository is a mostly single-file PWA (`index.html`) with Supabase Edge Functions under `supabase/functions/`.
 - The existing quality workflow runs static JavaScript validation and Edge Function type checks. Production browser smoke tests are restricted to `main`.
@@ -24,7 +24,31 @@ node scripts/check-expansion-candidate-local.mjs BASE_SHA CANDIDATE_SHA > /tmp/t
 ```
 
 This runs inline, preview, all checked-in Node suites and the synthetic staff
-rollout suite. It refuses mismatched or dirty checkouts, missing/diverged
+rollout suite. Staff rehearsals include the opt-in employee sale
+preflight, team-leader attendance, and the separate personal-account
+browser journey (onboarding, finance previews and company interest).
+These browser flows use synthetic backend responses.
+
+Set `TEAMHUB_TEST_EXPANSION_NATIVE=1` to require the disposable
+PostgreSQL/Auth/PostgREST suite in the same pinned run. Set the absolute
+local paths for embedded PostgreSQL, pg, PostgREST, GoTrue, the Supabase
+SDK and jpeg-js from
+[the native fixture guide](TEAMHUB_NATIVE_OPERATIONAL_ACCEPTANCE.md).
+The native suite makes real local Auth and database calls for signup,
+CV, invitations, finance, employee operations and team-leader access.
+Without that option, native status is `not_requested`, never a pass.
+The staff and native suites cannot use a remote DB URL supplied in the
+environment. The JSON separately records hosted Auth/RLS/Storage and
+sale-writer schema/behavior as not verified.
+
+A green parent suite is not sufficient evidence. The candidate record requires
+the exact separate local proofs for employee and manager attendance, calendar
+read gateways, and read-only report and attendance preflights. A missing or
+duplicated required proof fails the requested rehearsal; unrequested native
+checks stay `not_requested`. These checks never approve a cutover or enable
+company-side password changes for independent personal accounts.
+
+The runner refuses mismatched or dirty checkouts, missing/diverged
 baselines, and incomplete Git history. It creates no Git refs and does not
 contact a Supabase project. The baseline must be verified separately; the
 runner performs no fetch. Its JSON is only local evidence, never approval
@@ -64,6 +88,35 @@ origin/browser profile; a previously installed service worker is not a
 safe staging test surface. Keep Auth redirects restricted to the dedicated
 preview, and never use employee credentials or production data here.
 
+### Isolated manager sale approval preview
+
+Build the ordinary preview first: review and approval are **off by default**.
+For a separate preview candidate, opt into the scoped manager Sales and V2
+request queue, then opt into approval separately:
+
+```sh
+export TEAMHUB_VERIFIED_STAGING_SUPABASE_REF="<verified-nonproduction-project-ref>"
+export TEAMHUB_PREVIEW_MANAGER_SALE_REVIEW_ENABLED=true
+export TEAMHUB_PREVIEW_MANAGER_SALE_APPROVAL_ENABLED=true
+node scripts/build-staging-preview.mjs /tmp/teamhub-manager-sale-preview
+```
+
+Use these with the same isolated origin, backend and browser-key variables
+above. The review profile includes the existing reject control; it does not
+enable employee sale-submission writes. Approval without the review profile
+fails the build. The output starts neither a deployment nor any SQL or Auth
+configuration. It contains no service-role credential, and the flags do not
+grant server access.
+
+The review function still requires the exact paired staging origin, confirmed
+Auth and its existing MFA policy; the server needs both
+`TENANT_COMPANY_SALE_REQUEST_REVIEW_ENABLED` and
+`TENANT_COMPANY_EXISTING_CUSTOMER_SALE_APPROVAL_ENABLED` for approval.
+The draft SQL adapter is ungranted; do not treat successful packaging as a
+working hosted flow. Verify the compatible schema and operational lock impact
+with synthetic existing customers, then separately review the minimal access
+needed for the staged smoke before enabling either write action.
+
 For local browser verification, set `TEAMHUB_PLAYWRIGHT_MODULE` to a local
 `playwright-core/index.mjs`, `TEAMHUB_BROWSER_SUPABASE_SDK` to the installed
 SDK’s `dist/umd/supabase.js`, and optionally `TEAMHUB_CHROMIUM` to the
@@ -71,6 +124,24 @@ Chromium binary. Run `node scripts/check-staging-preview-browser.mjs`.
 It serves a synthetic backend on loopback and blocks all external requests.
 The smoke proves browser request routing and origin/CSP guards; it does
 not verify real sign-in, RLS, Storage, Edge, Realtime, or hosted staging.
+
+For a narrow sign-in and company-choice compatibility check on the exact
+generated staging artifact, use the local browser dependencies above:
+
+```sh
+for profile in iphone android desktop; do
+  for locale in ar en; do
+    TEAMHUB_TEST_DEVICE_PROFILE="$profile" TEAMHUB_TEST_DEVICE_LOCALE="$locale" \
+      node scripts/check-company-employee-reports-browser.mjs
+  done
+done
+```
+
+The iPhone-style profile requires locally installed Playwright WebKit; the
+Android-style and desktop profiles use local Chromium. This checks saved
+language and direction, visible on-screen controls, mobile button size and
+choosing the authorized company using synthetic Auth on loopback. It is not a
+physical device test or hosted Staging proof.
 
 With the same local browser dependencies, run
 `node scripts/check-company-employee-reports-browser.mjs` to exercise the
@@ -344,7 +415,7 @@ The server-side resolver scaffold is `supabase/functions/_shared/tenant-auth.ts`
 
 The following review-only artifacts were added after the complete table/FK/RLS/function inventory:
 
-1. `supabase/drafts/20261206_operational_company_id_backfill.sql.draft` — adds `company_id`, FK, and index to the 52 company-owned operational tables; copies the singleton company/attendance/daily-report settings into `company_workspace_settings`; retains old singleton tables. It sets a temporary default to the one legacy company to preserve old single-company inserts. Remove these defaults before enabling multiple memberships.
+1. `supabase/drafts/20261206_operational_company_id_backfill.sql.draft` — adds `company_id`, FK, and index to the 52 company-owned operational tables; copies the singleton company/attendance/daily-report settings into `company_workspace_settings`; retains old singleton tables. On PostgreSQL 11+, it adds the constant legacy default with the new column, so the first pass does not issue row UPDATEs or fire ordinary UPDATE hooks. The draft refuses a partial or drifted existing column. It retains a temporary default for old single-company inserts. Remove these defaults before enabling multiple memberships. Review DDL event triggers and lock duration, and rehearse backup/restore and the exact catalog before any hosted application.
 2. `supabase/drafts/20261205_workspace_membership_rls.sql.draft` — grants authenticated users read-only access to companies, memberships, and workspace settings through private membership predicates. It must run after the workspace foundation and operational settings backfill.
 3. `supabase/drafts/20261206_operational_tenant_rls_guards.sql.draft` — adds restrictive `FOR ALL` tenant guards to all 52 operational tables. Because these are restrictive, they AND with legacy permissive owner/employee policies. It must run only after every company_id backfill is verified.
 4. `supabase/drafts/20261206_profiles_tenant_rls.sql.draft` — replaces global-owner profile access with self and same-company staff reads and revokes direct client profile writes. It must wait until every legitimate profile edit is handled by a trusted endpoint; the manager employee-edit UI still needs cutover.
@@ -355,6 +426,20 @@ The following review-only artifacts were added after the complete table/FK/RLS/f
 The branch now includes tenant-aware account, avatar, employee-membership, and company-settings Edge Functions, plus a company creation endpoint disabled by default unless `TENANT_COMPANY_CREATION_ENABLED=true`. These functions depend on the drafts above and are not deployed.
 
 ## 13. Staging execution order and release gates
+
+The checkout can print the limited, hash-checked test inventory without
+connecting to any database:
+
+```sh
+node scripts/check-staging-sql-inventory.mjs
+```
+
+The atomic first-wave fixture consumes the exact foundation and backfill
+drafts from this inventory, in that order. The four legacy/scoped writer keys
+have a **separate** rehearsal. Auth mapping, RLS, legacy-key retirement and the
+existing-customer approval chain remain separately reviewed drafts, not a
+combined execution bundle. The inventory is not an authorization, does not
+produce executable SQL, and does not verify any hosted schema.
 
 Do not apply all drafts as one migration. On a disposable staging clone, use this order:
 
@@ -517,6 +602,70 @@ deadlines, exemptions or deductions and cannot update existing reports.
 A nonzero “with them” count is rejected until report/customer/application
 writes can be made atomic. Before exposing even this bounded path, validate
 the real triggers, campaign fields and tenant constraints in isolated Staging.
+
+Before testing either employee report writer, prepare the company module
+settings draft. For non-legacy companies, first submission (including linked
+customers) and same-day edits require an explicitly enabled Reports row for
+the selected company. A missing or disabled row denies writes; Sales and
+Campaigns do not substitute for Reports. Both paths lock the settings row
+through the transaction. The separately authorized existing-report read still
+works, and only the exact legacy workspace retains previous behavior. This
+does not grant API permissions, enable flags, or change a company setting.
+
+The separate `20261213_reviewed_company_reports_module.sql.draft` reuses
+the existing Reports row. It disables the earlier generic setter only for
+Reports, adds a private reviewed transaction and records each real state
+change in a private audit table. Missing and explicitly disabled are distinct
+review states. Compare the exact timestamp without dropping microseconds; a
+stale review needs a new read. This is not an API and grants no execution.
+Verify the exact deployed writer and table hooks before exposing any paired
+gateway. Do not use the older Reports setter or enable either employee flag
+as part of testing the owner setting.
+
+The paired `company-reports-setting` Edge handler requires the verified
+staging project and origin plus its own default-off server flag. Only the
+verified owner/admin can read the exact Reports setting or save a reviewed
+change. The service adapters ship without grants; use a disposable local
+service-role grant only for the fixture. Preserve the unrounded timestamp
+and treat a conflict as a request to review again, not as permission to
+auto-retry.
+
+The My companies Reports editor also requires the separate default-off
+`TEAMHUB_PERSONAL_WORKSPACE_REPORTS_SETTING_ENABLED` preview setting.
+It must not open review controls without an authorized read of the
+selected company. Confirm the exact old and new state, then verify the
+save via readback. An ambiguous or stale save requires explicit refresh
+before re-review; never issue a second write automatically.
+
+The private `20261213_company_employee_report_day.sql.draft` is a
+read-only, ungranted resolver for an exact verified active employee.
+It uses that company's exact configured named timezone, retaining Cairo
+only for the known legacy company. This does not change any consumer.
+Before wiring it, reconcile first submission (including linked customers),
+same-day edit and preflight, campaign eligibility and statistics, report
+history, manager defaults, exemption/deferral dates, notifications and
+deductions. A future operational path must use a trusted server instant,
+not a date or zone suggested by the browser, and preserve all recorded
+historical dates without backfilling or reclassifying them.
+
+The ungranted calendar adapter and paired, default-off
+`company-employee-report-calendar` Edge handler form a read-only
+connection test. The only request field is the selected company ID. The
+server derives the instant from PostgreSQL, verifies the employee in that
+company, and returns just the company/date/timezone. It is not wired to
+the report form or any writer. Leave hosted grants and
+`TENANT_EMPLOYEE_REPORT_CALENDAR_ENABLED` off pending separate verification.
+
+Before a coordinated Reports timezone handoff, use
+`supabase/checks/company_report_calendar_preflight.sql` only in isolated
+Staging. Start a read-only transaction with independently verified
+unfiltered visibility and bind the company ID, its exact configured zone,
+and the intended as-of instant. The snapshot compares Cairo and local date,
+lists aggregate overlap/duplicate counts, compares eligible campaigns, and
+counts exemptions and deferrals on either day. It omits employee and customer
+details and excludes the legacy company. A clear snapshot only means those
+limited checks did not find a conflict at that instant. It does not validate
+live data, all consumers, schedules, or permission to switch.
 
 Do not use an exemption or an elapsed deadline as an inferred submission
 lock. The legacy UI describes those rules in terms of deductions; the
@@ -952,3 +1101,79 @@ when cancellation is enabled. A reusable invitation token never appears.
 ### Legacy identity compatibility baseline (2026-12-12)
 
 Read-only production catalog and aggregate checks confirmed six existing profiles, six distinct normalized Auth emails, and zero missing Auth email mappings. All six existing profiles have employee codes. The legacy `profiles.employee_code` and `profiles.role` columns are NOT NULL. The `companies`, `company_memberships`, and `company_workspace_settings` tables were absent from the public catalog. These checks establish prerequisites only, not migration acceptance. Before enabling independent registration, test the actual legacy constraints and profile creation path on an isolated schema, preserve existing Auth UUIDs and usernames, and verify independent accounts have no company membership or operational access. Do not relax production constraints or enable registration until the full staging acceptance and restore gates pass. No production writes were performed.
+
+### Closed company commission periods (draft)
+
+The commission draft can freeze a completed month in the company's configured
+time zone. Closing requires the company owner, an enabled sales and commission
+module, and an explicit commission policy. A tenant/month has one saved report,
+an actor and a timestamp. The internal snapshot isn't a ledger write and doesn't
+change existing sales, payments or contracts. Later edits do not recalculate
+the closed report, and backdated policy versions that affect it are refused.
+Disabling commissions hides the amounts without deleting them. Do not
+grant the closing function to API roles as part of normal staging rollout.
+The native PostgreSQL fixture grants execute only inside its disposable
+database and tests two simultaneous close requests. Reopening/adjustments,
+review UI, retention and production activation require their own reviewed design.
+
+### Company-configured achievement tiers (draft)
+
+A company can keep sales only, use targets without commissions, or choose an
+explicit flat or achievement-tier policy. Tiers use the highest configured
+threshold reached against an enabled, positive employee target; they never
+round achievement up for qualification. The winning rate applies to the total
+scoped sales, independent of legacy sale-type labels. A missing target does
+not pay a tier; a valid target below every threshold earns zero. Policies are
+versioned by month, may not replace an existing version or reach a closed
+period, and do not create a default policy for new companies. The draft
+configuration function has no API execution grant; grant only inside a
+disposable fixture until a separate hosted rollout is reviewed. Rates by
+sale type or department and the configuration UI remain separate work.
+
+### Neutral workspace creation baseline
+
+The atomic company bootstrap starts an independent account as owner of
+the new company only, without changing its global profile or an existing
+company's records. It sets no location, logos or deductions and enables no
+operations modules. UTC and placeholder hours meet the current schema and
+don't represent approved attendance settings. Before onboarding activation,
+ensure attendance stays off until the owner explicitly chooses and tests its
+settings, and profile/role data come only from the verified new membership.
+Company creation remains off pending a combined isolated test. Run
+`scripts/check-company-neutral-bootstrap-local.mjs` with the isolated SQL
+suite to check these boundaries against synthetic accounts.
+
+### Closed commission corrections (draft only)
+
+The recorded sale has no tenant-defined type ID in the current commission contract;
+do not assign different rates by matching human-readable legacy labels. For new
+flat or tiered plans only, an authorized owner can later record a signed correction
+with an explicit reason and a unique request ID. This is an append-only audited
+entry: the original closed snapshot stays intact and the monthly report reflects
+the net correction. Retrying the exact request produces the same receipt; changed
+details or a correction making the total negative are rejected. No API role has
+execution or direct ledger access in the draft. No legacy-company policy, payment,
+or automatic recalculation changes.
+
+### Employee monthly sales opt-in
+
+Apply the staged `20261212_company_enabled_modules.sql.draft` before
+`20261211_company_employee_monthly_sales.sql.draft`; the latter checks its
+dependency explicitly. The member-only employee read first verifies actor
+and company scope, then requires Sales enabled for that company. Targets and
+achievement stay hidden when company Targets is off, even if a previous
+individual target row exists. Commissions are independent and never returned
+by this read. Existing sales type labels and legacy routes do not change.
+The draft still grants no API role access to this read path; test and approve
+the isolated activation and legacy company flags before any cutover.
+
+### Employee leave submissions
+
+Apply the company enabled modules draft before the employee leave requests draft.
+On the staged service route, new requests require the company's Leaves flag and
+the employee's existing permission. Attendance is independent. The company flag
+row stays locked through the insert. An exact authorized retry returns the
+already recorded receipt after Leaves is turned off; history is still readable,
+and denied members cannot read either. The server distinguishes a disabled
+company module from a generic permission error. Existing service grants and
+legacy routes are unchanged; keep the Edge rollout flag off pending acceptance.

@@ -17,7 +17,8 @@ try{
     create role anon; create role authenticated; create role service_role;
     create schema private;create schema auth;
     create function auth.uid() returns uuid language sql stable as $$ select null::uuid $$;
-    create table public.companies(id uuid primary key,status text);
+    create table public.companies(id uuid primary key,status text,slug text not null default 'fixture-company');
+    create table public.company_enabled_modules(company_id uuid,module_key text,enabled boolean,primary key(company_id,module_key));
     create table public.profiles(id uuid primary key,active boolean,account_status text);
     create table public.company_memberships(company_id uuid,user_id uuid,role text,status text,unique(company_id,user_id));
     create table public.employee_task_settings(company_id uuid,employee_id uuid,setting_key text,setting_value jsonb,effective_from date,updated_at timestamptz default now());
@@ -31,7 +32,7 @@ try{
     create table public.application_types(id integer primary key,active boolean,name text);
     create table public.employee_customer_apps(company_id uuid,customer_id integer,application_type_id integer references public.application_types(id),amount numeric
       check(amount<>777), foreign key(company_id,customer_id) references public.employee_customers(company_id,id));
-    insert into public.companies values ('${north}','active'),('${south}','active');
+    insert into public.companies(id,status) values ('${north}','active'),('${south}','active');
     insert into public.profiles values ('${staff}',true,'active'),('${peer}',true,'active'),('${manager}',true,'active');
     insert into public.company_memberships values ('${north}','${staff}','member','active'),('${south}','${staff}','member','active'),
       ('${north}','${peer}','member','active'),('${north}','${manager}','owner','active');
@@ -39,6 +40,7 @@ try{
       ('${cs}','${south}','South','open',null,'${today}',null);
     insert into public.application_types values (1,true,'North Approved'),(2,true,'South Approved'),(3,false,'Inactive');
   `);
+  await q("insert into public.company_enabled_modules values ($1,'reports',true)",[north]);
   const viewSql=await draft("20261206_tenant_aware_views");
   await db.exec(viewSql.slice(viewSql.indexOf("create or replace function public.get_company_employee_task_setting"),
     viewSql.indexOf("create or replace view public.monthly_employee_sales_performance")));
@@ -75,7 +77,13 @@ try{
   const [receipt]=await submit();
   assert.deepEqual(receipt,{report_id:receipt.report_id,company_id:north,report_date:today,campaign_id:cn,customer_count:1});
   await assert.rejects(submit(),{code:"PT409"});
-  const [other]=await submit({company:south,campaign:cs,customers:[raw(2)]});
+  const southInput={company:south,campaign:cs,customers:[raw(2)]};
+  await assert.rejects(submit(southInput),{code:"42501"}); // Reports row missing.
+  await q("insert into public.company_enabled_modules values ($1,'reports',false)",[south]);
+  await assert.rejects(submit(southInput),{code:"42501"});
+  assert.deepEqual(await totals(),{reports:1,customers:1,apps:1}); // Rejection writes nothing.
+  await q("update public.company_enabled_modules set enabled=true where company_id=$1 and module_key='reports'",[south]);
+  const [other]=await submit(southInput);
   assert.notEqual(other.report_id,receipt.report_id);
   assert.deepEqual(await totals(),{reports:2,customers:2,apps:2});
   assert.deepEqual(await q(`select c.company_id,c.source_report_id,c.whatsapp_username,c.notes,a.application_type_id

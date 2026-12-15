@@ -1,6 +1,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { readLimitedRequestBody } from "../_shared/read-limited-request-body.mjs";
 
+import { allowStagingPreviewOrigin } from "../_shared/staging-preview-origin.mjs";
+
 const ALLOWED_ORIGINS = new Set([
   "https://teamhub-pro.pages.dev",
   "https://el-lithy-group.pages.dev",
@@ -13,7 +15,7 @@ function corsHeaders(req: Request) {
     "Access-Control-Allow-Methods": "POST, OPTIONS",
     "Vary": "Origin",
   };
-  if (ALLOWED_ORIGINS.has(origin)) headers["Access-Control-Allow-Origin"] = origin;
+  if (ALLOWED_ORIGINS.has(origin) || origin === allowStagingPreviewOrigin(name => Deno.env.get(name))) headers["Access-Control-Allow-Origin"] = origin;
   return headers;
 }
 
@@ -52,7 +54,7 @@ Deno.serve(async (req) => {
     const authClient = createClient(url, anonKey, { auth: { persistSession: false, autoRefreshToken: false } });
     const { data: authData, error: authError } = await authClient.auth.getUser(authorization.slice(7));
     if (authError || !authData.user) return respond({ code: "AUTH_REQUIRED", error: "Session is invalid." }, 401);
-    if (!authData.user.email_confirmed_at) return respond({ code: "EMAIL_NOT_VERIFIED", error: "Verify your account before creating a workspace." }, 403);
+    if (authData.user.is_anonymous === true || !authData.user.email_confirmed_at) return respond({ code: "EMAIL_NOT_VERIFIED", error: "Verify your account before creating a workspace." }, 403);
 
     const rawBody = await readLimitedRequestBody(req, 8192);
     if (rawBody === null) return respond({ code: "REQUEST_TOO_LARGE", error: "Request body is too large." }, 413);

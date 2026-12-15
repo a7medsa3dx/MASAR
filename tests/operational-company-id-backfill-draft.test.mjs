@@ -33,17 +33,20 @@ test("operational backfill covers exactly the 52 company-owned legacy tables", (
 });
 
 test("every operational table receives company_id, a temporary legacy default, NOT NULL, FK and index", () => {
-  assert.match(sql, /add column if not exists company_id uuid/i);
-  assert.match(sql, /set default %L::uuid/i);
-  assert.match(sql, /alter column company_id set not null/i);
+  assert.match(sql, /add column company_id uuid default %L::uuid not null/i);
+  assert.match(sql, /lock table public\.%I in access exclusive mode/i);
+  assert.match(sql, /server_version_num[\s\S]*110000/i);
+  assert.match(sql, /not v_existing\.attnotnull/i);
+  assert.match(sql, /default_expression is distinct from format\('%L::uuid',v_legacy_company_id\)/i);
+  assert.doesNotMatch(sql, /update public\.%I|set company_id = \$1 where company_id is null/i);
   assert.match(sql, /foreign key \(company_id\) references public\.companies\(id\)/i);
   assert.match(sql, /create index if not exists %I on public\.%I \(company_id\)/i);
 });
 
 test("backfill fails closed unless the legacy company is resolved from the singleton settings row", () => {
   assert.match(sql, /join public\.company_settings cs[\s\S]*c\.name = coalesce/i);
-  assert.match(sql, /if v_legacy_company_id is null then[\s\S]*raise exception/i);
-  assert.match(sql, /set company_id = \$1 where company_id is null/i);
+  assert.match(sql, /into strict v_legacy_company_id[\s\S]*when no_data_found or too_many_rows[\s\S]*raise exception/i);
+  assert.match(sql, /Existing company_id on public\.% requires separate compatibility review/i);
 });
 
 test("company-keyed workspace settings preserve attendance and deduction configuration", () => {
@@ -52,7 +55,7 @@ test("company-keyed workspace settings preserve attendance and deduction configu
     assert.match(sql, new RegExp(field));
   }
   assert.match(sql, /left join public\.attendance_deduction_settings/i);
-  assert.match(sql, /join lateral \([\s\S]*order by created_at, id[\s\S]*limit 1/i);
+  assert.match(sql, /on conflict \(company_id\) do nothing/i);
   assert.match(sql, /left join public\.daily_report_deduction_settings/i);
   assert.match(sql, /alter table public\.company_workspace_settings enable row level security/i);
 });

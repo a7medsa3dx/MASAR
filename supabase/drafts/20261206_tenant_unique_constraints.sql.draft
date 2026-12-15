@@ -1,7 +1,9 @@
 -- DRAFT ONLY — NOT APPLIED TO ANY SUPABASE PROJECT.
 -- Phase 2f: replace legacy single-company uniqueness with company-scoped uniqueness.
 -- Requires company_id backfill and composite tenant FK drafts first.
--- Do not apply until frontend upsert conflict targets include company_id.
+-- The four existing legacy writer routes also require the pre-cutover writer-key draft:
+-- 20261213_pre_cutover_legacy_writer_keys.sql.draft. Do not retire a legacy key
+-- until all active paths use their reviewed company-scoped conflict targets.
 begin;
 
 -- One open campaign per company, not one open campaign globally.
@@ -67,7 +69,7 @@ alter table public.employee_smart_messages
   drop constraint employee_smart_messages_employee_id_event_key_key;
 alter table public.employee_smart_messages
   add constraint employee_smart_messages_company_employee_event_key
-  unique (company_id, employee_id, event_key);
+  unique using index employee_smart_messages_company_employee_event_key;
 
 alter table public.employee_task_settings
   drop constraint employee_task_settings_employee_id_setting_key_effective_fr_key;
@@ -80,13 +82,13 @@ alter table public.monthly_company_targets
   drop constraint monthly_company_targets_month_start_key;
 alter table public.monthly_company_targets
   add constraint monthly_company_targets_company_month_key
-  unique (company_id, month_start);
+  unique using index monthly_company_targets_company_month_key;
 
 alter table public.monthly_employee_targets
   drop constraint monthly_employee_targets_employee_id_month_start_key;
 alter table public.monthly_employee_targets
   add constraint monthly_employee_targets_company_employee_month_key
-  unique (company_id, employee_id, month_start);
+  unique using index monthly_employee_targets_company_employee_month_key;
 
 alter table public.work_policy_releases
   drop constraint work_policy_releases_version_number_key;
@@ -127,7 +129,7 @@ alter table public.employee_leave_settings
   drop constraint employee_leave_settings_pkey;
 alter table public.employee_leave_settings
   add constraint employee_leave_settings_pkey
-  primary key (company_id, employee_id);
+  primary key using index employee_leave_settings_company_employee_stage_uidx;
 
 -- Keep global identity invariants global during this phase:
 -- profiles.username unique globally; profiles.employee_code remains globally

@@ -1,4 +1,6 @@
 
+import { attendanceWorkClock } from "./work-clock.mjs";
+import { supportsSameDayAttendanceSchedule } from "../_shared/same-day-attendance-schedule.mjs";
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { readLimitedRequestBody } from "../_shared/read-limited-request-body.mjs";
 import { requireTenantRole, resolveTenantActor } from "../_shared/tenant-auth.ts";
@@ -15,26 +17,6 @@ const respond = (data: unknown, status = 200) =>
     status,
     headers: { ...corsHeaders, "Content-Type": "application/json" },
   });
-
-function cairoTime() {
-  const parts = new Intl.DateTimeFormat("en-GB", {
-    timeZone: "Africa/Cairo",
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  }).formatToParts(new Date());
-
-  const get = (type: string) =>
-    parts.find(p => p.type === type)?.value || "";
-
-  return {
-    date: `${get("year")}-${get("month")}-${get("day")}`,
-    minutes: Number(get("hour")) * 60 + Number(get("minute")),
-  };
-}
 
 function timeMinutes(value: string) {
   const [hours, minutes] = value.split(":").map(Number);
@@ -222,7 +204,14 @@ Deno.serve(async (req) => {
     }
     const { action: rawAction, latitude, longitude, accuracy, company_id } = body;
     const action = typeof rawAction === "string" ? rawAction : "";
-    if (action === "status" && typeof company_id !== "string") {
+    const tenantCalendarEnabled = Deno.env.get("TENANT_EMPLOYEE_ATTENDANCE_COMPANY_CALENDAR_ENABLED") === "true";
+    const historyCalendar = action === "history_calendar";
+    if (historyCalendar && !tenantCalendarEnabled) {
+      return respond({ code: "ATTENDANCE_CALENDAR_UNAVAILABLE", error: "تقويم الحضور غير متاح" }, 404);
+    }
+    const enforceCompanyModule = tenantCalendarEnabled ||
+      Deno.env.get("TENANT_EMPLOYEE_ATTENDANCE_MODULE_GATE_ENABLED") === "true";
+    if ((action === "status" || enforceCompanyModule) && typeof company_id !== "string") {
       return respond({ error: "اختيار الشركة مطلوب لعرض حالة الحضور" }, 400);
     }
     if (
@@ -251,6 +240,20 @@ Deno.serve(async (req) => {
       return respond({ error: "هذه الخدمة متاحة للموظفين النشطين فقط" }, 403);
     }
 
+    // Off by default pending isolated rollout. In tenant mode no omitted company
+    // or unsupported/missing settings authorize an attendance request.
+    // The history calendar discloses only a date and zone to a verified member;
+    // a disabled module does not erase previously recorded history.
+    if (enforceCompanyModule && !historyCalendar) {
+      const { data: enabled, error: moduleError } = await admin.rpc("check_company_employee_attendance_module", {
+        p_actor: authData.user.id,
+        p_company: actor.companyId,
+      });
+      if (moduleError || enabled !== true) {
+        return respond({ code: "COMPANY_ATTENDANCE_UNAVAILABLE", error: "الحضور غير متاح في الشركة المحددة" }, 403);
+      }
+    }
+
     const { data: companyIdentity, error: companyIdentityError } = await admin
       .from("companies")
       .select("slug")
@@ -272,6 +275,7 @@ Deno.serve(async (req) => {
 
     const allowedActions = [
       "status",
+      "history_calendar",
       "check_in",
       "offsite_check_in",
       "check_out",
@@ -283,12 +287,31 @@ Deno.serve(async (req) => {
       return respond({ error: "نوع العملية غير صحيح" }, 400);
     }
 
+    // Do not move the legacy company's existing dates or Friday rules.
+    const useCompanyCalendar = tenantCalendarEnabled && companyIdentity.slug !== "el-lithy-group";
+    const attendanceSettingsFields = useCompanyCalendar
+      ? "latitude, longitude, work_start, work_end, grace_minutes, late_check_in_enabled, late_check_in_amount, early_check_out_enabled, early_check_out_amount, timezone"
+      : "latitude, longitude, work_start, work_end, grace_minutes, late_check_in_enabled, late_check_in_amount, early_check_out_enabled, early_check_out_amount";
+    type AttendanceSettings = {
+      latitude: number | null;
+      longitude: number | null;
+      work_start: string | null;
+      work_end: string | null;
+      grace_minutes: number | null;
+      late_check_in_enabled: boolean | null;
+      late_check_in_amount: number | string | null;
+      early_check_out_enabled: boolean | null;
+      early_check_out_amount: number | string | null;
+      timezone?: unknown;
+    };
+
     // تحميل إعدادات الشركة
     const { data: settings, error: settingsError } = await admin
       .from("company_workspace_settings")
-      .select("latitude, longitude, work_start, work_end, grace_minutes, late_check_in_enabled, late_check_in_amount, early_check_out_enabled, early_check_out_amount")
+      .select(attendanceSettingsFields)
       .eq("company_id", actor.companyId)
-      .maybeSingle();
+      .maybeSingle()
+      .overrideTypes<AttendanceSettings | null, { merge: false }>();
 
     if (settingsError || !settings) {
       console.error("Settings error:", settingsError);
@@ -298,7 +321,35 @@ Deno.serve(async (req) => {
       }, 500);
     }
 
-    const { date, minutes } = cairoTime();
+    const clockInstant = new Date();
+    const clock = attendanceWorkClock(
+      clockInstant,
+      useCompanyCalendar,
+      "timezone" in settings ? settings.timezone : undefined,
+    );
+    if (!clock) {
+      return respond({
+        code: "COMPANY_ATTENDANCE_TIMEZONE_INVALID",
+        error: "لم يتم ضبط المنطقة الزمنية للشركة بشكل صحيح",
+      }, 409);
+    }
+    const { date, minutes } = clock;
+    if (historyCalendar) {
+      return respond({
+        success: true, company_id: actor.companyId, work_date: date,
+        time_zone: useCompanyCalendar && "timezone" in settings ? settings.timezone : "Africa/Cairo",
+      });
+    }
+    // A browser preflight may have run before company midnight while GPS was pending.
+    // Do not write into a different work date than the one it reviewed.
+    if (action !== "status" && body.expected_work_date !== undefined && body.expected_work_date !== date) {
+      return respond({
+        code: "COMPANY_ATTENDANCE_WORK_DATE_CHANGED",
+        error: "اتغير تاريخ يوم العمل. حدّث الصفحة وحاول مرة أخرى.",
+      }, 409);
+    }
+
+    const startsAttendance = action === "check_in" || action === "offsite_check_in";
 
     // تحميل صلاحيات المهام التي يديرها المالك فقط
     const { data: taskSettings, error: taskSettingsError } = await admin
@@ -358,7 +409,7 @@ Deno.serve(async (req) => {
     const offsiteFallback = false;
     const offsiteAllowed = taskEnabled("offsite_mission_enabled", offsiteFallback);
 
-    // تحديد يوم الأسبوع حسب تاريخ القاهرة
+    // تحديد يوم الأسبوع حسب تاريخ العمل المحلي
     const [year, month, day] = date.split("-").map(Number);
 
     const dayOfWeek = new Date(
@@ -442,9 +493,13 @@ Deno.serve(async (req) => {
       }, 403);
     }
 
+    // No overnight row reconciliation yet. Protect new company-calendar
+    // starts without changing legacy Cairo/Friday or same-day completions.
+    const unsupportedSchedule = useCompanyCalendar && !supportsSameDayAttendanceSchedule(workStart, workEnd);
+
     // منع تسجيل الحضور بعد نهاية الدوام
     if (
-      (action === "check_in" || action === "offsite_check_in") &&
+      startsAttendance && !unsupportedSchedule &&
       minutes > timeMinutes(workEnd)
     ) {
       return respond({
@@ -469,20 +524,55 @@ Deno.serve(async (req) => {
       }, 500);
     }
 
+    // A prior or unresolved open row is not today's row. Only block a new
+    // start; completing or replaying an existing exact-day row is unchanged.
+    let shiftReviewRequired = false;
+    if (useCompanyCalendar && !record && (startsAttendance || action === "status")) {
+      const { data: otherOpen, error: otherOpenError } = await admin.from("attendance")
+        .select("id")
+        .eq("company_id", actor.companyId)
+        .eq("employee_id", profile.id)
+        .not("check_in", "is", null)
+        .is("check_out", null)
+        .or(`work_date.neq.${date},work_date.is.null`)
+        .limit(1);
+      if (otherOpenError || !Array.isArray(otherOpen)) {
+        return respond({
+          code: "COMPANY_ATTENDANCE_OPEN_SHIFT_UNCONFIRMED",
+          error: "تعذر التأكد من عدم وجود وردية مفتوحة. حدّث الصفحة وحاول مرة أخرى.",
+        }, 503);
+      }
+      shiftReviewRequired = otherOpen.length > 0;
+      if (shiftReviewRequired && startsAttendance) {
+        return respond({
+          code: "COMPANY_ATTENDANCE_OPEN_SHIFT_REQUIRES_REVIEW",
+          error: "فيه وردية سابقة مفتوحة. اطلب من الإدارة مراجعتها قبل تسجيل حضور جديد.",
+        }, 409);
+      }
+    }
+
     if (action === "status") {
       const endMinutes = timeMinutes(workEnd);
       return respond({
         success: true,
         company_id: actor.companyId,
         work_date: date,
-        offsite_check_in_available: Boolean(offsiteAllowed && taskEnabled("attendance_enabled", true) &&
+        ...(shiftReviewRequired ? { prior_shift_review_required: true } : {}),
+        offsite_check_in_available: Boolean(!shiftReviewRequired && !unsupportedSchedule && offsiteAllowed && taskEnabled("attendance_enabled", true) &&
           !dayOff && !record?.check_in && Number.isFinite(endMinutes) && minutes <= endMinutes),
-        checkout_reminder_due: Boolean(record?.check_in && !record?.check_out &&
+        checkout_reminder_due: Boolean(record?.check_in && !record?.check_out && !unsupportedSchedule &&
           Number.isFinite(endMinutes) && minutes >= endMinutes),
       });
     }
 
-    const now = new Date().toISOString();
+    if (startsAttendance && unsupportedSchedule && !(action === "check_in" && record?.check_in)) {
+      return respond({
+        code: "COMPANY_ATTENDANCE_SHIFT_REQUIRES_REVIEW",
+        error: "لا يمكن بدء الحضور بهذا الجدول. اطلب من الإدارة مراجعة بداية ونهاية الوردية.",
+      }, 409);
+    }
+
+    const now = (useCompanyCalendar ? clockInstant : new Date()).toISOString();
 
     // ==========================================
     // تسجيل الحضور من المكتب
@@ -763,7 +853,7 @@ Deno.serve(async (req) => {
         }, 400);
       }
 
-      const earlyMinutes = minutes < timeMinutes(workEnd) - grace
+      const earlyMinutes = !unsupportedSchedule && minutes < timeMinutes(workEnd) - grace
         ? timeMinutes(workEnd) - grace - minutes
         : 0;
       const { data, error } = await admin

@@ -1,4 +1,4 @@
-import {captureCompanyAttendanceScope} from "./company-attendance-client.mjs";
+import {captureCompanyAttendanceScope,loadCompanyAttendanceHistoryCalendar,usesCompanyAttendanceWorkDate} from "./company-attendance-client.mjs";
 import {resolveTenantDashboardRoute} from "./company-dashboard-entry.mjs";
 
 const LIMIT=10;
@@ -46,6 +46,7 @@ export async function loadCompanyEmployeeAttendanceHistory({provider,supabase,em
 export function installCompanyEmployeeAttendanceHistory({windowRef=globalThis.window,provider,supabase,
   enabled=()=>windowRef?.TEAMHUB_COMPANY_EMPLOYEE_ATTENDANCE_HISTORY_ENABLED===true}={}){
   if(!enabled()||provider?.enabled!==true||!supabase?.auth?.getSession)return null;
+  const companyCalendar=usesCompanyAttendanceWorkDate(windowRef);
   const doc=windowRef.document,dash=doc?.getElementById("employeeDashboardSection");
   const pane=dash?.querySelector('.emp-tab[data-tab="today"]');
   if(!pane)return null;
@@ -72,7 +73,8 @@ export function installCompanyEmployeeAttendanceHistory({windowRef=globalThis.wi
     if(dead)return;
     const picked=selection();
     if(!picked||picked.active!==selected?.active||picked.id!==selected?.id){
-      selected=picked;panel.open=false;clear();month.max=cairoToday().slice(0,7);month.value=month.max;
+      selected=picked;panel.open=false;clear();
+      month.max=companyCalendar?"":cairoToday().slice(0,7);month.value=month.max;
     }
     panel.hidden=!selected;
     summary.textContent=tr("سجل حضوري","My attendance history");
@@ -81,7 +83,8 @@ export function installCompanyEmployeeAttendanceHistory({windowRef=globalThis.wi
     refresh.textContent=tr("اعرض السجل","Load history");newer.textContent=tr("أيام أحدث","Newer days");older.textContent=tr("أيام أقدم","Older days");
   }
   async function load(wanted=[null]){
-    const chosen=selected,m=month.value,ticket=++revision;
+    const chosen=selected,ticket=++revision;
+    let m=month.value;
     const current=()=>!dead&&panel.open&&revision===ticket&&month.value===m&&chosen?.active===selection()?.active&&
       chosen?.id===selection()?.id&&!!chosen;
     if(!current())return;
@@ -91,13 +94,28 @@ export function installCompanyEmployeeAttendanceHistory({windowRef=globalThis.wi
       const {data,error}=await supabase.auth.getSession();
       if(!current())return false;
       if(error||data?.session?.user?.id!==chosen.id||data.session.user.is_anonymous===true)throw new Error("Sign in again.");
-      return true;
+      if(!companyCalendar)return true;
+      const token=data.session.access_token;
+      if(typeof token!=="string"||!token.trim())throw new Error("Sign in again.");
+      return token;
     };
     try{
-      if(!await auth()||!current())return;
-      const result=await loadCompanyEmployeeAttendanceHistory({provider,supabase,employeeId:chosen.id,month:m,today:cairoToday(),before:wanted.at(-1),current});
-      if(!result?.isCurrent()||!await auth()||!current())return;
-      const time=new Intl.DateTimeFormat(tr("ar-EG","en-GB"),{timeZone:CAIRO,hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
+      const session=await auth();
+      if(!session||!current())return;
+      let today,timeZone=CAIRO;
+      if(companyCalendar){
+        const scope=captureCompanyAttendanceScope(provider,chosen.id);
+        const calendar=await loadCompanyAttendanceHistoryCalendar({supabase,scope});
+        if(!current()||!scope.isCurrent())return;
+        if(!calendar||await auth()!==session)throw new Error("Attendance calendar changed. Retry.");
+        if(!current())return;
+        today=calendar.workDate;timeZone=calendar.timeZone;
+        month.max=today.slice(0,7);
+        if(!m){m=month.max;month.value=m;}
+      }else today=cairoToday();
+      const result=await loadCompanyEmployeeAttendanceHistory({provider,supabase,employeeId:chosen.id,month:m,today,before:wanted.at(-1),current});
+      if(!result?.isCurrent()||await auth()!==session||!current())return;
+      const time=new Intl.DateTimeFormat(tr("ar-EG","en-GB"),{timeZone,hour:"2-digit",minute:"2-digit",hourCycle:"h23"});
       const format=(stamp,label)=>stamp?label+" "+time.format(new Date(stamp)):"";
       for(const row of result.rows){
         const li=build("li");
@@ -106,7 +124,8 @@ export function installCompanyEmployeeAttendanceHistory({windowRef=globalThis.wi
           format(row.outAt,tr("انصراف","Out"))].filter(Boolean).join(" · ");
         list.append(li);
       }
-      status.textContent=result.rows.length?tr("الأوقات بتوقيت القاهرة.","Times are in Cairo time."):
+      status.textContent=result.rows.length?(companyCalendar?tr("التوقيت المعروض: ","Displayed time zone: ")+timeZone:
+        tr("الأوقات بتوقيت القاهرة.","Times are in Cairo time.")):
         tr("مفيش حضور مسجل في الفترة دي.","No attendance recorded for this period.");
       trail=wanted;next=result.next;newer.hidden=trail.length<2;older.hidden=!next;
     }catch{

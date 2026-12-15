@@ -1,0 +1,81 @@
+-- DRAFT ONLY. Separate typed route; no execution grants. Do not deploy.
+begin;
+-- Operational audit for this new gateway only. No legacy writes are changed
+-- and existing platform lifecycle/commission records are not replicated.
+create table private.company_target_change_audit (
+  id uuid primary key default pg_catalog.gen_random_uuid(),
+  company_id uuid not null,
+  month_start date not null check(pg_catalog.isfinite(month_start) and extract(day from month_start)=1),
+  employee_id uuid,
+  changed_by uuid not null,
+  changed_at timestamptz not null default pg_catalog.clock_timestamp(),
+  previous_amount numeric(14,2) check(previous_amount>0),
+  new_amount numeric(14,2) not null check(new_amount>0),
+  check(previous_amount is distinct from new_amount)
+);
+create index company_target_change_audit_company_month
+  on private.company_target_change_audit(company_id,month_start,changed_at,id);
+alter table private.company_target_change_audit enable row level security;
+revoke all on private.company_target_change_audit from public,anon,authenticated,service_role;
+
+create function private.reject_company_target_audit_rewrite()
+returns trigger
+language plpgsql
+set search_path=''
+as $guard$
+begin
+  raise insufficient_privilege using message='Target change audit is append only';
+end;
+$guard$;
+revoke all on function private.reject_company_target_audit_rewrite() from public,anon,authenticated,service_role;
+create trigger company_target_audit_no_edit
+  before update or delete or truncate on private.company_target_change_audit
+  for each statement execute function private.reject_company_target_audit_rewrite();
+
+create function public.save_reviewed_company_target(
+  p_company uuid, p_month date, p_employee uuid, p_expected text, p_proposed text, p_confirmed boolean
+)
+returns jsonb
+language plpgsql
+security definer
+set search_path=''
+as $target_gateway$
+declare
+  actor uuid := (select auth.uid());
+  changed boolean;
+  saved numeric;
+  money_pattern constant text := '^(0|[1-9][0-9]{0,11})[.][0-9]{2}$';
+begin
+  if actor is null then
+    raise insufficient_privilege using message='Verified account required';
+  end if;
+  if p_confirmed is distinct from true or p_proposed is null or p_proposed !~ money_pattern or p_proposed='0.00'
+    or (p_expected is not null and (p_expected !~ money_pattern or p_expected='0.00')) then
+    raise invalid_parameter_value using message='Confirm a reviewed target amount';
+  end if;
+  -- Delegates authorization, module, legacy, period and concurrency checks
+  -- to the same private transaction. No direct application table access.
+  changed := private.save_reviewed_company_monthly_target(
+    p_company,p_month,p_employee,p_expected::numeric,p_proposed::numeric
+  );
+  if p_employee is null then
+    select t.target_amount into saved from public.monthly_company_targets t
+      where t.company_id=p_company and t.month_start=p_month;
+  else
+    select t.target_amount into saved from public.monthly_employee_targets t
+      where t.company_id=p_company and t.month_start=p_month and t.employee_id=p_employee;
+  end if;
+  if saved is distinct from p_proposed::numeric or changed is distinct from (p_expected is distinct from p_proposed) then
+    raise check_violation using message='Target result was not confirmed';
+  end if;
+  if changed then
+    insert into private.company_target_change_audit(company_id,month_start,employee_id,changed_by,previous_amount,new_amount)
+      values(p_company,p_month,p_employee,actor,p_expected::numeric,saved);
+  end if;
+  return pg_catalog.jsonb_build_object('company_id',p_company,'month',p_month,'employee_id',p_employee,
+    'amount',pg_catalog.round(saved,2)::text,'changed',changed);
+end;
+$target_gateway$;
+revoke all on function public.save_reviewed_company_target(uuid,date,uuid,text,text,boolean)
+  from public,anon,authenticated,service_role;
+commit;

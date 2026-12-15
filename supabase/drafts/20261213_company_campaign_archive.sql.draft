@@ -1,0 +1,80 @@
+-- DRAFT ONLY. No public wrapper, role grants, or deployment.
+-- Changes only archived_at on a closed, tenant-scoped campaign, never opens
+-- it or rewrites reports. Legacy workflow remains separate.
+begin;
+
+create function private.set_reviewed_company_campaign_archive(
+  p_actor uuid,p_company uuid,p_campaign uuid,p_expected_archived_at timestamptz,
+  p_archive boolean,p_confirmed boolean
+)
+returns jsonb
+language plpgsql security invoker
+set search_path=''
+set row_security=off
+as $campaign_archive$
+declare
+  previous_row jsonb;
+  previous_archive timestamptz;
+  saved_row jsonb;
+  saved_archive timestamptz;
+  desired_archive timestamptz;
+begin
+  if p_actor is null or p_company is null or p_campaign is null then
+    raise insufficient_privilege using message='Company campaign unavailable';
+  end if;
+  if p_confirmed is distinct from true or p_archive is null
+    or (p_archive and p_expected_archived_at is not null)
+    or (not p_archive and (p_expected_archived_at is null or not pg_catalog.isfinite(p_expected_archived_at))) then
+    raise invalid_parameter_value using message='Confirm the exact reviewed archive state';
+  end if;
+
+  perform 1 from public.company_memberships m
+    join public.companies c on c.id=m.company_id
+    join public.profiles p on p.id=m.user_id
+    join public.company_enabled_modules cfg on cfg.company_id=c.id and cfg.module_key='campaigns'
+    where m.company_id=p_company and m.user_id=p_actor
+      and m.role in ('owner','admin') and m.status='active'
+      and c.status='active' and nullif(pg_catalog.btrim(c.slug),'') is not null and c.slug<>'el-lithy-group'
+      and p.active is true and p.account_status='active' and cfg.enabled is true
+    for share of c,m,p,cfg;
+  if not found then
+    raise insufficient_privilege using message='Company campaign unavailable';
+  end if;
+
+  -- Pin the table's writer shape while checking hooks. This lock is
+  -- compatible with concurrent row writers but not trigger/rule changes.
+  lock table public.ad_campaigns in row exclusive mode;
+  -- Until independently reviewed, refuse nonstandard UPDATE behavior that
+  -- might rewrite campaign metadata or linked rows after changing the marker.
+  if exists(select 1 from pg_catalog.pg_trigger t
+    where t.tgrelid='public.ad_campaigns'::regclass and not t.tgisinternal
+      and t.tgenabled<>'D' and (t.tgtype::integer & 16)<>0)
+    or exists(select 1 from pg_catalog.pg_rewrite r
+      where r.ev_class='public.ad_campaigns'::regclass and r.ev_type<>'1' and r.ev_enabled<>'D') then
+    raise exception using errcode='PT409',message='Campaign archive schema requires review';
+  end if;
+
+  select pg_catalog.to_jsonb(c),c.archived_at into previous_row,previous_archive
+    from public.ad_campaigns c
+    where c.company_id=p_company and c.id=p_campaign and c.status='closed' for update;
+  if not found or previous_archive is distinct from p_expected_archived_at then
+    raise exception using errcode='PT409',message='Review the current closed campaign before changing its archive';
+  end if;
+  desired_archive := case when p_archive then pg_catalog.clock_timestamp() else null end;
+
+  update public.ad_campaigns c set archived_at=desired_archive
+    where c.company_id=p_company and c.id=p_campaign and c.status='closed'
+      and c.archived_at is not distinct from previous_archive
+    returning pg_catalog.to_jsonb(c),c.archived_at into saved_row,saved_archive;
+  if not found or saved_archive is distinct from desired_archive
+    or (saved_row-'archived_at') is distinct from (previous_row-'archived_at') then
+    raise check_violation using message='Campaign archive change could not be confirmed';
+  end if;
+  return pg_catalog.jsonb_build_object('company_id',p_company,'campaign_id',p_campaign,
+    'status','closed','archived_at',saved_archive);
+end;
+$campaign_archive$;
+
+revoke all on function private.set_reviewed_company_campaign_archive(uuid,uuid,uuid,timestamptz,boolean,boolean)
+  from public,anon,authenticated,service_role;
+commit;

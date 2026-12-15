@@ -1,0 +1,71 @@
+-- Staged only. Apply the private publication/directory draft first.
+begin;
+alter table private.company_public_pages add column revision uuid not null default pg_catalog.gen_random_uuid();
+create table private.company_publication_events (
+  company_id uuid not null references public.companies(id),
+  revision uuid not null,
+  actor_id uuid not null references public.profiles(id),
+  action text not null check(action in ('save','publish','hide')),
+  recorded_at timestamptz not null default pg_catalog.clock_timestamp(),
+  primary key(company_id,revision)
+);
+alter table private.company_publication_events enable row level security;
+revoke all on private.company_publication_events from public,anon,authenticated,service_role;
+
+create function public.edit_company_public_page(
+  p_actor uuid,p_company uuid,p_action text,p_revision uuid,p_name text,p_summary text)
+returns jsonb language plpgsql security definer set search_path='' set row_security=off
+as $fn$
+declare
+  page private.company_public_pages%rowtype;
+  edited_slug text;
+  new_name text := pg_catalog.btrim(p_name);
+  new_summary text := pg_catalog.btrim(p_summary);
+begin
+  -- Same transaction as the write; the company lock also serializes the first save.
+  select c.slug into edited_slug from public.companies c
+    join public.company_memberships m on m.company_id=c.id
+    join public.profiles p on p.id=m.user_id
+    where c.id=p_company and c.status='active' and m.user_id=p_actor and m.status='active'
+      and m.role in ('owner','admin') and p.active is true and p.account_status='active'
+    for no key update of c for share of m,p;
+  if not found then raise exception using errcode='42501',message='Public page unavailable'; end if;
+  if p_action is null or p_action not in ('get','save','publish','hide')
+    or (p_action='get' and p_revision is not null)
+    or (p_action<>'save' and (p_name is not null or p_summary is not null)) then
+    raise invalid_parameter_value;
+  end if;
+  select * into page from private.company_public_pages where company_id=p_company;
+  if p_action='get' then
+    return pg_catalog.jsonb_build_object('company_id',p_company,'slug',edited_slug,'revision',page.revision,
+      'name',page.name,'summary',page.summary,'published',coalesce(page.published,false));
+  end if;
+  if page.revision is distinct from p_revision then
+    raise exception using errcode='PT409',message='Page changed; reload before editing';
+  end if;
+  if p_action='save' then
+    if new_name is null or pg_catalog.char_length(new_name) not between 1 and 120
+      or new_summary is null or pg_catalog.char_length(new_summary)>1600 then raise invalid_parameter_value; end if;
+    if page.published then
+      raise exception using errcode='PT409',message='Hide the page before editing it';
+    end if;
+    insert into private.company_public_pages as prior(company_id,name,summary,published)
+      values(p_company,new_name,new_summary,false)
+      on conflict(company_id) do update set name=excluded.name,summary=excluded.summary,revision=excluded.revision
+      returning prior.* into page;
+  else
+    if page.revision is null or page.published=(p_action='publish') then
+      raise exception using errcode='PT409',message='Save a hidden draft before publishing or reload';
+    end if;
+    update private.company_public_pages set published=(p_action='publish'),revision=pg_catalog.gen_random_uuid()
+      where company_id=p_company returning * into page;
+  end if;
+  insert into private.company_publication_events(company_id,revision,actor_id,action)
+    values(p_company,page.revision,p_actor,p_action);
+  return pg_catalog.jsonb_build_object('company_id',p_company,'slug',edited_slug,'revision',page.revision,
+    'name',page.name,'summary',page.summary,'published',page.published);
+end;
+$fn$;
+revoke all on function public.edit_company_public_page(uuid,uuid,text,uuid,text,text) from public,anon,authenticated,service_role;
+grant execute on function public.edit_company_public_page(uuid,uuid,text,uuid,text,text) to service_role;
+commit;

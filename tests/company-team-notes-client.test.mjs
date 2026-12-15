@@ -7,15 +7,15 @@ const company="11111111-1111-4111-8111-111111111111",person="22222222-2222-4222-
 const note={company_id:company,id:"fixture",title:null,body:"Shared note",updated_at:"2026-12-11T05:00:00+00:00",employee_name:"Staff"};
 function fixture() {
   const state={userId:person,company:{active:{id:company}},gate:{companyId:company,role:"admin",allowed:true,decision:"open_dashboard"}};
-  const result={data:[note]},log=[];
-  const args={contextProvider:{enabled:true,getSnapshot:()=>state},supabase:{from(table){
+  const result={data:[note]},log=[],session={user:{id:person},access_token:"fixture"};
+  const args={contextProvider:{enabled:true,getSnapshot:()=>state},supabase:{auth:{getSession:async()=>({data:{session}})},from(table){
     log.push(table);
     const q={};
     for (const f of ["select","eq","order"]) q[f]=(...p)=>(log.push([f,...p]),q);
     q.limit=async n=>(log.push(["limit",n]),result);
     return q;
   }}};
-  return {state,result,log,args};
+  return {state,result,log,args,session};
 }
 test("company notes use only the scoped read-only projection, latest 20",async()=>{
   const {args,log}=fixture();
@@ -46,4 +46,14 @@ test("home uses escaped company notes only, with no legacy notebook data calls",
   assert.match(fn,/esc\(note\.body\)/);
   assert.doesNotMatch(fn,/db\.from|employee_note_replies|data-reply|setupRealtime/);
   assert.match(html,/loadOwnerCompanyTeamNotes\(\{\s*provider, current:canRender/);
+});
+
+test("manager notes discard an in-flight response on session change",async()=>{
+  const {args,session}=fixture(),from=args.supabase.from;
+  args.supabase.from=table=>{
+    const q=from(table);const limit=q.limit;
+    q.limit=async n=>{const result=await limit(n);session.access_token="replacement";return result;};
+    return q;
+  };
+  assert.equal(await loadCompanyTeamNotes(args),null);
 });
