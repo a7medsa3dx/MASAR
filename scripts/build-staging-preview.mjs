@@ -170,7 +170,7 @@ export async function buildStagingPreview({outDir,sourceDir=ROOT,employeeTaskCom
   if(!modules.includes("legacy-company-context-bootstrap.mjs")||entries.some(v=>v.isSymbolicLink()||v.isDirectory()||!modules.includes(v.name))){
     throw new Error("Unexpected staging runtime module directory");
   }
-  const runtime=await Promise.all(modules.map(async name=>{
+  const runtime=await Promise.all(modules.filter(name=>name!=="clean-workspace-entry.mjs").map(async name=>{
     const module=await readFile(join(source,"platform",name),"utf8");
     verifyRuntime(module,checks,"platform/"+name);
     return [name,module];
