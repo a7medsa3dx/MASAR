@@ -3,3 +3,6 @@
 
 /personal/confirm /personal.html 200
 /personal/confirm/ /personal.html 200
+
+/personal /personal.html 200
+/personal/ /personal.html 200
