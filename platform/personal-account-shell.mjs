@@ -9,7 +9,7 @@ import {resolvePersonalAreaRoute} from "./personal-area-route.mjs";
 import {loadVerifiedPersonalIdentity,provisionVerifiedPersonalIdentity} from "./personal-identity-client.mjs";
 
 export function mountPersonalAccountShell({
-  root,windowRef=globalThis.window,supabase,enabled=false,link={},mountProfile,mountWorkspaceList,mountCompanyCreate,mountPublicPageEditor,mountInterestInbox,mountInterestSend,mountSaleTypes,mountCommissionSummary,mountTargetReview,mountReportsSetting,showWorkspaceModules=false,showInvitation=true,showReturnLink=true,
+  root,windowRef=globalThis.window,supabase,enabled=false,link={},mountProfile,mountWorkspaces,mountWorkspaceList,mountCompanyCreate,mountPublicPageEditor,mountInterestInbox,mountInterestSend,mountSaleTypes,mountCommissionSummary,mountTargetReview,mountReportsSetting,showWorkspaceModules=false,showInvitation=true,showReturnLink=true,
 }={}){
   if(enabled!==true||!root||!supabase?.auth)return null;
   const doc=root.ownerDocument;
@@ -45,21 +45,21 @@ export function mountPersonalAccountShell({
   invitation.append(inviteButton,inviteFeedback);
   const keep=el("a",text("ارجع إلى TeamHub","Back to TeamHub"));keep.href="/";
   authForm.append(submit,change);recover.append(recoverSubmit);
-  const workspaceList=mountWorkspaceList?el("section"):null;
+  const workspaceList=mountWorkspaceList||mountWorkspaces?el("section"):null;
   const companyCreate=mountCompanyCreate?el("section"):null;
   const interestSend=mountInterestSend?el("section"):null;
   root.replaceChildren(heading,feedback,authForm,recover,...(interestSend?[interestSend]:[]),profile,...(showInvitation?[invitation]:[]),
     ...[workspaceList,companyCreate].filter(Boolean),signOut,...(showReturnLink?[keep]:[]));
 
   let state="loading",mode="sign_in",closed=false,busy=false,revision=0,userId=null,mounted;
-  let authReady=false,subscription,workspaceMounted,creationMounted,interestMounted;
+  let authReady=false,subscription,workspaceMounted,creationMounted,interestMounted,workspaceSelected=false;
 
   function announce(ar,en){feedback.textContent=text(ar,en);}
   function render(){
     const signed=state==="verified";
     authForm.hidden=state!=="signed_out";
     recover.hidden=state!=="username_unavailable";
-    profile.hidden=!signed||!mountProfile;invitation.hidden=!signed||!showInvitation;
+    profile.hidden=!signed||!mountProfile||workspaceSelected;invitation.hidden=!signed||!showInvitation||workspaceSelected;
     if(interestSend)interestSend.hidden=!signed;
     if(workspaceList)workspaceList.hidden=!signed;
     if(companyCreate)companyCreate.hidden=!signed;
@@ -84,7 +84,7 @@ export function mountPersonalAccountShell({
   }
   function invalidate(){
     ++revision;interestMounted?.destroy();interestMounted=null;creationMounted?.destroy();creationMounted=null;
-    workspaceMounted?.destroy();workspaceMounted=null;clearProfile();state="loading";
+    workspaceMounted?.destroy();workspaceMounted=null;workspaceSelected=false;clearProfile();state="loading";
   }
   async function verify({expected,username}={}){
     invalidate();
@@ -126,7 +126,7 @@ export function mountPersonalAccountShell({
           return isVerified()&&!result.error&&session?.user?.id===route.userId&&session.user.is_anonymous!==true&&
             typeof session.access_token==="string"?session.access_token:null;
         }});
-      workspaceMounted=mountWorkspaceList?.({root:workspaceList,windowRef,supabase,userId:route.userId,locale,isCurrent:isVerified,showModules:showWorkspaceModules,mountPublicPageEditor,mountInterestInbox,mountSaleTypes,mountCommissionSummary,mountTargetReview,mountReportsSetting});
+      workspaceMounted=mountWorkspaces?mountWorkspaces({root:workspaceList,supabase,userId:route.userId,isCurrent:isVerified,onSelect:selected=>{if(isVerified()){workspaceSelected=selected;render();}}}):mountWorkspaceList?.({root:workspaceList,windowRef,supabase,userId:route.userId,locale,isCurrent:isVerified,showModules:showWorkspaceModules,mountPublicPageEditor,mountInterestInbox,mountSaleTypes,mountCommissionSummary,mountTargetReview,mountReportsSetting});
       creationMounted=mountCompanyCreate?.({root:companyCreate,supabase,userId:route.userId,locale,isCurrent:isVerified,
         onCreated:()=>void workspaceMounted?.refresh()});
     }catch{
