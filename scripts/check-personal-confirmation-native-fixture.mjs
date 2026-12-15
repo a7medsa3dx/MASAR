@@ -43,13 +43,24 @@ async function captureLocalConfirmation(){
   }};
 }
 
-export async function checkPersonalConfirmationNative(options,sdkPath,postgrestBinary){
+export async function checkPersonalConfirmationNative(options,sdkPath,postgrestBinary,verifiedScenario=null){
   const mail=await captureLocalConfirmation();
   try{
     const appOrigin="http://127.0.0.1:"+await options.loopbackPort();
     const callback=appOrigin+"/personal/confirm";
     await withDisposableGoTrue({...options,mail:{port:mail.port,appOrigin}},async({authOrigin,request,database})=>{
       const {createClient}=await import(pathToFileURL(await realpath(sdkPath)));
+      if(options.browserScenario){
+        await options.connected(database,db=>options.browserScenario({db,database,createClient,authOrigin,appOrigin,request,recipient,
+          getConfirmationLink:()=>{
+            assert.equal(mail.messages.length,1);
+            const html=mail.messages[0].replace(/=\r\n/g,"").replace(/=3D/g,"=").replace(/&amp;/g,"&");
+            const href=html.match(/href="([^"]+\/verify\?[^"]+)"/)?.[1];
+            assert.ok(href,"No verification link was captured");
+            return new URL(href);
+          }}));
+        return;
+      }
       const storage=new Map();
       const supabase=createPersonalAccountClient((url,key,config)=>createClient(url,key,{
         ...config,auth:{...config.auth,autoRefreshToken:false,storage:{
@@ -92,6 +103,10 @@ export async function checkPersonalConfirmationNative(options,sdkPath,postgrestB
       assert.equal(identity.status,200);
       const user=await identity.json();
       assert.equal(user.id,userId);assert.equal(user.email,recipient);assert.ok(user.email_confirmed_at);
+      if(verifiedScenario){
+        await options.connected(database,db=>verifiedScenario({db,database,session,createClient,authOrigin,appOrigin,request}));
+        return;
+      }
       // Create synthetic owners in the local Auth instance without sending any SMTP mail.
       const fixtureOwner=async suffix=>{
         const base64=value=>Buffer.from(JSON.stringify(value)).toString("base64url");

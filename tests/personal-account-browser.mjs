@@ -6,6 +6,8 @@ import {join,resolve} from "node:path";
 import {pathToFileURL} from "node:url";
 import {buildStagingPreview} from "../scripts/build-staging-preview.mjs";
 
+import {buildCleanWorkspacePreview} from "../scripts/build-clean-workspace-preview.mjs";
+
 const {chromium}=await import(pathToFileURL(resolve(process.env.TEAMHUB_PLAYWRIGHT_MODULE??"node_modules/playwright-core/index.mjs")).href);
 const artifacts=await mkdtemp(join(tmpdir(),"teamhub-personal-test-"));
 const appOrigin="http://127.0.0.1:19301",backendOrigin="http://127.0.0.1:19302";
@@ -42,6 +44,12 @@ export function createClient(url,key,{auth}){
       session={user,access_token:"fixture-same-user"};
       sessionStorage.setItem("fixture-session",JSON.stringify(session));
       subscribed("SIGNED_IN",session);
+      return {data:{session}};
+    },
+    async signInWithPassword({email,password}){
+      if(!provisioned||email!=="fixture@example.invalid"||password!=="Fixture-password1")return {error:new Error("Invalid fixture login")};
+      session={user,access_token:"fixture-same-user"};
+      sessionStorage.setItem("fixture-session",JSON.stringify(session));
       return {data:{session}};
     },
     async signOut(){sessionStorage.removeItem("fixture-session");session=null;subscribed("SIGNED_OUT",null);return {};},
@@ -306,6 +314,7 @@ try{
     publicCompanyDirectoryEnabled:true,personalCompanyInterestSendEnabled:true,...settings});
   await buildStagingPreview({outDir:withCvSend,personalSignupEnabled:true,personalWorkspaceListEnabled:true,
     publicCompanyDirectoryEnabled:true,personalCompanyInterestSendEnabled:true,personalCompanyInterestCvEnabled:true,...settings});
+  const clean=await buildCleanWorkspacePreview({outDir:join(artifacts,"clean"),...settings});
   browser=await chromium.launch({executablePath:process.env.TEAMHUB_CHROMIUM??"/usr/bin/chromium",
     args:["--no-sandbox","--disable-background-networking"]});
   const context=await browser.newContext({serviceWorkers:"block"});
@@ -324,6 +333,11 @@ try{
         {headers,json:{page:{slug,name:slug==="north"?"North Public Fixture":"South Public Fixture",summary:"Fixture"}}});
     }
     if(url.origin!==appOrigin)return route.abort();
+    if(artifact===clean&&!url.pathname.startsWith("/platform/")){
+      const supported=["/","/personal","/personal/confirm"].includes(url.pathname);
+      return route.fulfill({status:supported?200:404,contentType:"text/html",
+        body:await readFile(join(clean,supported?"index.html":"404.html"),"utf8")});
+    }
     if(url.pathname==="/companies.html")return route.fulfill({contentType:"text/html",
       body:await readFile(join(artifact,"companies.html"),"utf8")});
     if(/^\/personal(?:\/confirm)?$/.test(url.pathname)){
@@ -915,6 +929,41 @@ try{
   assert.equal(await page.getByRole("heading",{name:"شركاتي",exact:true}).count(),0);
   assert.equal(await page.getByRole("heading",{name:"إنشاء شركة",exact:true}).count(),0);
   assert.equal(await page.getByText("Fixture company 3",{exact:true}).count(),0);
+  artifact=clean;
+  const fresh=await context.newPage();
+  fresh.setDefaultTimeout(5000);
+  await fresh.goto(appOrigin+"/");
+  await fresh.getByRole("button",{name:"سجّل دخول",exact:true}).waitFor();
+  await fresh.getByRole("button",{name:"أنشئ حساب شخصي",exact:true}).click();
+  await fresh.getByLabel("اسم المستخدم",{exact:true}).fill("Fixture");
+  await fresh.getByLabel("البريد الإلكتروني",{exact:true}).fill("fixture@example.invalid");
+  await fresh.getByLabel("كلمة المرور",{exact:true}).fill("Fixture-password1");
+  await fresh.getByRole("button",{name:"أنشئ حساب",exact:true}).click();
+  await fresh.getByText("افتح رسالة تأكيد البريد",{exact:false}).waitFor();
+  assert.equal(await fresh.getByRole("heading",{name:"السيرة المهنية"}).count(),0);
+  assert.deepEqual(await fresh.evaluate(()=>window.fixtureCalls),[["signup",{
+    data:{teamhub_personal_signup:true,username:"fixture"},emailRedirectTo:appOrigin+"/personal/confirm",
+  }]]);
+
+  await fresh.goto(appOrigin+"/personal/confirm?code=fixture-code");
+  await fresh.getByLabel("اختار اسم مستخدم تاني",{exact:true}).fill("Fixture-Chosen");
+  await fresh.getByRole("button",{name:"احفظ الاسم",exact:true}).click();
+  await fresh.getByText("لسه مش عضو في أي شركة نشطة.",{exact:true}).waitFor();
+  assert.equal(await fresh.getByRole("heading",{name:"السيرة المهنية"}).count(),0);
+  assert.equal(await fresh.getByRole("heading",{name:"دعوة شركة"}).count(),0);
+  await fresh.getByLabel("اسم الشركة الجديدة",{exact:true}).fill("New Fixture Workspace");
+  await fresh.getByLabel("معرّف الشركة بالإنجليزي",{exact:true}).fill("new-fixture");
+  await fresh.getByRole("button",{name:"أنشئ الشركة",exact:true}).click();
+  await fresh.getByText("New Fixture Workspace",{exact:true}).waitFor();
+  assert.equal(await fresh.evaluate(()=>window.fixtureCalls.some(([name])=>name==="personal-cv"||name==="company-invitations")),false);
+  await fresh.getByRole("button",{name:"تسجيل الخروج",exact:true}).click();
+  await fresh.getByRole("button",{name:"سجّل دخول",exact:true}).waitFor();
+  await fresh.getByLabel("البريد الإلكتروني",{exact:true}).fill("fixture@example.invalid");
+  await fresh.getByLabel("كلمة المرور",{exact:true}).fill("Fixture-password1");
+  await fresh.getByRole("button",{name:"سجّل دخول",exact:true}).click();
+  await fresh.getByText("New Fixture Workspace",{exact:true}).waitFor();
+  assert.equal((await fresh.goto(appOrigin+"/companies.html")).status(),404);
+  console.log("Clean-only artifact: startup, signup, confirmation, isolated workspace creation, no CV/invite calls or legacy route.");
   assert.ok(requests>0);
   console.log("Personal signup, confirmation, username recovery, CV persistence and photo replacement, same-session invitation, opt-in read-only workspace list, explicit workspace creation, read-only company modules, commission settings and opt-in commission policy review, owner sale type settings, explicit public publication, owner-only interest inbox, confirmed interest send, and explicit CV re-consent passed in isolated Chromium.");
 }finally{
