@@ -126,7 +126,7 @@ export async function buildStagingPreview({outDir,sourceDir=ROOT,employeeTaskCom
     const policyAnchor=/connect-src (?:'none'|https:\/\/[a-z0-9-]+\.supabase\.co)(?=;)/g;
     unique(personalSource,configAnchor,"personal preview configuration");
     unique(personalSource,policyAnchor,"personal preview connection policy");
-    const personalConfig={enabled:true,appOrigin,backendOrigin,publishableKey,workspaceListEnabled:personalWorkspaceListEnabled===true,
+    const personalConfig={enabled:true,appOrigin,backendOrigin,publishableKey,...(workspaces===true?{workspaces:true}:{workspaceListEnabled:personalWorkspaceListEnabled===true}),
       workspaceCommissionReviewEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceCommissionSummaryEnabled===true&&personalWorkspaceCommissionReviewEnabled===true,
       workspaceReportsSettingEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceReportsSettingEnabled===true,
       workspaceTargetSaveEnabled:personalWorkspaceListEnabled===true&&personalWorkspaceTargetReviewEnabled===true&&personalWorkspaceTargetSaveEnabled===true,
@@ -212,7 +212,8 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
       personalWorkspaceTargetReviewEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_TARGET_REVIEW_ENABLED==="true",
       personalWorkspaceCommissionSummaryEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_COMMISSION_SUMMARY_ENABLED==="true",
       personalWorkspaceSaleTypesEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_SALE_TYPES_ENABLED==="true",
-      personalWorkspaceListEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_LIST_ENABLED==="true"||process.env.TEAMHUB_WORKSPACE_CUSTOMIZATION==="true",
+      workspaces:process.env.TEAMHUB_WORKSPACE_CUSTOMIZATION==="true"&&process.env.TEAMHUB_PERSONAL_WORKSPACE_LIST_ENABLED!=="true",
+      personalWorkspaceListEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_LIST_ENABLED==="true",
       personalCompanyCreateEnabled:process.env.TEAMHUB_PERSONAL_COMPANY_CREATE_ENABLED==="true",
       personalWorkspaceModulesEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_MODULES_ENABLED==="true",
       publicCompanyDirectoryEnabled:process.env.TEAMHUB_PUBLIC_COMPANY_DIRECTORY_ENABLED==="true",
