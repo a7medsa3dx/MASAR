@@ -86,7 +86,7 @@ export function rewriteStagingEntry(source,rawConfig){
   return {html,config};
 }
 
-export async function buildStagingPreview({outDir,sourceDir=ROOT,employeeTaskCompletionEnabled=false,managerSaleReviewEnabled=false,managerSaleApprovalEnabled=false,personalSignupEnabled=false,personalWorkspaceListEnabled=false,personalWorkspaceSaleTypesEnabled=false,personalWorkspaceCommissionSummaryEnabled=false,personalWorkspaceCommissionReviewEnabled=false,personalWorkspaceTargetReviewEnabled=false,personalWorkspaceEmployeeTargetReviewEnabled=false,personalWorkspaceTargetSaveEnabled=false,personalWorkspaceReportsSettingEnabled=false,personalCompanyCreateEnabled=false,personalWorkspaceModulesEnabled=false,publicCompanyDirectoryEnabled=false,personalWorkspacePublicEditorEnabled=false,personalWorkspaceInterestInboxEnabled=false,personalWorkspaceInterestSharedCvEnabled=false,personalCompanyInterestSendEnabled=false,personalCompanyInterestCvEnabled=false,...config}={}){
+export async function buildStagingPreview({outDir,sourceDir=ROOT,employeeTaskCompletionEnabled=false,managerSaleReviewEnabled=false,managerSaleApprovalEnabled=false,personalSignupEnabled=false,workspaces=false,personalWorkspaceListEnabled=workspaces,personalWorkspaceSaleTypesEnabled=false,personalWorkspaceCommissionSummaryEnabled=false,personalWorkspaceCommissionReviewEnabled=false,personalWorkspaceTargetReviewEnabled=false,personalWorkspaceEmployeeTargetReviewEnabled=false,personalWorkspaceTargetSaveEnabled=false,personalWorkspaceReportsSettingEnabled=false,personalCompanyCreateEnabled=false,personalWorkspaceModulesEnabled=false,publicCompanyDirectoryEnabled=false,personalWorkspacePublicEditorEnabled=false,personalWorkspaceInterestInboxEnabled=false,personalWorkspaceInterestSharedCvEnabled=false,personalCompanyInterestSendEnabled=false,personalCompanyInterestCvEnabled=false,...config}={}){
   if(typeof outDir!=="string"||!outDir)throw new Error("An explicit new output directory is required");
   const source=await realpath(sourceDir);
   const target=resolve(outDir);
@@ -212,7 +212,7 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
       personalWorkspaceTargetReviewEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_TARGET_REVIEW_ENABLED==="true",
       personalWorkspaceCommissionSummaryEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_COMMISSION_SUMMARY_ENABLED==="true",
       personalWorkspaceSaleTypesEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_SALE_TYPES_ENABLED==="true",
-      personalWorkspaceListEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_LIST_ENABLED==="true",
+      personalWorkspaceListEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_LIST_ENABLED==="true"||process.env.TEAMHUB_WORKSPACE_CUSTOMIZATION==="true",
       personalCompanyCreateEnabled:process.env.TEAMHUB_PERSONAL_COMPANY_CREATE_ENABLED==="true",
       personalWorkspaceModulesEnabled:process.env.TEAMHUB_PERSONAL_WORKSPACE_MODULES_ENABLED==="true",
       publicCompanyDirectoryEnabled:process.env.TEAMHUB_PUBLIC_COMPANY_DIRECTORY_ENABLED==="true",
