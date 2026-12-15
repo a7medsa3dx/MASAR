@@ -19,9 +19,16 @@ export async function buildCleanWorkspacePreview({outDir,...raw}={}){
   if(parent===root||parent.startsWith(root+"/"))throw new Error("Build outside the source checkout.");
   const dest=join(parent,basename(target));
   let html=await readFile(join(root,"personal.html"),"utf8");
-  html=replaceExactly(html,"connect-src 'none'","connect-src "+config.backendOrigin);
+  // Accept the disabled template or the canonical Clean production template only.
+  const policy=/connect-src (?:'none'|https:\/\/fjtglmttcltvtwykdxea\.supabase\.co)(?=;)/g;
+  const policies=[...html.matchAll(policy)];
+  if(policies.length!==1)throw new Error("Clean workspace template connection policy changed.");
+  html=replaceExactly(html,policies[0][0],"connect-src "+config.backendOrigin);
   html=replaceExactly(html,'<a href="/">ارجع إلى TeamHub</a>','<p>المعاينة دي للتسجيل وإنشاء شركة فقط.</p>');
-  html=replaceExactly(html,'<script id="personal-account-config" type="application/json">null</script>',
+  const configTag=/<script id="personal-account-config" type="application\/json">(?:null|\{[^\r\n]*\})<\/script>/g;
+  const tags=[...html.matchAll(configTag)];
+  if(tags.length!==1)throw new Error("Clean workspace template configuration changed.");
+  html=replaceExactly(html,tags[0][0],
     '<script id="personal-account-config" type="application/json">'+JSON.stringify(config)+'</script>');
   html=replaceExactly(html,"/platform/personal-account-entry.mjs","/platform/clean-workspace-entry.mjs");
   // The old app, worker, manifest, CV, and invitation routes are not part of this artifact.
