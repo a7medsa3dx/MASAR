@@ -3431,6 +3431,13 @@ html[data-el-theme="dark"] #employeeNotebookCard .el-nb-daily-status.is-active{b
       معاينة لوحة الموظف
     </button>
 
+    <button id="cancelSelectedEmployeeAccess" type="button" disabled style="grid-column:1/-1">
+      إلغاء الدخول نهائيًا
+    </button>
+    <p id="cancelSelectedEmployeeAccessStatus" role="status" style="grid-column:1/-1;margin:0">
+      اختَر موظفًا للتحقق من حالة الدخول.
+    </p>
+
   </div>
 
 </div>
@@ -6359,17 +6366,13 @@ async function loadEmployeeList() {
 
   let selectedEmployee = null;
   let cancellationState = null, requestVersion = 0, cancelBusy = false, passwordBusy = false;
-  let cancelButton = $("cancelSelectedEmployeeAccess");
-  if (!cancelButton) {
-    cancelButton = document.createElement("button");
-    cancelButton.id = "cancelSelectedEmployeeAccess";
-    cancelButton.type = "button";
-    passwordButton.insertAdjacentElement("afterend", cancelButton);
-  }
+  const cancelButton = $("cancelSelectedEmployeeAccess");
+  const cancelStatus = $("cancelSelectedEmployeeAccessStatus");
   const trCancel = (ar, en) => document.documentElement.lang === "en" ? en : ar;
   cancelButton.textContent = trCancel("إلغاء الدخول نهائيًا", "Permanently cancel access");
-  cancelButton.hidden = true;
+  cancelButton.disabled = true;
   cancelButton.onclick = null;
+  cancelStatus.textContent = trCancel("اختَر موظفًا للتحقق من حالة الدخول.", "Choose an employee to check access status.");
   const isLegacyEmployeePage = async () => {
     const provider = window.teamHubCompanyContextProviderReady
       ? await window.teamHubCompanyContextProviderReady : window.teamHubCompanyContextProvider;
@@ -6379,8 +6382,19 @@ async function loadEmployeeList() {
     select.onchange === updateSelection && select.value === id && requestVersion === version;
   const paintCancellation = () => {
     const canceled = cancellationState === "canceled";
-    cancelButton.hidden = cancellationState !== "ready";
-    cancelButton.disabled = cancelButton.hidden || cancelBusy || passwordBusy;
+    cancelButton.disabled = cancellationState !== "ready" || cancelBusy || passwordBusy;
+    cancelButton.textContent = canceled
+      ? trCancel("الدخول ملغى نهائيًا", "Access permanently canceled")
+      : trCancel("إلغاء الدخول نهائيًا", "Permanently cancel access");
+    cancelStatus.textContent = canceled
+      ? trCancel("سجلات الموظف محفوظة.", "Work records retained.")
+      : cancellationState === "unavailable"
+        ? trCancel("تعذّر التحقق من حالة الإلغاء. حدّث الصفحة وحاول تاني.", "Could not verify cancellation status. Reload and try again.")
+        : !selectedEmployee
+          ? trCancel("اختَر موظفًا للتحقق من حالة الدخول.", "Choose an employee to check access status.")
+          : cancellationState === "ready"
+            ? ""
+            : trCancel("جارٍ التحقق من حالة الدخول…", "Checking access status…");
     passwordButton.disabled = !selectedEmployee || canceled || cancelBusy || passwordBusy;
     const activeInput = $("empEditActive");
     if (activeInput) {
@@ -6456,14 +6470,21 @@ async function loadEmployeeList() {
       paintCancellation();
       const id = selectedEmployee.id;
       try {
-        if (!(await isLegacyEmployeePage()) || !stillSelected(id, version)) return;
-        const { data, error } = await db.rpc("get_legacy_employee_access_cancellation", { p_employee_id: id });
-        if (error || !stillSelected(id, version)) return;
-        const row = Array.isArray(data) && data.length === 1 ? data[0] : null;
-        if (!row || !Object.prototype.hasOwnProperty.call(row, "canceled_at")) return;
-        cancellationState = row.canceled_at ? "canceled" : "ready";
+        const legacyPage = await isLegacyEmployeePage();
+        if (!stillSelected(id, version)) return;
+        if (!legacyPage) { cancellationState = "unavailable"; paintCancellation(); return; }
+        const { data, error } = await db.from("profiles")
+          .select("access_canceled_at").eq("id", id).eq("role", "employee").maybeSingle();
+        if (!stillSelected(id, version)) return;
+        if (error || !data || !Object.prototype.hasOwnProperty.call(data, "access_canceled_at")) {
+          throw error || new Error("Missing employee cancellation status");
+        }
+        cancellationState = data.access_canceled_at ? "canceled" : "ready";
         paintCancellation();
       } catch (error) {
+        if (!stillSelected(id, version)) return;
+        cancellationState = "unavailable";
+        paintCancellation();
         console.warn("Employee cancellation status unavailable", error);
       }
     };
