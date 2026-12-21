@@ -1,5 +1,5 @@
 
-const CACHE_NAME = "teamhub-v18";
+const CACHE_NAME = "teamhub-v19";
 
 const FILES_TO_CACHE = [
   "/",
@@ -10,7 +10,7 @@ const FILES_TO_CACHE = [
   "/teamhub-icon-512.png",
   "/apple-touch-icon.png",
   "/favicon.ico",
-  "/manifest.json?v=6",
+  "/manifest.json?v=7",
   "/teamhub-icon-192.png?v=4",
   "/teamhub-icon-512.png?v=4",
   "/teamhub-icon-maskable-192.png?v=4",
