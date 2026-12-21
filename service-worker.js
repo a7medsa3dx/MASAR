@@ -1,5 +1,5 @@
 
-const CACHE_NAME = "teamhub-v14";
+const CACHE_NAME = "teamhub-v15";
 
 const FILES_TO_CACHE = [
   "/",
@@ -9,7 +9,17 @@ const FILES_TO_CACHE = [
   "/teamhub-icon-192.png",
   "/teamhub-icon-512.png",
   "/apple-touch-icon.png",
-  "/favicon.ico"
+  "/favicon.ico",
+  "/manifest.json?v=4",
+  "/teamhub-icon-192.png?v=4",
+  "/teamhub-icon-512.png?v=4",
+  "/teamhub-icon-maskable-192.png?v=4",
+  "/teamhub-icon-maskable-512.png?v=4",
+  "/apple-touch-icon.png?v=4",
+  "/favicon.ico?v=4",
+  "/favicon-16.png?v=4",
+  "/favicon-32.png?v=4",
+  "/favicon-48.png?v=4"
 ];
 
 self.addEventListener("install", (event) => {
@@ -88,8 +98,8 @@ self.addEventListener("push", (event) => {
   const title = payload.title || "TEAMHUB";
   const options = {
     body: payload.body || "لديك رسالة أو تنبيه جديد.",
-    icon: "/teamhub-icon-192.png",
-    badge: "/favicon-48.png",
+    icon: "/teamhub-icon-192.png?v=4",
+    badge: "/favicon-48.png?v=4",
     tag: payload.tag || "teamhub-message",
     renotify: true,
     requireInteraction: payload.kind === "task",

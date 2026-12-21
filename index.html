@@ -18,9 +18,9 @@
   <meta property="og:site_name" content="TEAMHUB">
   <meta property="og:title" content="TEAMHUB | Your Work. One Place.">
   <meta property="og:description" content="TEAMHUB - Your Work. One Place.">
-  <meta property="og:image" content="/teamhub-og.png">
+  <meta property="og:image" content="/teamhub-og.png?v=4">
   <meta name="twitter:card" content="summary_large_image">
-  <meta name="twitter:image" content="/teamhub-og.png">
+  <meta name="twitter:image" content="/teamhub-og.png?v=4">
   <script>
     if (location.pathname === "/platform-registry") document.documentElement.dataset.platformRegistryRoute = "";
     (function(){try{var t=localStorage.getItem("el_lithy_theme_last");if(t==="dark"||t==="light")document.documentElement.dataset.elTheme=t;else if(t==="system")document.documentElement.dataset.elTheme=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";var l=localStorage.getItem("el_lithy_locale_last")||localStorage.getItem("el_lithy_locale_guest")||localStorage.getItem("el_lithy_locale");if(l==="en"||l==="ar"){document.documentElement.lang=l;document.documentElement.dir=l==="en"?"ltr":"rtl";}}catch(_){}})();
@@ -28,11 +28,11 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@700;800;900;1000&display=swap" rel="stylesheet">
-  <link rel="manifest" href="/manifest.json">
-  <link rel="icon" href="/favicon.ico?v=3" sizes="any">
-  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=3">
-  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png?v=3">
-  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=3">
+  <link rel="manifest" href="/manifest.json?v=4">
+  <link rel="icon" href="/favicon.ico?v=4" sizes="any">
+  <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png?v=4">
+  <link rel="icon" type="image/png" sizes="16x16" href="/favicon-16.png?v=4">
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png?v=4">
   <title>TEAMHUB | Your Work. One Place.</title>
   <style>
     * { box-sizing: border-box; }
@@ -1745,8 +1745,8 @@
 }
 .profile-brand-mark {
   display:grid; place-items:center; width:43px; height:43px; margin-right:auto;
-  border:1px solid #dce9ee; border-radius:13px; color:#176477;
-  background:rgba(255,255,255,.8); font-size:15px; font-weight:900;
+  border:0; border-radius:13px; color:#176477;
+  background:transparent; font-size:15px; font-weight:900;
 }
 .profile-details-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:11px; padding-top:17px; }
 .profile-detail {
@@ -3185,7 +3185,7 @@ html[data-el-theme="dark"] #employeeNotebookCard .el-nb-daily-status.is-active{b
 </style></head>
 <body data-mode="auth">
   <div id="elStartupSplash" role="status" aria-label="Loading TEAMHUB">
-    <img src="/teamhub-icon-192.png" alt="" width="76" height="76" decoding="async">
+    <img src="/teamhub-icon-192.png?v=4" alt="" width="76" height="76" decoding="async">
     <div class="el-startup-name">TEAMHUB</div>
     <div class="el-startup-tagline" dir="ltr" lang="en">Your Work. One Place.</div>
     <div class="el-startup-spinner" aria-hidden="true"></div>
@@ -3194,7 +3194,7 @@ html[data-el-theme="dark"] #employeeNotebookCard .el-nb-daily-status.is-active{b
   <div id="mgrScrim"></div>
   <main class="container">
     <div class="logo">
-      <img src="/teamhub-icon-512.png" alt="TEAMHUB" width="512" height="512" decoding="async" fetchpriority="high">
+      <img src="/teamhub-icon-512.png?v=4" alt="TEAMHUB" width="512" height="512" decoding="async" fetchpriority="high">
     </div>
 
     <h1>TEAMHUB</h1>
@@ -3252,7 +3252,7 @@ html[data-el-theme="dark"] #employeeNotebookCard .el-nb-daily-status.is-active{b
         <h3>بيانات المدير</h3>
         <span class="profile-status"><i></i> حساب المدير</span>
       </div>
-      <div class="profile-brand-mark" aria-hidden="true"><img src="/teamhub-icon-192.png" alt="" width="34" height="34" style="width:34px;height:34px;object-fit:contain" decoding="async"></div>
+      <div class="profile-brand-mark" aria-hidden="true"><img src="/teamhub-icon-192.png?v=4" alt="" width="34" height="34" style="width:34px;height:34px;object-fit:contain" decoding="async"></div>
     </div>
     <div class="profile-details-grid">
       <div class="profile-detail"><span>الاسم</span><strong id="employeeName"></strong></div>
@@ -4896,7 +4896,7 @@ html[data-el-theme="dark"] #employeeNotebookCard .el-nb-daily-status.is-active{b
         <h3>بيانات الموظف</h3>
         <span class="profile-status"><i></i> الملف الشخصي</span>
       </div>
-      <div class="profile-brand-mark" aria-hidden="true"><img src="/teamhub-icon-192.png" alt="" width="34" height="34" style="width:34px;height:34px;object-fit:contain" decoding="async"></div>
+      <div class="profile-brand-mark" aria-hidden="true"><img src="/teamhub-icon-192.png?v=4" alt="" width="34" height="34" style="width:34px;height:34px;object-fit:contain" decoding="async"></div>
     </div>
     <div class="profile-details-grid">
       <div class="profile-detail"><span>الاسم</span><strong id="staffName"></strong></div>
@@ -23642,7 +23642,7 @@ body[data-mode="auth"]{background:linear-gradient(160deg,#F3FBFC 0%,#C9ECEE 55%,
 :root[data-el-theme="dark"] body[data-mode="auth"]{background:radial-gradient(120% 90% at 50% 0%,#12305A 0%,#0A1424 70%) !important}
 body[data-mode="auth"] .container{background:#fff;box-shadow:0 30px 70px rgba(35,127,134,.28)}
 :root[data-el-theme="dark"] body[data-mode="auth"] .container{background:#122238 !important;box-shadow:0 30px 70px rgba(0,0,0,.5)}
-body[data-mode="auth"] main.container>.logo{width:104px !important;height:104px !important;margin:0 auto 14px !important;border-radius:26px !important;background:#fff !important;overflow:hidden !important;box-shadow:0 14px 30px rgba(35,127,134,.28),0 0 0 1px rgba(133,206,209,.35) !important}
+body[data-mode="auth"] main.container>.logo{width:104px !important;height:104px !important;margin:0 auto 14px !important;border-radius:26px !important;background:transparent !important;overflow:hidden !important;box-shadow:none !important}
 body[data-mode="auth"] main.container>.logo img{width:100% !important;height:100% !important;object-fit:cover !important}
 body[data-mode="auth"] main.container>h1{color:var(--name-color) !important;-webkit-text-fill-color:var(--name-color) !important;background:none !important}
 :root[data-el-theme="dark"] body[data-mode="auth"] main.container>h1{color:#fff !important;-webkit-text-fill-color:#fff !important}
@@ -23651,7 +23651,7 @@ body[data-mode="auth"] main.container>h1::after{content:"";display:block;width:1
 body[data-mode="auth"] main.container>.teamhub-tagline{color:#58707C !important;margin-top:12px !important}
 :root[data-el-theme="dark"] body[data-mode="auth"] main.container>.teamhub-tagline{color:#9FB6C9 !important}
 .teamhub-tagline,.el-startup-tagline{unicode-bidi:isolate;direction:ltr;text-align:center}
-#elStartupSplash img{width:96px !important;height:96px !important;object-fit:cover !important;border-radius:24px;background:#fff;box-shadow:0 18px 40px rgba(35,127,134,.35)}
+#elStartupSplash img{width:96px !important;height:96px !important;object-fit:cover !important;border-radius:24px;background:transparent;box-shadow:none}
 :root[data-el-theme="light"] #elStartupSplash{background:radial-gradient(ellipse at 50% 32%,#ffffff 0%,#EAF7F8 70%,#CBEBED 100%) !important}
 :root[data-el-theme="light"] #elStartupSplash .el-startup-name{color:#1B1F5C !important}
 :root[data-el-theme="light"] #elStartupSplash .el-startup-spinner{border-color:rgba(35,127,134,.2) !important;border-top-color:#85CED1 !important}
