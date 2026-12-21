@@ -6358,6 +6358,41 @@ async function loadEmployeeList() {
   const previewButton = $("previewSelectedEmployee");
 
   let selectedEmployee = null;
+  let cancellationState = null, requestVersion = 0, cancelBusy = false, passwordBusy = false;
+  let cancelButton = $("cancelSelectedEmployeeAccess");
+  if (!cancelButton) {
+    cancelButton = document.createElement("button");
+    cancelButton.id = "cancelSelectedEmployeeAccess";
+    cancelButton.type = "button";
+    passwordButton.insertAdjacentElement("afterend", cancelButton);
+  }
+  const trCancel = (ar, en) => document.documentElement.lang === "en" ? en : ar;
+  cancelButton.textContent = trCancel("إلغاء الدخول نهائيًا", "Permanently cancel access");
+  cancelButton.hidden = true;
+  cancelButton.onclick = null;
+  const isLegacyEmployeePage = async () => {
+    const provider = window.teamHubCompanyContextProviderReady
+      ? await window.teamHubCompanyContextProviderReady : window.teamHubCompanyContextProvider;
+    return !tenantShellEnabled() && provider?.enabled !== true;
+  };
+  const stillSelected = (id, version) =>
+    select.onchange === updateSelection && select.value === id && requestVersion === version;
+  const paintCancellation = () => {
+    const canceled = cancellationState === "canceled";
+    cancelButton.hidden = cancellationState !== "ready";
+    cancelButton.disabled = cancelButton.hidden || cancelBusy || passwordBusy;
+    passwordButton.disabled = !selectedEmployee || canceled || cancelBusy || passwordBusy;
+    const activeInput = $("empEditActive");
+    if (activeInput) {
+      if (canceled) activeInput.value = "0";
+      activeInput.disabled = canceled;
+    }
+    if (canceled) {
+      previewButton.disabled = true;
+      statusElement.textContent = trCancel("الدخول ملغى نهائيًا. السجلات محفوظة.", "Access permanently canceled. Work records retained.");
+    }
+  };
+  let updateSelection;
 
   details.style.display = "none";
   passwordButton.disabled = true;
@@ -6387,9 +6422,11 @@ async function loadEmployeeList() {
       select.appendChild(option);
     });
 
-    select.onchange = () => {
-      selectedEmployee =
-        employees.find(employee => employee.id === select.value) || null;
+    updateSelection = async () => {
+      const version = ++requestVersion;
+      selectedEmployee = employees.find(employee => employee.id === select.value) || null;
+      cancellationState = null;
+      paintCancellation();
 
       if (!selectedEmployee) {
         details.style.display = "none";
@@ -6415,12 +6452,55 @@ async function loadEmployeeList() {
         (selectedEmployee.active ? "نشط" : "غير نشط");
 
       details.style.display = "block";
-      passwordButton.disabled = false;
       previewButton.disabled = false;
+      paintCancellation();
+      const id = selectedEmployee.id;
+      try {
+        if (!(await isLegacyEmployeePage()) || !stillSelected(id, version)) return;
+        const { data, error } = await db.rpc("get_legacy_employee_access_cancellation", { p_employee_id: id });
+        if (error || !stillSelected(id, version)) return;
+        const row = Array.isArray(data) && data.length === 1 ? data[0] : null;
+        if (!row || !Object.prototype.hasOwnProperty.call(row, "canceled_at")) return;
+        cancellationState = row.canceled_at ? "canceled" : "ready";
+        paintCancellation();
+      } catch (error) {
+        console.warn("Employee cancellation status unavailable", error);
+      }
+    };
+    select.onchange = updateSelection;
+
+    cancelButton.onclick = async () => {
+      const target = selectedEmployee, version = requestVersion;
+      if (!target || cancellationState !== "ready" || cancelBusy || passwordBusy || !stillSelected(target.id, version)) return;
+      if (!confirm(trCancel(
+        "إلغاء دخول " + target.full_name + " (" + target.employee_code + ") نهائيًا؟ بيانات الحضور والمبيعات والتقارير هتفضل محفوظة.",
+        "Permanently cancel access for " + target.full_name + " (" + target.employee_code + ")? Attendance, sales and reports will be retained."
+      ))) return;
+      cancelBusy = true;
+      paintCancellation();
+      try {
+        if (!(await isLegacyEmployeePage()) || !stillSelected(target.id, version)) return;
+        const { data, error } = await db.rpc("cancel_legacy_employee_access", { p_employee_id: target.id });
+        if (error || typeof data !== "string" || !Number.isFinite(Date.parse(data))) throw error || new Error("Missing cancellation receipt");
+        if (stillSelected(target.id, version)) {
+          target.active = false;
+          cancellationState = "canceled";
+          paintCancellation();
+        }
+        alert(trCancel("تم إلغاء الدخول نهائيًا. سجلات العمل محفوظة.", "Access permanently canceled. Work records retained."));
+      } catch (error) {
+        console.error(error);
+        alert(trCancel("تعذّر تأكيد الإلغاء. راجع حالة الحساب قبل إعادة المحاولة.", "Cancellation could not be confirmed. Check account status before retrying."));
+        if (stillSelected(target.id, version)) void updateSelection();
+      } finally {
+        cancelBusy = false;
+        if (select.onchange === updateSelection) paintCancellation();
+      }
     };
 
     passwordButton.onclick = async () => {
-      if (!selectedEmployee) return;
+      const targetEmployee = selectedEmployee;
+      if (!targetEmployee || cancellationState === "canceled" || cancelBusy || passwordBusy) return;
 
       const newPassword = prompt(
         "أدخل الرمز السري الجديد للموظف " +
@@ -6438,7 +6518,8 @@ async function loadEmployeeList() {
         return;
       }
 
-      passwordButton.disabled = true;
+      passwordBusy = true;
+      paintCancellation();
       passwordButton.textContent = "جارٍ التغيير...";
 
       try {
@@ -6459,7 +6540,7 @@ async function loadEmployeeList() {
           {
             body: {
               ...(companyId ? { company_id: companyId } : {}),
-              employee_id: selectedEmployee.id,
+              employee_id: targetEmployee.id,
               new_password: newPassword
             }
           }
@@ -6480,7 +6561,8 @@ async function loadEmployeeList() {
         alert(error.message || "حدث خطأ أثناء تغيير الرمز السري.");
 
       } finally {
-        passwordButton.disabled = !selectedEmployee;
+        passwordBusy = false;
+        if (select.onchange === updateSelection) paintCancellation();
         passwordButton.textContent = "تغيير الرمز السري";
       }
     };
@@ -19048,6 +19130,7 @@ Owner.initEmployeesEdit = function () {
   });
   const save = $('empEditSave');
   save.onclick = () => guard(save, async () => {
+    if ($('empEditActive').disabled) throw new Error('لا يمكن تعديل حالة حساب ملغى.');
     const id = $('empEditCard').dataset.id, name = $('empEditName').value.trim(); if (!id || !name) throw new Error('اسم الموظف مطلوب.');
     const companyContextProvider = window.teamHubCompanyContextProviderReady
       ? await window.teamHubCompanyContextProviderReady
