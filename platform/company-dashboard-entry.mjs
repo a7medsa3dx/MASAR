@@ -33,7 +33,7 @@ export function installCompanyDashboardEntry({windowRef=globalThis.window,provid
     if(error)run.reject(error);else run.resolve();
   }
   const message=reason=>reason==="account_inactive"?
-    tr("تم إيقاف حسابك عن استخدام TEAMHUB حاليًا.","Your access to TEAMHUB is currently suspended."):
+    tr("تم إيقاف حسابك عن استخدام مسار حاليًا.","Your access to MASAR is currently suspended."):
     reason==="no_active_membership"?tr("لا توجد عضوية شركة نشطة لحسابك.","Your account has no active company access."):
       tr("تعذر التحقق من الشركة. سجّل الدخول وحاول مرة أخرى.","Workspace access could not be verified. Sign in and try again.");
   function renderChoices(snapshot,run){

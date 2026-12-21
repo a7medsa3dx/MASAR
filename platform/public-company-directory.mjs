@@ -7,7 +7,7 @@ export async function startPublicCompanyDirectory({config,windowRef=globalThis.w
   const el=(tag,text="")=>{const n=doc.createElement(tag);n.textContent=text;return n;};
   const title=el("h1","دليل الشركات"),status=el("p"),cards=el("section"),more=el("button","عرض شركات تانية");
   status.setAttribute("role","status");more.type="button";more.hidden=true;
-  const home=el("a","ارجع إلى TeamHub");home.href="/";
+  const home=el("a","ارجع إلى مسار");home.href="/";
   root.replaceChildren(title,status,cards,more,home);
   const params=new URLSearchParams(windowRef.location.search),slug=params.get("company");
   const dataFor=row=>{

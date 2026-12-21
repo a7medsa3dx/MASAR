@@ -55,7 +55,7 @@ if(configElement){
           return;
         }
       }
-      if(status)status.textContent="أغلق تبويبات TeamHub القديمة وافتح الحساب الشخصي من نافذة جديدة.";
+      if(status)status.textContent="أغلق تبويبات مسار القديمة وافتح الحساب الشخصي من نافذة جديدة.";
       return;
     }
     const mounted=await startPersonalAccount({config});

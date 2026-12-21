@@ -43,7 +43,7 @@ export function mountPersonalAccountShell({
   const inviteButton=button(text("اقبل الدعوة","Accept invitation"),"submit");
   const inviteFeedback=el("p");inviteFeedback.setAttribute("role","status");
   invitation.append(inviteButton,inviteFeedback);
-  const keep=el("a",text("ارجع إلى TeamHub","Back to TeamHub"));keep.href="/";
+  const keep=el("a",text("ارجع إلى مسار","Back to MASAR"));keep.href="/";
   authForm.append(submit,change);recover.append(recoverSubmit);
   const workspaceList=mountWorkspaceList||mountWorkspaces?el("section"):null;
   const companyCreate=mountCompanyCreate?el("section"):null;
@@ -207,7 +207,7 @@ export function mountPersonalAccountShell({
     const token=parsePersonalCompanyInvite(inviteField.input.value,windowRef.location.origin);
     inviteField.input.value="";
     if(!token){
-      inviteFeedback.textContent=text("حط رابط دعوة صحيح لـ TeamHub.","Enter a valid TeamHub invitation link.");
+      inviteFeedback.textContent=text("حط رابط دعوة صحيح لـ مسار.","Enter a valid MASAR invitation link.");
       return;
     }
     run(async current=>{

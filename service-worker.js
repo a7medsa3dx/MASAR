@@ -1,5 +1,5 @@
 
-const CACHE_NAME = "teamhub-v16";
+const CACHE_NAME = "teamhub-v17";
 
 const FILES_TO_CACHE = [
   "/",
@@ -10,7 +10,7 @@ const FILES_TO_CACHE = [
   "/teamhub-icon-512.png",
   "/apple-touch-icon.png",
   "/favicon.ico",
-  "/manifest.json?v=4",
+  "/manifest.json?v=5",
   "/teamhub-icon-192.png?v=4",
   "/teamhub-icon-512.png?v=4",
   "/teamhub-icon-maskable-192.png?v=4",
@@ -95,7 +95,7 @@ self.addEventListener("push", (event) => {
   } catch (_) {
     payload = { body: event.data ? event.data.text() : "" };
   }
-  const title = payload.title || "TEAMHUB";
+  const title = payload.title === "TEAMHUB" ? "MASAR" : (payload.title || "MASAR");
   const options = {
     body: payload.body || "لديك رسالة أو تنبيه جديد.",
     icon: "/teamhub-icon-192.png?v=4",

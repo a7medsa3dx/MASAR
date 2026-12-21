@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "TEAMHUB",
-  "short_name": "TEAMHUB",
-  "description": "TEAMHUB - Your Work. One Place.",
+  "name": "مسار | MASAR",
+  "short_name": "مسار",
+  "description": "MASAR - Your Work. One Place.",
   "lang": "ar",
   "dir": "rtl",
   "start_url": "/?source=pwa",

@@ -17,8 +17,8 @@ for (const [, attrs, source] of inline) {
 for (const id of ['loginSection', 'loginForm', 'username', 'password', 'loginButton', 'newEmployeeUsername']) {
   assert.match(html, new RegExp(`id=["']${id}["']`), `Missing expected login element: ${id}`);
 }
-for (const marker of ['TEAMHUB', 'employee_daily_notes', 'employee_note_audience', 'employee_note_reactions', 'list_colleagues']) {
+for (const marker of ['MASAR', 'employee_daily_notes', 'employee_note_audience', 'employee_note_reactions', 'list_colleagues']) {
   assert.ok(html.includes(marker), `Missing expected application marker: ${marker}`);
 }
 
-console.log(`Validated ${checked} inline JavaScript blocks and essential TEAMHUB UI markers.`);
+console.log(`Validated ${checked} inline JavaScript blocks and essential MASAR UI markers.`);

@@ -1,8 +1,8 @@
-# TEAMHUB
+# MASAR — مسار
 
 **Your Work. One Place.**
 
-TEAMHUB is a bilingual (Arabic / English) employee attendance and business management platform with light and dark themes, installable on iPhone, Android and desktop (PWA).
+MASAR is a bilingual (Arabic / English) employee attendance and business management platform with light and dark themes, installable on iPhone, Android and desktop (PWA).
 
 The production entry point is `index.html`, deployed through Cloudflare Pages. The current Pages URL remains in use until a custom domain is purchased and connected.
 

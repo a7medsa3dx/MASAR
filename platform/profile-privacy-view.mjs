@@ -18,7 +18,7 @@ export function mountProfilePrivacyView({root,supabase,sessionUserId,documentRef
     return select;
   };
   const visibility=options(PROFILE_VISIBILITY,[tr("خاص","Private"),tr("شركتي","My company"),tr("اتصالاتي","My connections"),tr("عام","Public")]);
-  const policy=options(CONNECTION_POLICY,[tr("لا أحد","Nobody"),tr("شركتي فقط","My company only"),tr("أي مستخدم","Any TeamHub user")]);
+  const policy=options(CONNECTION_POLICY,[tr("لا أحد","Nobody"),tr("شركتي فقط","My company only"),tr("أي مستخدم","Any MASAR user")]);
   const label=(text,node)=>{const l=make("label",text+" ");l.append(node);return l;};
   const save=make("button",tr("حفظ إعدادات الخصوصية","Save privacy settings"));save.type="submit";
   status.setAttribute("role","status");
