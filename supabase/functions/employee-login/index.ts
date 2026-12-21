@@ -13,6 +13,7 @@ Deno.serve(async (req) => {
   const origin = req.headers.get("Origin");
   const corsHeaders: Record<string, string> = { ...baseCorsHeaders };
   if (origin && (origin === "https://teamhub-pro.pages.dev" ||
+      origin === "https://masar-web.pages.dev" ||
       origin === allowStagingPreviewOrigin(name => Deno.env.get(name)))) {
     corsHeaders["Access-Control-Allow-Origin"] = origin;
   }

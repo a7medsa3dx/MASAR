@@ -9,6 +9,7 @@ import { readLimitedRequestBody } from "../_shared/read-limited-request-body.mjs
 
 const ALLOWED_ORIGINS = new Set([
   "https://teamhub-pro.pages.dev",
+  "https://masar-web.pages.dev",
   "https://el-lithy-group.pages.dev",
 ]);
 
