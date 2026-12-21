@@ -16,7 +16,7 @@ try {
   const response = await page.goto(baseURL, { waitUntil: 'domcontentloaded', timeout: 60000 });
   assert.ok(response && response.ok(), `Production returned HTTP ${response?.status()}`);
   await page.waitForSelector('#loginSection, #homeWidgets', { timeout: 30000 });
-  assert.match(await page.title(), /MASAR|مسار/i);
+  assert.match(await page.title(), /Masar/);
 
   const loginState = await page.locator('#loginSection').isVisible().catch(() => false);
   if (loginState) {
@@ -32,7 +32,9 @@ try {
     return response.ok ? response.json() : null;
   });
   assert.ok(manifest, 'PWA manifest is missing or unavailable');
-  assert.equal(manifest.name, 'مسار | MASAR');
+  assert.equal(manifest.name, 'Masar');
+  assert.equal(manifest.short_name, 'Masar');
+  if (loginState) assert.equal((await page.locator('main.container > h1').textContent()).trim(), 'Masar');
 
   await page.waitForTimeout(2500);
   assert.deepEqual(errors, [], `Uncaught browser errors: ${errors.join(' | ')}`);

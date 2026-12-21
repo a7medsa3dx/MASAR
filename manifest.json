@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "مسار | MASAR",
-  "short_name": "مسار",
-  "description": "MASAR - Your Work. One Place.",
+  "name": "Masar",
+  "short_name": "Masar",
+  "description": "Masar - Your Work. One Place.",
   "lang": "ar",
   "dir": "rtl",
   "start_url": "/?source=pwa",
