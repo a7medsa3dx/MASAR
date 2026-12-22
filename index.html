@@ -23,7 +23,7 @@
   <meta name="twitter:image" content="/teamhub-icon-512.png?v=4">
   <script>
     if (location.pathname === "/platform-registry") document.documentElement.dataset.platformRegistryRoute = "";
-    (function(){try{var t=localStorage.getItem("el_lithy_theme_last");if(t==="dark"||t==="light")document.documentElement.dataset.elTheme=t;else if(t==="system")document.documentElement.dataset.elTheme=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";var l=localStorage.getItem("el_lithy_locale_last")||localStorage.getItem("el_lithy_locale_guest")||localStorage.getItem("el_lithy_locale");if(l==="en"||l==="ar"){document.documentElement.lang=l;document.documentElement.dir=l==="en"?"ltr":"rtl";}}catch(_){}})();
+    (function(){try{var t=localStorage.getItem("el_lithy_theme_last");if(t!=="dark"&&t!=="light")t=window.matchMedia&&window.matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light";document.documentElement.dataset.elTheme=t;document.documentElement.style.colorScheme=t;var l=localStorage.getItem("el_lithy_locale_last")||localStorage.getItem("el_lithy_locale_guest")||localStorage.getItem("el_lithy_locale");if(l==="en"||l==="ar"){document.documentElement.lang=l;document.documentElement.dir=l==="en"?"ltr":"rtl";}}catch(_){}})();
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -5196,7 +5196,7 @@ const db = window.db = window.supabase.createClient(
 (function () {
   'use strict';
   let activeUserId = null;
-  let choice = (() => { try { const saved = localStorage.getItem('el_lithy_theme_last'); return ['light','dark','system'].includes(saved) ? saved : 'light'; } catch (_) { return 'light'; } })();
+  let choice = (() => { try { const saved = localStorage.getItem('el_lithy_theme_last'); return ['light','dark','system'].includes(saved) ? saved : 'system'; } catch (_) { return 'system'; } })();
   let mediaQuery = null;
   const valid = value => ['light', 'dark', 'system'].includes(value);
   function resolved(value) {
@@ -5207,7 +5207,11 @@ const db = window.db = window.supabase.createClient(
     return value === 'dark' ? 'dark' : 'light';
   }
   function apply(value) {
-    const actual = resolved(value);
+    if (!valid(value)) return;
+    choice = value;
+    // Keep the login and splash in the theme actually selected on this device.
+    try { localStorage.setItem('el_lithy_theme_last', choice); } catch (_) {}
+    const actual = resolved(choice);
     document.documentElement.dataset.elTheme = actual;
     document.body.dataset.theme = actual;
     document.documentElement.style.colorScheme = actual;
@@ -5235,9 +5239,8 @@ const db = window.db = window.supabase.createClient(
     // A locally pending offline change wins until it has been uploaded; otherwise cloud is authoritative.
     const last = activeUserId ? null : (() => { try { return localStorage.getItem('el_lithy_theme_last'); } catch (_) { return null; } })();
     choice = activeUserId
-      ? (valid(deviceChoice) ? deviceChoice : hasPendingLocalChange && valid(saved) ? saved : (valid(remote) ? remote : (valid(saved) ? saved : 'light')))
-      : (valid(last) ? last : 'light');
-    if (!deviceOnly) { try { localStorage.setItem('el_lithy_theme_last', choice); } catch (_) {} }
+      ? (valid(deviceChoice) ? deviceChoice : hasPendingLocalChange && valid(saved) ? saved : (valid(remote) ? remote : (valid(saved) ? saved : 'system')))
+      : (valid(last) ? last : choice);
     apply(choice);
     return choice;
   }
@@ -5247,7 +5250,8 @@ const db = window.db = window.supabase.createClient(
     try { localStorage.setItem('el_lithy_theme_last', choice); } catch (_) {}
     apply(choice);
     if (activeUserId) {
-      const pendingKey = 'el_lithy_theme_pending_' + activeUserId;
+      const userId = activeUserId;
+      const pendingKey = 'el_lithy_theme_pending_' + userId;
       try {
         localStorage.setItem(storageKey(activeUserId), choice);
         localStorage.setItem(pendingKey, '1');
@@ -5260,7 +5264,9 @@ const db = window.db = window.supabase.createClient(
             window.EL.toast('تم تطبيق المظهر على هذا الجهاز، لكن تعذرت مزامنته مع الحساب. ستتم إعادة المحاولة عند الاتصال.', 'err');
           return;
         }
-        try { localStorage.removeItem(pendingKey); } catch (_) {}
+        try { if (localStorage.getItem(storageKey(userId)) === value) localStorage.removeItem(pendingKey); } catch (_) {}
+        if (window.EL?.A?.authUser?.id === userId && result.data?.user?.id === userId && choice === value)
+          window.EL.A.authUser = result.data.user;
       } catch (e) {
         console.error('Theme sync failed:', e);
         if (!silent && window.EL && typeof window.EL.toast === 'function')
@@ -5284,7 +5290,15 @@ const db = window.db = window.supabase.createClient(
     choice=value; apply(value);
     return true;
   }
-  window.ELTheme = { getChoice: () => choice, setChoice, setDeviceChoice, loadForUser, apply };
+  function showGuestTheme() {
+    activeUserId = null;
+    try {
+      const last = localStorage.getItem('el_lithy_theme_last');
+      if (valid(last)) choice = last;
+    } catch (_) {}
+    apply(choice);
+  }
+  window.ELTheme = { getChoice: () => choice, setChoice, setDeviceChoice, loadForUser, apply, showGuestTheme };
   apply(choice);
 })();
 
@@ -15793,7 +15807,10 @@ const BUILTIN = [
   { key: 'smart', icon: 'mail', grp: 'tools', go: () => proxy('openSmartMessagesButton', 'smart') },
   { key: 'contracts', icon: 'contract', grp: 'tools', go: () => proxy('openEmploymentTermsButton', 'contracts') },
   { key: 'alerts', icon: 'bell', grp: 'tools', go: () => openOwner('alertsSection', 'alerts', () => Owner.renderAlerts()) },
-  { key: 'settings', icon: 'gear', grp: 'tools', go: () => openOwner('settingsSection', 'settings', () => Owner.renderSettings()) }
+  { key: 'settings', icon: 'gear', grp: 'tools', go: () => openOwner('settingsSection', 'settings', () => {
+    if (!Owner.sTab) Owner.sTab = 'account';
+    void Owner.renderSettings().catch(error => { console.error('[MASAR] Settings failed:', error); toast(errMsg(error), 'err'); });
+  }) }
 ];
 const GROUP_NAMES = { clients: 'نظام العملاء', tools: 'الأدوات', custom: 'إداراتي المخصصة' };
 
@@ -16018,6 +16035,7 @@ window.showSection = function (id) {
   const target = $(id); if (target) target.classList.remove('hidden');
   const mode = MGR.includes(id) ? 'manager' : id === 'employeeDashboardSection' ? 'employee' : 'auth';
   document.body.dataset.mode = mode;
+  if (mode === 'auth' && (id === 'loginSection' || id === 'recoverySection')) window.ELTheme?.showGuestTheme();
   document.body.dataset.preview = (typeof employeePreviewMode !== 'undefined' && employeePreviewMode) ? '1' : '';
   closeManagerSidebar();
   
@@ -18598,7 +18616,12 @@ Owner.renderSettings = async function () {
     try { await Owner.renderSettings(); }
     catch (error) { console.error('[TEAMHUB] Settings tab failed:', error); toast(errMsg(error), 'err'); }
   });
-  if (!Owner.sTab) { $('stBody').innerHTML = ''; return; }
+  const settingsHost = $('stBody');
+  if (!Owner.sTab) { settingsHost.innerHTML = ''; return; }
+  if (['tasks','deductions','apps','teams','custom'].includes(Owner.sTab)) {
+    settingsHost.innerHTML = '<div class="empty" role="status">'+(getAppLocale()==='en'?'Loading settings…':'جارٍ تحميل الإعدادات…')+'</div>';
+  }
+  try {
   if (Owner.sTab === 'tasks') await stEmployeeTasks(); else if (Owner.sTab === 'deductions') await stDeductions(); else if (Owner.sTab === 'labels') stLabels(); else if (Owner.sTab === 'nav') stNav(); else if (Owner.sTab === 'custom') { if (companyCustomMode()) await stCompanyCustom(); else stCustom(); }
 else if (Owner.sTab === 'teams') { if (companyCustomMode()) await stCompanyTeams(); }
 else if (Owner.sTab === 'apps') {
@@ -18608,6 +18631,13 @@ else if (Owner.sTab === 'apps') {
   await Owner.renderAppTypes(target);
 }
  else if (Owner.sTab === 'identity') stIdentity(); else if (Owner.sTab === 'language') { const en=getAppLocale()==='en'; $('stBody').innerHTML = '<div class="card" style="padding:18px"><h3 style="margin-top:0">'+(en?'App Language':'لغة التطبيق')+'</h3><p class="muted">'+(en?'Choose the interface language for your Management account. Your selection will be saved for this account and this device.':'اختر لغة واجهة حساب الإدارة. يتم حفظ الاختيار على هذا الحساب وهذا الجهاز.')+'</p>'+languagePickerHtml('ownerLanguageChoice')+'</div>'; bindLanguagePicker('ownerLanguageChoice'); } else if (Owner.sTab === 'chat') { $('stBody').innerHTML = '<div id="ownerChatSettingsCard" class="card" style="padding:18px"><h3 style="margin-top:0">إعدادات الرسائل</h3><p class="muted small">خصص نغمات الرسائل والتنبيهات وثيم الرسائل وخلفيتها وإشعارات هذا الجهاز. الإعدادات دي خاصة بحسابك فقط ولا تغيّر إعدادات الموظفين.</p><div id="ownerChatSettingsHost"></div></div>'; const settings=$('elChatSettings'),host=$('ownerChatSettingsHost'); if(settings&&host){settings.classList.add('visible');host.appendChild(settings);} } else stAccount();
+  } catch (error) {
+    if (settingsHost.isConnected && $('stBody') === settingsHost && A.activeNav === 'settings') {
+      settingsHost.innerHTML = '<div class="empty" role="alert">'+esc(errMsg(error))+'</div>';
+      toast(errMsg(error), 'err');
+    }
+    console.error('[MASAR] Settings tab failed:', error);
+  }
 };
 async function saveSetting(key, value) { const r = await db.from('app_settings').upsert({ key, value }, { onConflict: 'key' }); if (r.error) throw r.error; }
 
@@ -18638,19 +18668,25 @@ function taskSettingLabel(key) {
   return EMPLOYEE_TASK_CONTROLS.find(x => x.key === key)?.label || key;
 }
 async function stEmployeeTasks() {
-  await loadEmployees();
   const sec = $('stBody');
+  const viewOpen = () => sec && sec.isConnected && $('stBody') === sec && Owner.sTab === 'tasks' && A.activeNav === 'settings';
+  await loadEmployees();
+  if (!viewOpen()) return;
   const today = cairoToday();
   let selectedId = A.employees.find(x => x.active)?.id || A.employees[0]?.id || '';
   let effectiveDate = today;
   let note = '';
+  let paintVersion = 0;
   const paint = async () => {
+    if (!viewOpen()) return;
+    const version = ++paintVersion;
     const employee = A.employees.find(x => x.id === selectedId);
     if (!employee) { sec.innerHTML = '<div class="empty">لا يوجد موظفون لإدارة مهامهم.</div>'; return; }
     const rowsResult = await safe(db.from('employee_task_settings')
       .select('employee_id,setting_key,setting_value,effective_from,updated_at')
       .eq('employee_id', selectedId).lte('effective_from', effectiveDate)
       .order('effective_from', { ascending: false }).order('updated_at', { ascending: false }), 'تحميل إعدادات الموظف');
+    if (!viewOpen() || version !== paintVersion) return;
     if (rowsResult.error) throw rowsResult.error;
     const effective = {};
     (rowsResult.data || []).forEach(row => { if (!(row.setting_key in effective)) effective[row.setting_key] = row.setting_value; });
@@ -18670,8 +18706,9 @@ async function stEmployeeTasks() {
         }).join('') + '</div></details>').join('') +
       '<div class="row" style="margin:14px 0"><button class="btn" id="taskSave">حفظ قرارات الموظف</button></div>';
 
-    $('taskEmployee').onchange = () => { selectedId = $('taskEmployee').value; paint(); };
-    $('taskEffectiveDate').onchange = () => { effectiveDate = $('taskEffectiveDate').value || today; paint(); };
+    const repaint = () => paint().catch(error => { if (viewOpen()) toast(errMsg(error), 'err'); });
+    $('taskEmployee').onchange = () => { selectedId = $('taskEmployee').value; void repaint(); };
+    $('taskEffectiveDate').onchange = () => { effectiveDate = $('taskEffectiveDate').value || today; void repaint(); };
     $('taskNote').oninput = () => { note = $('taskNote').value; };
     sec.querySelectorAll('.task-setting-accordion').forEach(details => {
       details.addEventListener('toggle', () => {
@@ -18680,6 +18717,8 @@ async function stEmployeeTasks() {
       });
     });
     $('taskSave').onclick = event => guard(event.currentTarget, async () => {
+      if (!viewOpen()) return;
+      const employeeId = selectedId;
       const date = $('taskEffectiveDate').value;
       if (!date || date < today) throw new Error('تاريخ السريان يجب أن يكون اليوم أو تاريخًا لاحقًا.');
       const adminNote = $('taskNote').value.trim() || null;
@@ -18692,7 +18731,7 @@ async function stEmployeeTasks() {
       updates.push({ key: 'commission_rate', value: commissionValue });
       for (const item of updates) {
         const result = await db.rpc('set_employee_task_setting', {
-          p_employee_id: selectedId,
+          p_employee_id: employeeId,
           p_setting_key: item.key,
           p_setting_value: item.value,
           p_effective_from: date,
