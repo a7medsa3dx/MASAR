@@ -16315,6 +16315,60 @@ function openManagerSidebar() {
 }
 const menuBtn = $('mgrMenuBtn'); if (menuBtn) menuBtn.addEventListener('click', openManagerSidebar);
 const scrim = $('mgrScrim'); if (scrim) scrim.addEventListener('click', closeManagerSidebar);
+// Open the mobile manager drawer with an inward swipe from its screen edge.
+// A drag outside the edge, vertical scrolling, forms and open dialogs keep their normal behavior.
+(function bindSidebarEdgeSwipe(){
+  const edgeWidth = 28, activationDistance = 60, directionRatio = 1.5;
+  let gesture = null;
+  const available = () => document.body.dataset.mode === 'manager' &&
+    window.matchMedia('(max-width: 980px)').matches &&
+    !document.body.classList.contains('sb-open') &&
+    !document.body.classList.contains('el-chat-scroll-locked');
+  function interactiveTarget(target){
+    if (!target?.closest) return true;
+    if (target.closest('input, textarea, select, [contenteditable="true"], [role="dialog"], .modal, #elChatPanel')) return true;
+    for (let el = target; el && el !== document.body; el = el.parentElement) {
+      if (el.scrollWidth > el.clientWidth + 4 && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
+    }
+    return false;
+  }
+  function dialogVisible(){
+    return Array.from(document.querySelectorAll('.modal-back, [aria-modal="true"], .terms-preview-overlay')).some(el => {
+      const style=getComputedStyle(el);
+      return el.getClientRects().length>0 && style.visibility!=='hidden' && style.display!=='none';
+    });
+  }
+  document.addEventListener('touchstart', e => {
+    gesture=null;
+    if (!available() || e.touches.length!==1 || interactiveTarget(e.target) || dialogVisible()) return;
+    const t=e.touches[0], rtl=document.documentElement.dir!=='ltr';
+    const width=document.documentElement.clientWidth || window.innerWidth;
+    if (rtl ? t.clientX<width-edgeWidth : t.clientX>edgeWidth) return;
+    gesture={x:t.clientX,y:t.clientY,rtl,id:t.identifier,claimed:false};
+  }, {passive:true,capture:true});
+  document.addEventListener('touchmove', e => {
+    if (!gesture || !available() || e.touches.length!==1) { gesture=null; return; }
+    const t=e.touches[0];
+    if (t.identifier!==gesture.id) {gesture=null;return;}
+    const inward=(gesture.rtl?-1:1)*(t.clientX-gesture.x), vertical=Math.abs(t.clientY-gesture.y);
+    if (!gesture.claimed && (inward < -12 || (vertical>12 && vertical>=Math.abs(inward)))) {gesture=null;return;}
+    if (inward>12 && inward>vertical*directionRatio) gesture.claimed=true;
+    if (gesture.claimed && e.cancelable) e.preventDefault();
+  }, {passive:false,capture:true});
+  document.addEventListener('touchend', e => {
+    if (!gesture) return;
+    const last=gesture; gesture=null;
+    if (!available() || !last.claimed || e.touches.length!==0 || dialogVisible()) return;
+    const t=Array.from(e.changedTouches).find(t=>t.identifier===last.id);
+    if (!t) return;
+    const inward=(last.rtl?-1:1)*(t.clientX-last.x), vertical=Math.abs(t.clientY-last.y);
+    if (inward>=activationDistance && inward>vertical*directionRatio) {
+      if (e.cancelable) e.preventDefault();
+      openManagerSidebar();
+    }
+  }, {passive:false,capture:true});
+  document.addEventListener('touchcancel',()=>{gesture=null;},{passive:true,capture:true});
+})();
 const sidebar = $('mgrSidebar');
 if (sidebar) {
   // On touchscreens a scroll gesture must not activate a navigation button.
