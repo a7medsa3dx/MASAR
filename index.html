@@ -2276,7 +2276,7 @@ body[data-mode="manager"] main.container{margin-inline-start:var(--sidebar);min-
 .sb-item{display:flex;align-items:center;gap:12px;width:100% !important;margin:0 !important;padding:10px 12px !important;border:0 !important;border-radius:12px !important;background:transparent !important;color:#C9DCE5 !important;font-size:14px !important;font-weight:600 !important;text-align:start;cursor:pointer;min-height:44px}
 #mgrSidebar .sb-item{flex:0 0 auto}
 #mgrSidebar .sb-item + .sb-item{margin-top:1px !important}
-.sb-item:hover{background:rgba(255,255,255,.08) !important;color:#fff !important}
+@media (hover:hover) and (pointer:fine){.sb-item:hover{background:rgba(255,255,255,.08) !important;color:#fff !important}}
 .sb-item.active{background:rgba(31,166,184,.2) !important;color:#fff !important}
 
 /* Touch devices can retain CSS :hover after a finger moves away. Keep sidebar hover effects for mouse/trackpad only. */
@@ -16317,6 +16317,25 @@ const menuBtn = $('mgrMenuBtn'); if (menuBtn) menuBtn.addEventListener('click', 
 const scrim = $('mgrScrim'); if (scrim) scrim.addEventListener('click', closeManagerSidebar);
 const sidebar = $('mgrSidebar');
 if (sidebar) {
+  // On touchscreens a scroll gesture must not activate a navigation button.
+  // The next intentional tap resets the guard; keyboard and mouse remain unaffected.
+  let navGesture = null, suppressTouchClickUntil = 0;
+  sidebar.addEventListener('touchstart', e => {
+    suppressTouchClickUntil = 0;
+    navGesture = e.touches.length === 1 ? {x:e.touches[0].clientX,y:e.touches[0].clientY,moved:false} : null;
+  }, {passive:true,capture:true});
+  sidebar.addEventListener('touchmove', e => {
+    if (navGesture && e.touches.length === 1 && Math.hypot(e.touches[0].clientX-navGesture.x,e.touches[0].clientY-navGesture.y)>10) navGesture.moved = true;
+  }, {passive:true,capture:true});
+  const finishNavTouch = e => {
+    if (navGesture && (navGesture.moved || e.type === 'touchcancel')) suppressTouchClickUntil = Date.now()+500;
+    navGesture = null;
+  };
+  sidebar.addEventListener('touchend', finishNavTouch, {passive:true,capture:true});
+  sidebar.addEventListener('touchcancel', finishNavTouch, {passive:true,capture:true});
+  sidebar.addEventListener('click', e => {
+    if (e.detail !== 0 && Date.now()<suppressTouchClickUntil && e.target.closest('.sb-item')) { e.preventDefault(); e.stopImmediatePropagation(); }
+  }, true);
   sidebar.addEventListener('touchstart', e => {
     if (!document.body.classList.contains('sb-open') || !e.touches || e.touches.length !== 1) return;
     sidebarTouchStart = {x:e.touches[0].clientX,y:e.touches[0].clientY,top:sidebar.scrollTop};
@@ -16354,7 +16373,7 @@ const bell = $('mgrBell'); if (bell) bell.addEventListener('click', () => {
 });
 const topLogout = $('mgrLogoutTop'); if (topLogout) topLogout.addEventListener('click', () => $('logoutButton').click());
 
-window.EL = { A, $, q, qa, tenantShellEnabled,
+window.EL = { A, $, q, qa, tenantShellEnabled, companyCustomMode,
   refreshTenantSales: () => getCompanySalesRoute() && refreshCompanySalesPerformance?.(), renderCompanyWorkSchedule, renderManagerCompanyTeams, renderManagerCompanyDepartments, esc, num, money, cairoToday, toEn, fmtDate, fmtTime, fmtDT, EGY, IC, ICON_NAMES, COLORS, icon, LABELS, lab, applyLabels,
   errMsg, toast, guard, safe, modal, csv, typeName, typeOptions, appChip, pageHead, sqlWarn, loadSettings, loadTypes, loadEmployees, loadEmployeeTaskSettings, employeeTaskValue, employeeTaskEnabled, sortStaff, empName, filterReportEmployees, excludedReportEmployeeIds, campaignStatsWithoutExcludedEmployee,
   buildSidebar, paintActive, navItems, canOpenTenantManagerReports, canOpenTenantManagerMonthlyReport, canOpenTenantManagerCustomerView, BUILTIN, afterLogin, languagePickerHtml, bindLanguagePicker, applyAppLocale };
@@ -16366,7 +16385,7 @@ window.EL = { A, $, q, qa, tenantShellEnabled,
 (function () {
 'use strict';
 const { A, $, q, qa, esc, num, money, cairoToday, toEn, fmtDate, fmtTime, fmtDT, EGY, ICON_NAMES, COLORS, icon, lab, errMsg, toast, guard, safe, modal, csv,
-  typeName, typeOptions, appChip, pageHead, sqlWarn, loadTypes, loadEmployees, loadEmployeeTaskSettings, employeeTaskValue, employeeTaskEnabled, sortStaff, empName, filterReportEmployees, excludedReportEmployeeIds, campaignStatsWithoutExcludedEmployee, buildSidebar, paintActive, navItems, canOpenTenantManagerReports, canOpenTenantManagerMonthlyReport, canOpenTenantManagerCustomerView, LABELS, applyLabels, BUILTIN, languagePickerHtml, bindLanguagePicker } = EL;
+  typeName, typeOptions, appChip, pageHead, sqlWarn, loadTypes, loadEmployees, loadEmployeeTaskSettings, employeeTaskValue, employeeTaskEnabled, sortStaff, empName, filterReportEmployees, excludedReportEmployeeIds, campaignStatsWithoutExcludedEmployee, buildSidebar, paintActive, navItems, canOpenTenantManagerReports, canOpenTenantManagerMonthlyReport, canOpenTenantManagerCustomerView, LABELS, applyLabels, BUILTIN, languagePickerHtml, bindLanguagePicker, companyCustomMode } = EL;
 const Owner = window.Owner = { cTab: 'inbox', mType: '', mSel: new Set(), mQuery: '', master: [], inbox: [], iSel: new Set() };
 
 const tabsHtml = (tabs, cur, attr) => '<div class="tabs" role="tablist">' + tabs.map(t => '<button type="button" class="tab-btn' + (t[0] === cur ? ' on' : '') + '" ' + attr + '="' + t[0] + '">' + esc(t[1]) + '</button>').join('') + '</div>';
@@ -18606,9 +18625,12 @@ async function loadMonthlyReport(){
 // =====================================================================
 Owner.sTab = '';
 Owner.renderSettings = async function () {
+  const sec = $('settingsSection');
+  if (!sec) return;
+  let settingsHost = null;
+  try {
   const chatSettings = $('elChatSettings');
   if (chatSettings) { let parking = $('elChatSettingsParking'); if (!parking) { parking = document.createElement('div'); parking.id = 'elChatSettingsParking'; parking.hidden = true; document.body.appendChild(parking); } parking.appendChild(chatSettings); }
-  const sec = $('settingsSection');
   sec.innerHTML = pageHead(lab('nav.settings'), 'تحكم كامل في عناوين التطبيق وترتيب القائمة والإدارات الجديدة. هذه الصفحة للمدير فقط.') +
     tabsHtml([['tasks', 'إدارة مهام الموظفين'], ['deductions', 'الخصومات'], ['labels', 'العناوين والأسماء'], ['nav', 'القائمة والترتيب'], ['custom', 'الإدارات المخصصة'], ...(companyCustomMode() ? [['teams', getAppLocale() === 'en' ? 'Work teams' : 'فرق العمل']] : []), ['apps', 'إدارة أنواع التطبيقات'], ['identity', 'الهوية والصور'], ['chat', 'الرسائل'], ['language', 'اللغة'], ['account', 'الحساب']], Owner.sTab, 'data-stab').replace('<div class="tabs"', '<div class="tabs settings-section-tabs"') + '<div id="stBody"></div>';
   qa('[data-stab]', sec).forEach(b => b.onclick = async () => {
@@ -18616,12 +18638,11 @@ Owner.renderSettings = async function () {
     try { await Owner.renderSettings(); }
     catch (error) { console.error('[TEAMHUB] Settings tab failed:', error); toast(errMsg(error), 'err'); }
   });
-  const settingsHost = $('stBody');
+  settingsHost = $('stBody');
   if (!Owner.sTab) { settingsHost.innerHTML = ''; return; }
   if (['tasks','deductions','apps','teams','custom'].includes(Owner.sTab)) {
     settingsHost.innerHTML = '<div class="empty" role="status">'+(getAppLocale()==='en'?'Loading settings…':'جارٍ تحميل الإعدادات…')+'</div>';
   }
-  try {
   if (Owner.sTab === 'tasks') await stEmployeeTasks(); else if (Owner.sTab === 'deductions') await stDeductions(); else if (Owner.sTab === 'labels') stLabels(); else if (Owner.sTab === 'nav') stNav(); else if (Owner.sTab === 'custom') { if (companyCustomMode()) await stCompanyCustom(); else stCustom(); }
 else if (Owner.sTab === 'teams') { if (companyCustomMode()) await stCompanyTeams(); }
 else if (Owner.sTab === 'apps') {
@@ -18632,8 +18653,10 @@ else if (Owner.sTab === 'apps') {
 }
  else if (Owner.sTab === 'identity') stIdentity(); else if (Owner.sTab === 'language') { const en=getAppLocale()==='en'; $('stBody').innerHTML = '<div class="card" style="padding:18px"><h3 style="margin-top:0">'+(en?'App Language':'لغة التطبيق')+'</h3><p class="muted">'+(en?'Choose the interface language for your Management account. Your selection will be saved for this account and this device.':'اختر لغة واجهة حساب الإدارة. يتم حفظ الاختيار على هذا الحساب وهذا الجهاز.')+'</p>'+languagePickerHtml('ownerLanguageChoice')+'</div>'; bindLanguagePicker('ownerLanguageChoice'); } else if (Owner.sTab === 'chat') { $('stBody').innerHTML = '<div id="ownerChatSettingsCard" class="card" style="padding:18px"><h3 style="margin-top:0">إعدادات الرسائل</h3><p class="muted small">خصص نغمات الرسائل والتنبيهات وثيم الرسائل وخلفيتها وإشعارات هذا الجهاز. الإعدادات دي خاصة بحسابك فقط ولا تغيّر إعدادات الموظفين.</p><div id="ownerChatSettingsHost"></div></div>'; const settings=$('elChatSettings'),host=$('ownerChatSettingsHost'); if(settings&&host){settings.classList.add('visible');host.appendChild(settings);} } else stAccount();
   } catch (error) {
-    if (settingsHost.isConnected && $('stBody') === settingsHost && A.activeNav === 'settings') {
-      settingsHost.innerHTML = '<div class="empty" role="alert">'+esc(errMsg(error))+'</div>';
+    if (A.activeNav === 'settings' && (!settingsHost || (settingsHost.isConnected && $('stBody') === settingsHost))) {
+      const errorHost = settingsHost || sec;
+      errorHost.innerHTML = '<div class="empty" role="alert">'+esc(errMsg(error))+'</div><button type="button" class="btn sec" data-retry-settings>'+ (getAppLocale()==='en'?'Try again':'إعادة المحاولة') +'</button>';
+      errorHost.querySelector('[data-retry-settings]').onclick = () => void Owner.renderSettings();
       toast(errMsg(error), 'err');
     }
     console.error('[MASAR] Settings tab failed:', error);
@@ -23638,7 +23661,7 @@ body[data-theme="dark"] .card{box-shadow:0 1px 0 rgba(255,255,255,.04) inset,0 1
 .sb-logo{background:#fff !important;padding:0;overflow:hidden;box-shadow:0 4px 12px rgba(35,127,134,.25)}
 .sb-brand .sb-logo img{width:100%;height:100%;object-fit:cover !important;border-radius:inherit}
 #mgrSidebar .sb-item{color:#3D5966 !important}
-#mgrSidebar .sb-item:hover{background:rgba(133,206,209,.22) !important;color:var(--brand-d) !important}
+@media (hover:hover) and (pointer:fine){#mgrSidebar .sb-item:hover{background:rgba(133,206,209,.22) !important;color:var(--brand-d) !important}}
 #mgrSidebar .sb-item.active,.sb-item.active{background:var(--th-grad) !important;color:var(--on-brand) !important;box-shadow:0 8px 18px var(--th-glow) !important;font-weight:800 !important}
 @media (hover:none),(pointer:coarse){
   #mgrSidebar .sb-item:hover:not(.active),#mgrSidebar .sb-item:focus:not(.active){background:transparent !important;color:#3D5966 !important}
@@ -23656,7 +23679,7 @@ body[data-theme="dark"] .card{box-shadow:0 1px 0 rgba(255,255,255,.04) inset,0 1
 body[data-theme="dark"] #mgrSidebar{background:linear-gradient(180deg,#111111 0%,#202020 100%) !important;border-color:var(--line) !important;box-shadow:6px 0 24px rgba(0,0,0,.35)}
 body[data-theme="dark"] .sb-name{color:#fff !important}body[data-theme="dark"] .sb-sub{color:#ababab !important}body[data-theme="dark"] .sb-group{color:#8d8d8d !important}
 body[data-theme="dark"] #mgrSidebar .sb-item{color:#d9d9d9 !important}
-body[data-theme="dark"] #mgrSidebar .sb-item:hover{background:rgba(175,175,175,.12) !important;color:#fff !important}
+@media (hover:hover) and (pointer:fine){body[data-theme="dark"] #mgrSidebar .sb-item:hover{background:rgba(175,175,175,.12) !important;color:#fff !important}}
 body[data-theme="dark"] #mgrSidebar .sb-item.active,body[data-theme="dark"] .sb-item.active{background:var(--th-grad) !important;color:#141414 !important}
 body[data-theme="dark"] #mgrTopbar,body[data-theme="dark"] #empNav{background:#171717 !important;border-color:var(--line) !important}
 body[data-theme="dark"] #employeeDashboardSection .emp-hero{background:linear-gradient(145deg,#202020 0%,#424242 160%) !important;color:#f9f9f9 !important;box-shadow:0 10px 26px rgba(0,0,0,.4)}
@@ -24910,5 +24933,16 @@ body[data-mode="employee"] #employeeChatPageHost #elChatPanel.employee-chat-page
  #mtList .mcb-c[data-l]{padding-top:10px;border-top:1px solid var(--line,#dce5eb)}
  #mtList .mcb-act{flex-direction:row;padding-top:10px;border-top:1px solid var(--line,#dce5eb)}
  #mtList .mcb-btn{min-height:42px;font-size:13px}
+}
+</style>
+
+<style id="masar-sidebar-touch-highlight-fix">
+@media (hover:none), (pointer:coarse){
+  body[data-mode="manager"] #mgrSidebar .sb-item{touch-action:pan-y;-webkit-tap-highlight-color:transparent;transition:none!important}
+  body[data-mode="manager"] #mgrSidebar .sb-item:not(.active),
+  body[data-mode="manager"] #mgrSidebar .sb-item:not(.active):is(:hover,:active,:focus){background:transparent!important;color:#3D5966!important;box-shadow:none!important;filter:none!important;transform:none!important}
+  body[data-mode="manager"][data-theme="dark"] #mgrSidebar .sb-item:not(.active),
+  body[data-mode="manager"][data-theme="dark"] #mgrSidebar .sb-item:not(.active):is(:hover,:active,:focus){background:transparent!important;color:#d9d9d9!important;box-shadow:none!important;filter:none!important;transform:none!important}
+  body[data-mode="manager"] #mgrSidebar .sb-item.active:is(:hover,:active,:focus){background:var(--th-grad)!important;color:var(--on-brand)!important;transform:none!important;filter:none!important}
 }
 </style>
